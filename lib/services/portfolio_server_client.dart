@@ -1,0 +1,648 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+class PortfolioServerState {
+  const PortfolioServerState({
+    required this.serverId,
+    required this.portfolioId,
+    required this.revision,
+    required this.updatedAt,
+    required this.ledger,
+  });
+
+  factory PortfolioServerState.fromJson(Map<String, dynamic> json) {
+    final ledger = json['ledger'];
+    if (ledger is! Map<String, dynamic>) {
+      throw const FormatException('Server response has no ledger document.');
+    }
+    final serverId = json['serverId'];
+    final portfolioId = json['portfolioId'];
+    final revision = json['revision'];
+    final updatedAt = DateTime.tryParse(json['updatedAt']?.toString() ?? '');
+    if (serverId is! String ||
+        serverId.isEmpty ||
+        portfolioId is! String ||
+        portfolioId.isEmpty ||
+        revision is! int ||
+        revision < 1 ||
+        updatedAt == null) {
+      throw const FormatException('Server response metadata is malformed.');
+    }
+    return PortfolioServerState(
+      serverId: serverId,
+      portfolioId: portfolioId,
+      revision: revision,
+      updatedAt: updatedAt.toUtc(),
+      ledger: ledger,
+    );
+  }
+
+  final String serverId;
+  final String portfolioId;
+  final int revision;
+  final DateTime updatedAt;
+  final Map<String, dynamic> ledger;
+}
+
+class PortfolioServerMarketAsset {
+  const PortfolioServerMarketAsset({
+    required this.ticker,
+    required this.type,
+    required this.market,
+    required this.currency,
+  });
+
+  final String ticker;
+  final String type;
+  final String market;
+  final String currency;
+
+  Map<String, dynamic> toJson() {
+    return {
+      'ticker': ticker,
+      'type': type,
+      'market': market,
+      'currency': currency,
+    };
+  }
+}
+
+class PortfolioServerMarketQuote {
+  const PortfolioServerMarketQuote({
+    required this.symbol,
+    required this.price,
+    required this.currency,
+    required this.marketTime,
+    this.dayChangePercent,
+  });
+
+  factory PortfolioServerMarketQuote.fromJson(Map<String, dynamic> json) {
+    final symbol = json['symbol'];
+    final price = _positiveDouble(json['price']);
+    final currency = json['currency'];
+    final marketTime = DateTime.tryParse(json['marketTime']?.toString() ?? '');
+    if (symbol is! String ||
+        symbol.isEmpty ||
+        price == null ||
+        currency is! String ||
+        currency.isEmpty ||
+        marketTime == null) {
+      throw const FormatException('Server market quote is malformed.');
+    }
+    return PortfolioServerMarketQuote(
+      symbol: symbol,
+      price: price,
+      currency: currency,
+      dayChangePercent: _finiteDouble(json['dayChangePercent']),
+      marketTime: marketTime.toUtc(),
+    );
+  }
+
+  final String symbol;
+  final double price;
+  final String currency;
+  final double? dayChangePercent;
+  final DateTime marketTime;
+}
+
+class PortfolioServerMarketIndicator {
+  const PortfolioServerMarketIndicator({
+    required this.id,
+    required this.label,
+    required this.value,
+    required this.dayChangePercent,
+    required this.type,
+    required this.source,
+    required this.asOf,
+  });
+
+  factory PortfolioServerMarketIndicator.fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final label = json['label'];
+    final value = _positiveDouble(json['value']);
+    final dayChangePercent = _finiteDouble(json['dayChangePercent']);
+    final type = json['type'];
+    final source = json['source'];
+    final asOf = DateTime.tryParse(json['asOf']?.toString() ?? '');
+    if (id is! String ||
+        id.isEmpty ||
+        label is! String ||
+        value == null ||
+        dayChangePercent == null ||
+        (type != 'equityIndex' && type != 'exchangeRate') ||
+        source is! String ||
+        source.isEmpty ||
+        asOf == null) {
+      throw const FormatException('Server market indicator is malformed.');
+    }
+    return PortfolioServerMarketIndicator(
+      id: id,
+      label: label,
+      value: value,
+      dayChangePercent: dayChangePercent,
+      type: type as String,
+      source: source,
+      asOf: asOf.toUtc(),
+    );
+  }
+
+  final String id;
+  final String label;
+  final double value;
+  final double dayChangePercent;
+  final String type;
+  final String source;
+  final DateTime asOf;
+}
+
+class PortfolioServerMarketSnapshot {
+  const PortfolioServerMarketSnapshot({
+    required this.provider,
+    required this.quotes,
+    required this.exchangeRates,
+    required this.indicators,
+    required this.asOf,
+    required this.failedSymbols,
+  });
+
+  factory PortfolioServerMarketSnapshot.fromJson(Map<String, dynamic> json) {
+    final provider = json['provider'];
+    final asOf = DateTime.tryParse(json['asOf']?.toString() ?? '');
+    final quoteValues = json['quotes'];
+    final exchangeRateValues = json['exchangeRates'];
+    final indicatorValues = json['indicators'];
+    final failedSymbolValues = json['failedSymbols'];
+    if (provider is! String ||
+        provider.isEmpty ||
+        asOf == null ||
+        quoteValues is! List<dynamic> ||
+        exchangeRateValues is! Map<String, dynamic> ||
+        indicatorValues is! List<dynamic> ||
+        failedSymbolValues is! List<dynamic>) {
+      throw const FormatException('Server market snapshot is malformed.');
+    }
+    final exchangeRates = <String, double>{};
+    for (final entry in exchangeRateValues.entries) {
+      final value = _positiveDouble(entry.value);
+      if (value == null) {
+        throw const FormatException('Server exchange-rate data is malformed.');
+      }
+      exchangeRates[entry.key.toUpperCase()] = value;
+    }
+    return PortfolioServerMarketSnapshot(
+      provider: provider,
+      quotes: [
+        for (final value in quoteValues)
+          PortfolioServerMarketQuote.fromJson(_jsonMap(value)),
+      ],
+      exchangeRates: exchangeRates,
+      indicators: [
+        for (final value in indicatorValues)
+          PortfolioServerMarketIndicator.fromJson(_jsonMap(value)),
+      ],
+      asOf: asOf.toUtc(),
+      failedSymbols: [
+        for (final value in failedSymbolValues)
+          if (value is String) value,
+      ],
+    );
+  }
+
+  final String provider;
+  final List<PortfolioServerMarketQuote> quotes;
+  final Map<String, double> exchangeRates;
+  final List<PortfolioServerMarketIndicator> indicators;
+  final DateTime asOf;
+  final List<String> failedSymbols;
+}
+
+class PortfolioServerMarketHistoryFreshness {
+  const PortfolioServerMarketHistoryFreshness({
+    required this.status,
+    this.asOf,
+    this.message,
+  });
+
+  factory PortfolioServerMarketHistoryFreshness.fromJson(
+    Map<String, dynamic> json,
+  ) {
+    final status = json['status'];
+    final asOf = DateTime.tryParse(json['asOf']?.toString() ?? '');
+    final message = json['message'];
+    if (status is! String ||
+        status.isEmpty ||
+        (json['asOf'] != null && asOf == null) ||
+        (message != null && message is! String)) {
+      throw const FormatException('Server market history is malformed.');
+    }
+    return PortfolioServerMarketHistoryFreshness(
+      status: status,
+      asOf: asOf?.toUtc(),
+      message: message,
+    );
+  }
+
+  final String status;
+  final DateTime? asOf;
+  final String? message;
+}
+
+class PortfolioServerMarketCandle {
+  const PortfolioServerMarketCandle({
+    required this.time,
+    required this.open,
+    required this.high,
+    required this.low,
+    required this.close,
+    this.volume,
+  });
+
+  factory PortfolioServerMarketCandle.fromJson(Map<String, dynamic> json) {
+    final time = DateTime.tryParse(json['time']?.toString() ?? '');
+    final open = _positiveDouble(json['open']);
+    final high = _positiveDouble(json['high']);
+    final low = _positiveDouble(json['low']);
+    final close = _positiveDouble(json['close']);
+    final volume = _nonNegativeDouble(json['volume']);
+    if (time == null ||
+        open == null ||
+        high == null ||
+        low == null ||
+        close == null ||
+        high < low ||
+        open > high ||
+        open < low ||
+        close > high ||
+        close < low ||
+        (json['volume'] != null && volume == null)) {
+      throw const FormatException('Server market history candle is malformed.');
+    }
+    return PortfolioServerMarketCandle(
+      time: time.toUtc(),
+      open: open,
+      high: high,
+      low: low,
+      close: close,
+      volume: volume,
+    );
+  }
+
+  final DateTime time;
+  final double open;
+  final double high;
+  final double low;
+  final double close;
+  final double? volume;
+}
+
+class PortfolioServerMarketHistory {
+  const PortfolioServerMarketHistory({
+    required this.provider,
+    required this.providerSymbol,
+    required this.interval,
+    required this.range,
+    required this.currency,
+    required this.adjusted,
+    required this.asOf,
+    required this.freshness,
+    required this.candles,
+    required this.failedSymbols,
+  });
+
+  factory PortfolioServerMarketHistory.fromJson(Map<String, dynamic> json) {
+    final provider = json['provider'];
+    final providerSymbol = json['providerSymbol'];
+    final interval = json['interval'];
+    final range = json['range'];
+    final currency = json['currency'];
+    final adjusted = json['adjusted'];
+    final asOf = DateTime.tryParse(json['asOf']?.toString() ?? '');
+    final freshness = json['freshness'];
+    final candleValues = json['candles'];
+    final failedSymbolValues = json['failedSymbols'];
+    if (provider is! String ||
+        provider.isEmpty ||
+        providerSymbol is! String ||
+        providerSymbol.isEmpty ||
+        interval is! String ||
+        interval.isEmpty ||
+        range is! String ||
+        range.isEmpty ||
+        currency is! String ||
+        currency.isEmpty ||
+        adjusted is! bool ||
+        asOf == null ||
+        freshness is! Map<String, dynamic> ||
+        candleValues is! List<dynamic> ||
+        failedSymbolValues is! List<dynamic>) {
+      throw const FormatException('Server market history is malformed.');
+    }
+    return PortfolioServerMarketHistory(
+      provider: provider,
+      providerSymbol: providerSymbol,
+      interval: interval,
+      range: range,
+      currency: currency,
+      adjusted: adjusted,
+      asOf: asOf.toUtc(),
+      freshness: PortfolioServerMarketHistoryFreshness.fromJson(freshness),
+      candles: [
+        for (final value in candleValues)
+          PortfolioServerMarketCandle.fromJson(_jsonMap(value)),
+      ],
+      failedSymbols: [
+        for (final value in failedSymbolValues)
+          if (value is String) value,
+      ],
+    );
+  }
+
+  final String provider;
+  final String providerSymbol;
+  final String interval;
+  final String range;
+  final String currency;
+  final bool adjusted;
+  final DateTime asOf;
+  final PortfolioServerMarketHistoryFreshness freshness;
+  final List<PortfolioServerMarketCandle> candles;
+  final List<String> failedSymbols;
+}
+
+abstract class PortfolioServerApi {
+  Uri get baseUrl;
+
+  Future<PortfolioServerState?> fetchState();
+
+  Future<PortfolioServerState> replaceState({
+    required int expectedRevision,
+    required Map<String, dynamic> ledger,
+    required String idempotencyKey,
+  });
+}
+
+abstract class PortfolioServerMarketDataApi {
+  Future<PortfolioServerMarketSnapshot> fetchMarketData({
+    required Iterable<PortfolioServerMarketAsset> assets,
+    required bool includeExchangeRates,
+    required bool includeIndices,
+  });
+}
+
+abstract class PortfolioServerMarketHistoryApi {
+  Future<PortfolioServerMarketHistory> fetchMarketHistory({
+    required PortfolioServerMarketAsset asset,
+    required String range,
+    required String interval,
+  });
+}
+
+class PortfolioServerException implements Exception {
+  const PortfolioServerException(this.message, {this.statusCode});
+
+  final String message;
+  final int? statusCode;
+
+  @override
+  String toString() => message;
+}
+
+class PortfolioServerTransportException extends PortfolioServerException {
+  const PortfolioServerTransportException(super.message);
+}
+
+class PortfolioServerConflictException extends PortfolioServerException {
+  const PortfolioServerConflictException({required this.currentRevision})
+    : super(
+        'The server portfolio changed on another device. '
+        'Reload before saving again.',
+        statusCode: HttpStatus.conflict,
+      );
+
+  final int currentRevision;
+}
+
+class HttpPortfolioServerClient
+    implements
+        PortfolioServerApi,
+        PortfolioServerMarketDataApi,
+        PortfolioServerMarketHistoryApi {
+  factory HttpPortfolioServerClient({
+    required Uri baseUrl,
+    required String bearerToken,
+    HttpClient? httpClient,
+    Duration timeout = const Duration(seconds: 15),
+  }) {
+    return HttpPortfolioServerClient._(
+      baseUrl: baseUrl,
+      bearerToken: bearerToken,
+      httpClient: httpClient ?? HttpClient(),
+      timeout: timeout,
+    );
+  }
+
+  HttpPortfolioServerClient._({
+    required this.baseUrl,
+    required this._bearerToken,
+    required this._httpClient,
+    required this.timeout,
+  });
+
+  static const _maximumResponseBytes = 10 * 1024 * 1024;
+
+  @override
+  final Uri baseUrl;
+  final String _bearerToken;
+  final HttpClient _httpClient;
+  final Duration timeout;
+
+  @override
+  Future<PortfolioServerState?> fetchState() async {
+    final response = await _request('GET', uri: _portfolioUri());
+    if (response.statusCode == HttpStatus.notFound) return null;
+    final body = await _decodeSuccess(response);
+    return PortfolioServerState.fromJson(body);
+  }
+
+  @override
+  Future<PortfolioServerState> replaceState({
+    required int expectedRevision,
+    required Map<String, dynamic> ledger,
+    required String idempotencyKey,
+  }) async {
+    final response = await _request(
+      'PUT',
+      uri: _portfolioUri(),
+      body: {'expectedRevision': expectedRevision, 'ledger': ledger},
+      idempotencyKey: idempotencyKey,
+    );
+    if (response.statusCode == HttpStatus.conflict) {
+      final body = await _decodeBody(response);
+      final currentRevision = body['currentRevision'];
+      throw PortfolioServerConflictException(
+        currentRevision: currentRevision is num ? currentRevision.toInt() : 0,
+      );
+    }
+    final body = await _decodeSuccess(response);
+    return PortfolioServerState.fromJson(body);
+  }
+
+  @override
+  Future<PortfolioServerMarketSnapshot> fetchMarketData({
+    required Iterable<PortfolioServerMarketAsset> assets,
+    required bool includeExchangeRates,
+    required bool includeIndices,
+  }) async {
+    final response = await _request(
+      'POST',
+      uri: _marketDataUri(),
+      body: {
+        'assets': [for (final asset in assets) asset.toJson()],
+        'includeExchangeRates': includeExchangeRates,
+        'includeIndices': includeIndices,
+      },
+    );
+    return PortfolioServerMarketSnapshot.fromJson(
+      await _decodeSuccess(response),
+    );
+  }
+
+  @override
+  Future<PortfolioServerMarketHistory> fetchMarketHistory({
+    required PortfolioServerMarketAsset asset,
+    required String range,
+    required String interval,
+  }) async {
+    final response = await _request(
+      'POST',
+      uri: _marketHistoryUri(),
+      body: {'asset': asset.toJson(), 'range': range, 'interval': interval},
+    );
+    return PortfolioServerMarketHistory.fromJson(
+      await _decodeSuccess(response),
+    );
+  }
+
+  Future<HttpClientResponse> _request(
+    String method, {
+    required Uri uri,
+    Map<String, dynamic>? body,
+    String? idempotencyKey,
+  }) async {
+    try {
+      final request = await _httpClient.openUrl(method, uri).timeout(timeout);
+      request.followRedirects = false;
+      request.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Bearer $_bearerToken',
+      );
+      request.headers.set(HttpHeaders.acceptHeader, ContentType.json.mimeType);
+      if (idempotencyKey != null) {
+        request.headers.set('Idempotency-Key', idempotencyKey);
+      }
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      return await request.close().timeout(timeout);
+    } on TimeoutException {
+      throw const PortfolioServerTransportException(
+        'The portfolio server did not respond in time.',
+      );
+    } on SocketException {
+      throw const PortfolioServerTransportException(
+        'The portfolio server is unavailable.',
+      );
+    } on HandshakeException {
+      throw const PortfolioServerTransportException(
+        'A secure connection to the portfolio server could not be established.',
+      );
+    } on HttpException {
+      throw const PortfolioServerTransportException(
+        'The portfolio server connection failed.',
+      );
+    }
+  }
+
+  Uri _portfolioUri() {
+    return _endpointUri('/v1/portfolio');
+  }
+
+  Uri _marketDataUri() {
+    return _endpointUri('/v1/market-data/snapshot');
+  }
+
+  Uri _marketHistoryUri() {
+    return _endpointUri('/v1/market-data/history');
+  }
+
+  Uri _endpointUri(String endpointPath) {
+    final basePath = baseUrl.path.endsWith('/')
+        ? baseUrl.path.substring(0, baseUrl.path.length - 1)
+        : baseUrl.path;
+    return baseUrl.replace(path: '$basePath$endpointPath');
+  }
+
+  Future<Map<String, dynamic>> _decodeSuccess(
+    HttpClientResponse response,
+  ) async {
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      await response.drain<void>().timeout(timeout);
+      final message = switch (response.statusCode) {
+        HttpStatus.unauthorized || HttpStatus.forbidden =>
+          'The portfolio server rejected the configured credential.',
+        _ when response.statusCode >= 500 =>
+          'The portfolio server could not complete the request.',
+        _ => 'The portfolio server rejected the request.',
+      };
+      throw PortfolioServerException(message, statusCode: response.statusCode);
+    }
+    return _decodeBody(response);
+  }
+
+  Future<Map<String, dynamic>> _decodeBody(HttpClientResponse response) async {
+    final bytes = <int>[];
+    await for (final chunk in response.timeout(timeout)) {
+      bytes.addAll(chunk);
+      if (bytes.length > _maximumResponseBytes) {
+        throw const PortfolioServerException(
+          'The portfolio server response was too large.',
+        );
+      }
+    }
+    if (bytes.isEmpty) return const {};
+    try {
+      final value = jsonDecode(utf8.decode(bytes));
+      if (value is! Map<String, dynamic>) {
+        throw const FormatException();
+      }
+      return value;
+    } on FormatException {
+      throw const PortfolioServerException(
+        'The portfolio server returned malformed data.',
+      );
+    }
+  }
+}
+
+Map<String, dynamic> _jsonMap(Object? value) {
+  if (value is Map<String, dynamic>) return value;
+  throw const FormatException('Server market data is malformed.');
+}
+
+double? _finiteDouble(Object? value) {
+  if (value is! num) return null;
+  final normalized = value.toDouble();
+  return normalized.isFinite ? normalized : null;
+}
+
+double? _positiveDouble(Object? value) {
+  final normalized = _finiteDouble(value);
+  return normalized != null && normalized > 0 ? normalized : null;
+}
+
+double? _nonNegativeDouble(Object? value) {
+  final normalized = _finiteDouble(value);
+  return normalized != null && normalized >= 0 ? normalized : null;
+}

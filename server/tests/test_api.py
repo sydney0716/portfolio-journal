@@ -1,0 +1,701 @@
+from datetime import UTC, datetime, timedelta
+
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+from app.market_data import (
+    MarketDataProvider,
+    MarketDataUnavailable,
+    ProviderCandle,
+    ProviderHistoryQuery,
+    ProviderHistoryResult,
+)
+from app.models import (
+    MarketDataHistoryRequest,
+    MarketDataSnapshotRequest,
+    MarketDataSnapshotResponse,
+    MarketQuoteResponse,
+)
+from app.store import InMemoryPortfolioStore, StoredMarketCandle
+
+TOKEN = "test-token-that-is-at-least-thirty-two-characters"
+AUTHORIZATION = {"Authorization": f"Bearer {TOKEN}"}
+NOW = datetime(2026, 8, 8, tzinfo=UTC)
+
+
+def ledger(
+    *,
+    cash: float = 0,
+    schema_version: int = 1,
+    assets: list[dict] | None = None,
+    asset_profiles: list[dict] | None = None,
+) -> dict:
+    document = {
+        "ledgerSchemaVersion": schema_version,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {"KRW": cash, "USD": 0},
+        "cashBalancesAreOpeningBalances": True,
+        "assets": assets or [],
+        "transactions": [],
+        "journalEntries": [],
+    }
+    if asset_profiles is not None:
+        document["assetProfiles"] = asset_profiles
+    return document
+
+
+def asset(*, ticker: str = "PORT") -> dict:
+    return {
+        "ticker": ticker,
+        "name": "Portfolio Asset",
+        "type": "stock",
+        "market": "US",
+        "sector": "Testing",
+        "currency": "USD",
+    }
+
+
+def asset_profile(
+    *,
+    ticker: str = "PORT",
+    profile_id: str = "asset-profile:PORT",
+    memo: str = "Long-term thesis.",
+) -> dict:
+    return {
+        "id": profile_id,
+        "profileSchemaVersion": 1,
+        "assetTicker": ticker,
+        "nameOverride": "Preferred Portfolio Name",
+        "sectorOverride": "Software",
+        "memo": memo,
+        "createdAt": "2026-08-04T00:00:00Z",
+        "updatedAt": "2026-08-04T00:00:00Z",
+        "revision": 1,
+    }
+
+
+def transaction(*, transaction_id: str) -> dict:
+    transaction_asset = asset()
+    return {
+        "id": transaction_id,
+        "asset": transaction_asset,
+        "type": "buy",
+        "date": "2025-01-01T00:00:00Z",
+        "quantity": 1,
+        "price": 100,
+        "fees": 0,
+        "tax": 0,
+        "memo": "Test buy",
+    }
+
+
+def client(
+    market_data_provider: MarketDataProvider | None = None,
+    *,
+    store: InMemoryPortfolioStore | None = None,
+    market_history_now: datetime = NOW,
+) -> TestClient:
+    settings = Settings(
+        database_url="postgresql://unused",
+        api_token=TOKEN,
+        server_id="test-server",
+        portfolio_id="primary",
+    )
+    resolved_store = store or InMemoryPortfolioStore()
+    return TestClient(
+        create_app(
+            settings=settings,
+            store=resolved_store,
+            market_data_provider=market_data_provider,
+            market_history_now=lambda: market_history_now,
+        )
+    )
+
+
+def history_request(
+    *,
+    ticker: str = "AAPL",
+    asset_type: str = "stock",
+    market: str = "US",
+    currency: str = "USD",
+    range_name: str = "6M",
+    interval: str = "1d",
+) -> dict:
+    return {
+        "asset": {
+            "ticker": ticker,
+            "type": asset_type,
+            "market": market,
+            "currency": currency,
+        },
+        "range": range_name,
+        "interval": interval,
+    }
+
+
+def candle(
+    *,
+    time: datetime = datetime(2026, 8, 7, tzinfo=UTC),
+    close: float = 184,
+) -> ProviderCandle:
+    return ProviderCandle(
+        time=time,
+        open=180,
+        high=185,
+        low=178,
+        close=close,
+        volume=12_345_678,
+    )
+
+
+def test_health_is_public_but_portfolio_requires_authentication() -> None:
+    with client() as api:
+        assert api.get("/health").json() == {"status": "ok"}
+        assert api.get("/v1/portfolio").status_code == 401
+
+
+def test_market_data_requires_authentication_and_returns_provider_data() -> None:
+    provider = FakeMarketDataProvider()
+    request = {
+        "assets": [
+            {
+                "ticker": "AAPL",
+                "type": "stock",
+                "market": "US",
+                "currency": "USD",
+            }
+        ],
+        "includeExchangeRates": True,
+        "includeIndices": True,
+    }
+    with client(provider) as api:
+        assert api.post("/v1/market-data/snapshot", json=request).status_code == 401
+        response = api.post(
+            "/v1/market-data/snapshot",
+            headers=AUTHORIZATION,
+            json=request,
+        )
+
+    assert response.status_code == 200
+    assert response.json()["provider"] == "test"
+    assert response.json()["quotes"][0]["symbol"] == "AAPL"
+    assert provider.request is not None
+    assert provider.request.include_exchange_rates is True
+    assert provider.request.include_indices is True
+
+
+def test_market_history_requires_authentication_and_validates_request() -> None:
+    provider = FakeMarketDataProvider()
+    with client(provider) as api:
+        assert api.post(
+            "/v1/market-data/history",
+            json=history_request(),
+        ).status_code == 401
+
+        invalid_range = api.post(
+            "/v1/market-data/history",
+            headers=AUTHORIZATION,
+            json=history_request(range_name="5Y"),
+        )
+        invalid_interval = api.post(
+            "/v1/market-data/history",
+            headers=AUTHORIZATION,
+            json=history_request(interval="1h"),
+        )
+        invalid_type = api.post(
+            "/v1/market-data/history",
+            headers=AUTHORIZATION,
+            json=history_request(asset_type="cash"),
+        )
+
+    assert invalid_range.status_code == 422
+    assert invalid_interval.status_code == 422
+    assert invalid_type.status_code == 422
+    assert provider.history_queries == []
+
+
+def test_market_history_cold_cache_fetches_and_fresh_cache_reuses() -> None:
+    provider = FakeMarketDataProvider()
+    store = InMemoryPortfolioStore()
+    with client(provider, store=store) as api:
+        first = api.post(
+            "/v1/market-data/history",
+            headers=AUTHORIZATION,
+            json=history_request(),
+        )
+        second = api.post(
+            "/v1/market-data/history",
+            headers=AUTHORIZATION,
+            json=history_request(),
+        )
+
+    first_body = first.json()
+    second_body = second.json()
+    assert first.status_code == 200
+    assert first_body["provider"] == "yfinance"
+    assert first_body["providerSymbol"] == "AAPL"
+    assert first_body["adjusted"] is True
+    assert first_body["freshness"]["status"] == "fresh"
+    assert first_body["freshness"]["message"] is None
+    assert first_body["candles"][0]["close"] == 184
+    assert second.status_code == 200
+    assert second_body["freshness"]["status"] == "cached"
+    assert second_body["candles"] == first_body["candles"]
+    assert len(provider.history_queries) == 1
+    assert store.get("primary") is None
+
+
+def test_market_history_stale_cache_refreshes_and_upserts() -> None:
+    provider = FakeMarketDataProvider(
+        history_results=[
+            ProviderHistoryResult(
+                provider="yfinance",
+                provider_symbol="AAPL",
+                interval="1d",
+                range_name="6M",
+                currency="USD",
+                adjusted=True,
+                candles=[candle(close=220)],
+            )
+        ]
+    )
+    store = InMemoryPortfolioStore()
+    store.upsert_market_candles(
+        provider="yfinance",
+        provider_symbol="AAPL",
+        interval="1d",
+        adjusted=True,
+        range_name="6M",
+        currency="USD",
+        candles=[
+            StoredMarketCandle(
+                time=datetime(2026, 8, 7, tzinfo=UTC),
+                open=90,
+                high=110,
+                low=80,
+                close=100,
+                volume=1000,
+            )
+        ],
+        fetched_at=NOW - timedelta(days=1),
+    )
+
+    with client(provider, store=store) as api:
+        refreshed = api.post(
+            "/v1/market-data/history",
+            headers=AUTHORIZATION,
+            json=history_request(),
+        )
+        cached = api.post(
+            "/v1/market-data/history",
+            headers=AUTHORIZATION,
+            json=history_request(),
+        )
+
+    assert refreshed.status_code == 200
+    assert refreshed.json()["freshness"]["status"] == "fresh"
+    assert refreshed.json()["candles"][0]["close"] == 220
+    assert cached.status_code == 200
+    assert cached.json()["freshness"]["status"] == "cached"
+    assert cached.json()["candles"][0]["close"] == 220
+    assert len(provider.history_queries) == 1
+
+
+def test_market_history_provider_failure_returns_stale_cached_candles() -> None:
+    provider = FakeMarketDataProvider(
+        history_error=MarketDataUnavailable("test provider unavailable.")
+    )
+    store = InMemoryPortfolioStore()
+    store.upsert_market_candles(
+        provider="yfinance",
+        provider_symbol="AAPL",
+        interval="1d",
+        adjusted=True,
+        range_name="6M",
+        currency="USD",
+        candles=[
+            StoredMarketCandle(
+                time=datetime(2026, 8, 7, tzinfo=UTC),
+                open=90,
+                high=110,
+                low=80,
+                close=100,
+                volume=1000,
+            )
+        ],
+        fetched_at=NOW - timedelta(days=1),
+    )
+
+    with client(provider, store=store) as api:
+        response = api.post(
+            "/v1/market-data/history",
+            headers=AUTHORIZATION,
+            json=history_request(),
+        )
+
+    body = response.json()
+    assert response.status_code == 200
+    assert body["freshness"]["status"] == "stale"
+    assert "Provider refresh failed" in body["freshness"]["message"]
+    assert body["failedSymbols"] == ["AAPL"]
+    assert body["candles"][0]["close"] == 100
+
+
+def test_market_history_provider_failure_without_cache_returns_unavailable() -> None:
+    provider = FakeMarketDataProvider(
+        history_error=MarketDataUnavailable("test provider unavailable.")
+    )
+    with client(provider) as api:
+        response = api.post(
+            "/v1/market-data/history",
+            headers=AUTHORIZATION,
+            json=history_request(),
+        )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "test provider unavailable."
+
+
+def test_initializes_and_reads_portfolio() -> None:
+    with client() as api:
+        assert api.get("/v1/portfolio", headers=AUTHORIZATION).status_code == 404
+        response = api.put(
+            "/v1/portfolio",
+            headers={
+                **AUTHORIZATION,
+                "Idempotency-Key": "initialize-test",
+            },
+            json={"expectedRevision": 0, "ledger": ledger(cash=1000)},
+        )
+        assert response.status_code == 200
+        assert response.json()["revision"] == 1
+        assert response.json()["serverId"] == "test-server"
+        assert response.json()["ledger"]["cashBalances"]["KRW"] == 1000
+        assert "assetProfiles" not in response.json()["ledger"]
+
+        fetched = api.get("/v1/portfolio", headers=AUTHORIZATION)
+        assert fetched.status_code == 200
+        assert fetched.json()["revision"] == 1
+        assert "assetProfiles" not in fetched.json()["ledger"]
+
+
+def test_v2_asset_profiles_round_trip_and_advance_revision() -> None:
+    profile = asset_profile()
+    document = ledger(
+        schema_version=2,
+        assets=[asset()],
+        asset_profiles=[profile],
+    )
+    with client() as api:
+        initialized = api.put(
+            "/v1/portfolio",
+            headers={**AUTHORIZATION, "Idempotency-Key": "profile-create"},
+            json={"expectedRevision": 0, "ledger": document},
+        )
+        assert initialized.status_code == 200
+        assert initialized.json()["revision"] == 1
+        assert initialized.json()["ledger"]["assetProfiles"] == [profile]
+
+        updated_profile = {
+            **profile,
+            "memo": "Updated long-term thesis.",
+            "updatedAt": "2026-08-04T01:00:00Z",
+            "revision": 2,
+        }
+        updated_document = {
+            **document,
+            "assetProfiles": [updated_profile],
+        }
+        updated = api.put(
+            "/v1/portfolio",
+            headers={**AUTHORIZATION, "Idempotency-Key": "profile-update"},
+            json={"expectedRevision": 1, "ledger": updated_document},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["revision"] == 2
+        assert updated.json()["ledger"]["assetProfiles"] == [updated_profile]
+
+        fetched = api.get("/v1/portfolio", headers=AUTHORIZATION)
+        assert fetched.status_code == 200
+        assert fetched.json()["revision"] == 2
+        assert fetched.json()["ledger"]["assetProfiles"] == [updated_profile]
+
+
+def test_rejects_duplicate_and_unknown_asset_profile_tickers() -> None:
+    duplicate = ledger(
+        schema_version=2,
+        assets=[asset()],
+        asset_profiles=[
+            asset_profile(),
+            asset_profile(profile_id="asset-profile:duplicate"),
+        ],
+    )
+    unknown = ledger(
+        schema_version=2,
+        assets=[asset()],
+        asset_profiles=[asset_profile(ticker="MISSING")],
+    )
+
+    with client() as api:
+        duplicate_response = api.put(
+            "/v1/portfolio",
+            headers={**AUTHORIZATION, "Idempotency-Key": "duplicate-profile"},
+            json={"expectedRevision": 0, "ledger": duplicate},
+        )
+        unknown_response = api.put(
+            "/v1/portfolio",
+            headers={**AUTHORIZATION, "Idempotency-Key": "unknown-profile"},
+            json={"expectedRevision": 0, "ledger": unknown},
+        )
+
+    assert duplicate_response.status_code == 422
+    assert unknown_response.status_code == 422
+
+
+def test_rejects_invalid_asset_profile_fields() -> None:
+    invalid_profiles = []
+
+    with_identity_field = asset_profile()
+    with_identity_field["currency"] = "KRW"
+    invalid_profiles.append(with_identity_field)
+
+    blank_override = asset_profile()
+    blank_override["nameOverride"] = "  "
+    invalid_profiles.append(blank_override)
+
+    oversized_memo = asset_profile(memo="x" * 20_001)
+    invalid_profiles.append(oversized_memo)
+
+    non_utc_timestamp = asset_profile()
+    non_utc_timestamp["updatedAt"] = "2026-08-04T09:00:00+09:00"
+    invalid_profiles.append(non_utc_timestamp)
+
+    reversed_timestamps = asset_profile()
+    reversed_timestamps["updatedAt"] = "2026-08-03T23:59:59Z"
+    invalid_profiles.append(reversed_timestamps)
+
+    invalid_revision = asset_profile()
+    invalid_revision["revision"] = 0
+    invalid_profiles.append(invalid_revision)
+
+    with client() as api:
+        for index, profile in enumerate(invalid_profiles):
+            response = api.put(
+                "/v1/portfolio",
+                headers={
+                    **AUTHORIZATION,
+                    "Idempotency-Key": f"invalid-profile-{index}",
+                },
+                json={
+                    "expectedRevision": 0,
+                    "ledger": ledger(
+                        schema_version=2,
+                        assets=[asset()],
+                        asset_profiles=[profile],
+                    ),
+                },
+            )
+            assert response.status_code == 422
+
+
+def test_enforces_asset_profiles_by_ledger_schema_version() -> None:
+    v1_with_profiles = ledger(
+        assets=[asset()],
+        asset_profiles=[asset_profile()],
+    )
+    v2_without_profiles = ledger(schema_version=2, assets=[asset()])
+
+    with client() as api:
+        v1_response = api.put(
+            "/v1/portfolio",
+            headers={**AUTHORIZATION, "Idempotency-Key": "v1-with-profiles"},
+            json={"expectedRevision": 0, "ledger": v1_with_profiles},
+        )
+        v2_response = api.put(
+            "/v1/portfolio",
+            headers={**AUTHORIZATION, "Idempotency-Key": "v2-without-profiles"},
+            json={"expectedRevision": 0, "ledger": v2_without_profiles},
+        )
+
+    assert v1_response.status_code == 422
+    assert v2_response.status_code == 422
+
+
+def test_rejects_stale_revision_and_reports_current_revision() -> None:
+    with client() as api:
+        headers = {**AUTHORIZATION, "Idempotency-Key": "first-write"}
+        assert (
+            api.put(
+                "/v1/portfolio",
+                headers=headers,
+                json={"expectedRevision": 0, "ledger": ledger()},
+            ).status_code
+            == 200
+        )
+        conflict = api.put(
+            "/v1/portfolio",
+            headers={**AUTHORIZATION, "Idempotency-Key": "stale-write"},
+            json={"expectedRevision": 0, "ledger": ledger(cash=1)},
+        )
+        assert conflict.status_code == 409
+        assert conflict.json() == {
+            "error": "revision_conflict",
+            "currentRevision": 1,
+        }
+
+
+def test_idempotent_retry_does_not_create_another_revision() -> None:
+    with client() as api:
+        headers = {**AUTHORIZATION, "Idempotency-Key": "same-request"}
+        request = {"expectedRevision": 0, "ledger": ledger(cash=42)}
+        first = api.put("/v1/portfolio", headers=headers, json=request)
+        second = api.put("/v1/portfolio", headers=headers, json=request)
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert first.json()["revision"] == second.json()["revision"] == 1
+
+
+def test_rejects_reused_idempotency_key_for_different_body() -> None:
+    with client() as api:
+        headers = {**AUTHORIZATION, "Idempotency-Key": "reused-key"}
+        first = api.put(
+            "/v1/portfolio",
+            headers=headers,
+            json={"expectedRevision": 0, "ledger": ledger(cash=1)},
+        )
+        assert first.status_code == 200
+        second = api.put(
+            "/v1/portfolio",
+            headers=headers,
+            json={"expectedRevision": 1, "ledger": ledger(cash=2)},
+        )
+        assert second.status_code == 409
+        assert second.json() == {"error": "idempotency_key_reused"}
+
+
+def test_rejects_duplicate_transaction_ids() -> None:
+    document = ledger()
+    duplicate = transaction(transaction_id="duplicate")
+    document["transactions"] = [duplicate, duplicate]
+    with client() as api:
+        response = api.put(
+            "/v1/portfolio",
+            headers={**AUTHORIZATION, "Idempotency-Key": "invalid-ledger"},
+            json={"expectedRevision": 0, "ledger": document},
+        )
+        assert response.status_code == 422
+
+
+def test_rejects_zero_value_and_timezone_free_transactions() -> None:
+    zero_document = ledger()
+    zero = transaction(transaction_id="zero")
+    zero["quantity"] = 0
+    zero_document["transactions"] = [zero]
+    timezone_document = ledger()
+    timezone_free = transaction(transaction_id="timezone-free")
+    timezone_free["date"] = "2025-01-01T00:00:00"
+    timezone_document["transactions"] = [timezone_free]
+
+    with client() as api:
+        zero_response = api.put(
+            "/v1/portfolio",
+            headers={**AUTHORIZATION, "Idempotency-Key": "zero-ledger"},
+            json={"expectedRevision": 0, "ledger": zero_document},
+        )
+        timezone_response = api.put(
+            "/v1/portfolio",
+            headers={**AUTHORIZATION, "Idempotency-Key": "timezone-ledger"},
+            json={"expectedRevision": 0, "ledger": timezone_document},
+        )
+        assert zero_response.status_code == 422
+        assert timezone_response.status_code == 422
+
+
+class FakeMarketDataProvider:
+    def __init__(
+        self,
+        *,
+        history_results: list[ProviderHistoryResult] | None = None,
+        history_error: MarketDataUnavailable | None = None,
+    ) -> None:
+        self.request: MarketDataSnapshotRequest | None = None
+        self.history_queries: list[ProviderHistoryQuery] = []
+        self._history_results = history_results or []
+        self._history_error = history_error
+
+    def fetch_snapshot(
+        self,
+        request: MarketDataSnapshotRequest,
+    ) -> MarketDataSnapshotResponse:
+        self.request = request
+        return MarketDataSnapshotResponse(
+            provider="test",
+            quotes=[
+                MarketQuoteResponse(
+                    symbol="AAPL",
+                    providerSymbol="AAPL",
+                    price=200,
+                    currency="USD",
+                    dayChangePercent=0.01,
+                    marketTime="2026-07-28T00:00:00Z",
+                )
+            ],
+            exchangeRates={"KRW": 1, "USD": 1380},
+            indicators=[],
+            asOf="2026-07-28T00:00:00Z",
+            failedSymbols=[],
+        )
+
+    def resolve_history_query(
+        self,
+        request: MarketDataHistoryRequest,
+    ) -> ProviderHistoryQuery:
+        asset = request.asset
+        if asset.type == "crypto":
+            provider_symbol = (
+                asset.ticker.upper()
+                if asset.ticker.upper().startswith("KRW-")
+                else f"KRW-{asset.ticker.upper()}"
+            )
+            return ProviderHistoryQuery(
+                provider="upbit",
+                candidate_symbols=(provider_symbol,),
+                interval=request.interval,
+                range_name=request.range,
+                currency="KRW",
+                adjusted=False,
+            )
+        provider_symbols = (
+            (f"{asset.ticker.upper()}.KS", f"{asset.ticker.upper()}.KQ")
+            if asset.market.upper() == "KR"
+            else (asset.ticker.upper(),)
+        )
+        return ProviderHistoryQuery(
+            provider="yfinance",
+            candidate_symbols=provider_symbols,
+            interval=request.interval,
+            range_name=request.range,
+            currency=asset.currency.upper(),
+            adjusted=True,
+        )
+
+    def fetch_history(
+        self,
+        query: ProviderHistoryQuery,
+    ) -> ProviderHistoryResult:
+        self.history_queries.append(query)
+        if self._history_error is not None:
+            raise self._history_error
+        if self._history_results:
+            return self._history_results.pop(0)
+        return ProviderHistoryResult(
+            provider=query.provider,
+            provider_symbol=query.candidate_symbols[0],
+            interval=query.interval,
+            range_name=query.range_name,
+            currency=query.currency,
+            adjusted=query.adjusted,
+            candles=[candle()],
+        )

@@ -1,0 +1,753 @@
+import 'package:portfolio_journal/models/models.dart';
+import 'package:portfolio_journal/screens/transactions_screen.dart';
+import 'package:portfolio_journal/theme/app_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../support/mock_investment_repository.dart';
+import '../transaction_test_helpers.dart';
+
+void main() {
+  testWidgets('shows an empty state when there are no ledger entries', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: _EmptyTransactionsRepository())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('No ledger entries yet'), findsOneWidget);
+    expect(find.text('Transactions'), findsNothing);
+    expect(find.text('Add entry'), findsOneWidget);
+  });
+
+  testWidgets('shows an error state when transactions cannot load', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: _FailingTransactionsRepository())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Could not load transactions'), findsOneWidget);
+    expect(find.text('Exception: transaction load failed'), findsOneWidget);
+  });
+
+  testWidgets('creates the first asset while recording the first buy', (
+    tester,
+  ) async {
+    final repository = _BlankTransactionsRepository();
+    await tester.pumpWidget(_wrap(TransactionsScreen(repository: repository)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add entry'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const Key('transaction-new-asset-ticker-field')),
+      findsOneWidget,
+    );
+    await tester.enterText(
+      find.byKey(const Key('transaction-new-asset-ticker-field')),
+      'acme',
+    );
+    await tester.enterText(
+      find.byKey(const Key('transaction-new-asset-name-field')),
+      'Acme Corp',
+    );
+    await tester.enterText(
+      find.byKey(const Key('transaction-quantity-field')),
+      '2',
+    );
+    await tester.enterText(
+      find.byKey(const Key('transaction-price-field')),
+      '125.50',
+    );
+    await tester.tap(find.byKey(const Key('transaction-save-button')));
+    await tester.pumpAndSettle();
+
+    expect(repository.addedTransaction?.asset.ticker, 'ACME');
+    expect(repository.addedTransaction?.asset.name, 'Acme Corp');
+    expect(repository.addedTransaction?.quantity, 2);
+    expect(repository.addedTransaction?.price, 125.50);
+    expect(repository.allAssets.single.ticker, 'ACME');
+  });
+
+  testWidgets(
+    'reports repository validation errors without losing the screen',
+    (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          TransactionsScreen(repository: _RejectingTransactionsRepository()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Add entry'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('transaction-quantity-field')),
+        '1',
+      );
+      await tester.enterText(
+        find.byKey(const Key('transaction-price-field')),
+        '100',
+      );
+      await tester.tap(find.byKey(const Key('transaction-save-button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Could not save ledger entry'),
+        findsOneWidget,
+      );
+      expect(find.text('No ledger entries yet'), findsOneWidget);
+    },
+  );
+
+  testWidgets('transaction table uses shorter headers and hides cash columns', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DataTable), findsOneWidget);
+    final table = find.byType(DataTable);
+    expect(
+      find.descendant(of: table, matching: find.text('Asset')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: table, matching: find.text('Price')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: table, matching: find.text('P&L')),
+      findsOneWidget,
+    );
+    expect(find.text('Asset / account'), findsNothing);
+    expect(find.text('Price / amount'), findsNothing);
+    expect(find.text('Fees'), findsNothing);
+    expect(find.text('Tax'), findsNothing);
+    expect(find.text('Cash impact'), findsNothing);
+  });
+
+  testWidgets('shows realized P&L for sell transactions', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: _SellPnLTransactionsRepository())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sell for gain'), findsOneWidget);
+    expect(find.text(r'+$98.00 (+98.0%)'), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const Key('transaction-journal-button-sell-profit')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Trade journal'), findsOneWidget);
+    expect(find.text('P&L'), findsWidgets);
+    expect(find.text(r'+$98.00 (+98.0%)'), findsNWidgets(2));
+  });
+
+  testWidgets('transaction list stays within compact mobile width', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(DataTable), findsNothing);
+    expect(find.text('Price / amount'), findsNothing);
+    expect(find.text('Cash impact'), findsNothing);
+    expect(find.text('Qty'), findsWidgets);
+    expect(find.text('Price'), findsWidgets);
+  });
+
+  testWidgets('shows twenty transactions per window', (tester) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: _ManyTransactionsRepository())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('1-20 of 25'), findsOneWidget);
+    expect(find.text('Ledger 25'), findsOneWidget);
+    expect(find.text('Ledger 6'), findsOneWidget);
+    expect(find.text('Ledger 5'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('transaction-window-next-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('21-25 of 25'), findsOneWidget);
+    expect(find.text('Ledger 25'), findsNothing);
+    expect(find.text('Ledger 5'), findsOneWidget);
+    expect(find.text('Ledger 1'), findsOneWidget);
+  });
+
+  testWidgets('asset sort groups transactions behind collapsed headers', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: _SortTransactionsRepository())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('transaction-asset-group-AAPL')), findsNothing);
+    expect(find.text('Apple grouped newer'), findsOneWidget);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const Key('transaction-sort-toggle')),
+        matching: find.text('Asset'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('transaction-asset-group-AAPL')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('transaction-asset-group-MSFT')),
+      findsOneWidget,
+    );
+    expect(find.text('Apple grouped newer'), findsNothing);
+    expect(find.text('Microsoft grouped'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('transaction-asset-group-AAPL')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Apple grouped newer'), findsOneWidget);
+    expect(find.text('Apple grouped older'), findsOneWidget);
+    expect(find.text('Microsoft grouped'), findsNothing);
+  });
+
+  testWidgets('filters transactions by day and ticker search', (tester) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: _FilterTransactionsRepository())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('transaction-filter-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('transaction-filter-ticker-field')),
+      'msft',
+    );
+    await tester.enterText(
+      find.byKey(const Key('transaction-filter-exact-date-field')),
+      '2026-06-03',
+    );
+    await tester.tap(find.byKey(const Key('transaction-filter-apply-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1-1 of 1'), findsOneWidget);
+    expect(find.text('MSFT'), findsOneWidget);
+    expect(find.text('Microsoft exact day'), findsOneWidget);
+    expect(find.text('AAPL'), findsNothing);
+    expect(
+      find.byKey(const Key('transaction-clear-filter-button')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('filters transactions by date range', (tester) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: _FilterTransactionsRepository())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('transaction-filter-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('transaction-filter-from-date-field')),
+      '2026-06-02',
+    );
+    await tester.enterText(
+      find.byKey(const Key('transaction-filter-to-date-field')),
+      '2026-06-03',
+    );
+    await tester.tap(find.byKey(const Key('transaction-filter-apply-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1-2 of 2'), findsOneWidget);
+    expect(find.text('Apple range day'), findsOneWidget);
+    expect(find.text('Microsoft exact day'), findsOneWidget);
+    expect(find.text('Apple outside range'), findsNothing);
+  });
+
+  testWidgets('transaction note icon opens trade journal editor', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final repository = _JournalTransactionsRepository();
+    const longNote =
+        'This note is intentionally long enough to be clipped in the transaction table preview.';
+
+    await tester.pumpWidget(_wrap(TransactionsScreen(repository: repository)));
+    await tester.pumpAndSettle();
+
+    final notePreview = tester.widget<Text>(find.text(longNote));
+    expect(notePreview.maxLines, 1);
+    expect(notePreview.overflow, TextOverflow.ellipsis);
+
+    await tester.tap(
+      find.byKey(const Key('transaction-journal-button-journal-target')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Trade journal'), findsOneWidget);
+    expect(find.text('Apple Inc.'), findsOneWidget);
+    expect(find.text('2026-06-10'), findsWidgets);
+    expect(find.text('12'), findsWidgets);
+    expect(find.text(r'$123.45'), findsWidgets);
+    final noteTop = tester
+        .getTopLeft(find.byKey(const Key('transaction-journal-note-field')))
+        .dy;
+    final resultTop = tester.getTopLeft(find.text('Result')).dy;
+    final assessmentTop = tester
+        .getTopLeft(
+          find.byKey(const Key('transaction-journal-assessment-field')),
+        )
+        .dy;
+    expect(noteTop, lessThan(resultTop));
+    expect(resultTop, lessThan(assessmentTop));
+
+    await tester.enterText(
+      find.byKey(const Key('transaction-journal-note-field')),
+      'Updated transaction note',
+    );
+    await tester.tap(find.text('Bad'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('transaction-journal-assessment-field')),
+      'Follow-up assessment',
+    );
+    await tester.tap(find.byKey(const Key('transaction-journal-save-button')));
+    await tester.pumpAndSettle();
+
+    expect(repository.savedEntry?.transactionId, 'journal-target');
+    expect(repository.savedEntry?.memo, 'Updated transaction note');
+    expect(repository.savedEntry?.postTradeEvaluation, 'Follow-up assessment');
+    expect(repository.savedEntry?.rating, TradeJournalRating.bad);
+    expect(find.text('Updated transaction note'), findsOneWidget);
+  });
+
+  testWidgets('validates required quantity and price before saving', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add entry'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('transaction-save-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Quantity is required'), findsOneWidget);
+    expect(find.text('Price is required'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('transaction-quantity-field')),
+      '0',
+    );
+    await tester.enterText(
+      find.byKey(const Key('transaction-price-field')),
+      '0',
+    );
+    await tester.tap(find.byKey(const Key('transaction-save-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Quantity must be greater than zero'), findsOneWidget);
+    expect(find.text('Price must be greater than zero'), findsOneWidget);
+  });
+
+  testWidgets('rejects non-finite numeric input before saving', (tester) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add entry'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('transaction-quantity-field')),
+      'NaN',
+    );
+    await tester.enterText(
+      find.byKey(const Key('transaction-price-field')),
+      'Infinity',
+    );
+    await tester.tap(find.byKey(const Key('transaction-save-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Quantity must be finite'), findsOneWidget);
+    expect(find.text('Price must be finite'), findsOneWidget);
+    expect(find.text('Record ledger entry'), findsOneWidget);
+  });
+
+  testWidgets('hides linked fee and tax fields for cash-only entries', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add entry'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('transaction-fees-field')), findsOneWidget);
+    expect(find.byKey(const Key('transaction-tax-field')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('transaction-type-field')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fee').last);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('transaction-quantity-field')), findsNothing);
+    expect(find.byKey(const Key('transaction-fees-field')), findsNothing);
+    expect(find.byKey(const Key('transaction-tax-field')), findsNothing);
+    expect(find.widgetWithText(TextFormField, 'Amount'), findsOneWidget);
+  });
+
+  testWidgets('requires different source and target exchange currencies', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add entry'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('transaction-type-field')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Exchange').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('transaction-currency-field')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('USD (US Dollar)').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('transaction-quantity-field')),
+      '10',
+    );
+    await tester.enterText(
+      find.byKey(const Key('transaction-price-field')),
+      '1400',
+    );
+    await tester.tap(find.byKey(const Key('transaction-save-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Choose different currencies'), findsOneWidget);
+    expect(find.byKey(const Key('transaction-fees-field')), findsOneWidget);
+    expect(find.byKey(const Key('transaction-tax-field')), findsOneWidget);
+  });
+
+  testWidgets('blocks sell entries above available local quantity', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add entry'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('transaction-type-field')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sell').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('transaction-asset-field')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('AAPL').last);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('transaction-quantity-field')),
+      '43',
+    );
+    await tester.enterText(
+      find.byKey(const Key('transaction-price-field')),
+      '190',
+    );
+    await tester.tap(find.byKey(const Key('transaction-save-button')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Cannot sell more than 42.00 available shares'),
+      findsOneWidget,
+    );
+    expect(find.text('Record ledger entry'), findsOneWidget);
+  });
+
+  testWidgets('saves a dividend as a historical ledger entry', (tester) async {
+    await tester.pumpWidget(
+      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add entry'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('transaction-type-field')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dividend').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('transaction-asset-field')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('AAPL').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('transaction-quantity-field')),
+      '4',
+    );
+    await tester.enterText(
+      find.byKey(const Key('transaction-price-field')),
+      '1.25',
+    );
+    await tester.enterText(
+      find.byKey(const Key('transaction-memo-field')),
+      'Quarterly dividend',
+    );
+    await tester.tap(find.byKey(const Key('transaction-save-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Dividend'), findsWidgets);
+    expect(find.text(r'$1.25'), findsOneWidget);
+    expect(find.text(r'$5.00'), findsNothing);
+    expect(find.text('Quarterly dividend'), findsOneWidget);
+  });
+}
+
+Widget _wrap(Widget child) {
+  return MaterialApp(
+    theme: AppTheme.dark(),
+    home: Scaffold(body: child),
+  );
+}
+
+class _EmptyTransactionsRepository extends MockInvestmentRepository {
+  _EmptyTransactionsRepository() : super.seeded();
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() async => [];
+}
+
+class _FailingTransactionsRepository extends MockInvestmentRepository {
+  _FailingTransactionsRepository() : super.seeded();
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() async {
+    throw Exception('transaction load failed');
+  }
+}
+
+class _BlankTransactionsRepository extends MockInvestmentRepository {
+  _BlankTransactionsRepository() : super.seeded();
+
+  final List<Asset> _assets = [];
+  TransactionRecord? addedTransaction;
+
+  @override
+  List<Asset> get allAssets => List.unmodifiable(_assets);
+
+  @override
+  Future<PortfolioSnapshot> getSnapshot() async {
+    return PortfolioSnapshot(
+      holdings: const [],
+      cashBalances: const {'KRW': 0, 'USD': 0},
+      refreshedAt: DateTime.utc(2026, 1, 1),
+    );
+  }
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() async => const [];
+
+  @override
+  Future<void> addTransaction(TransactionRecord transaction) async {
+    addedTransaction = transaction;
+    _assets.add(transaction.asset);
+  }
+}
+
+class _RejectingTransactionsRepository extends MockInvestmentRepository {
+  _RejectingTransactionsRepository() : super.seeded();
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() async => const [];
+
+  @override
+  Future<void> addTransaction(TransactionRecord transaction) async {
+    throw const PortfolioAccountingException('Test validation failed.');
+  }
+}
+
+class _ManyTransactionsRepository extends MockInvestmentRepository {
+  _ManyTransactionsRepository() : super.seeded();
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() async {
+    final asset = allAssets.firstWhere((asset) => asset.ticker == 'AAPL');
+    return [
+      for (var day = 25; day >= 1; day--)
+        testTransaction(
+          id: 'window-$day',
+          asset: asset,
+          date: DateTime(2026, 6, day),
+          price: 100.0 + day,
+          memo: 'Ledger $day',
+        ),
+    ];
+  }
+}
+
+class _SellPnLTransactionsRepository extends MockInvestmentRepository {
+  _SellPnLTransactionsRepository() : super.seeded();
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() async {
+    final asset = allAssets.firstWhere((asset) => asset.ticker == 'AAPL');
+    return [
+      testTransaction(
+        id: 'sell-profit',
+        asset: asset,
+        type: TransactionType.sell,
+        date: DateTime(2026, 6, 2),
+        quantity: 2,
+        price: 100,
+        fees: 2,
+        memo: 'Sell for gain',
+      ),
+      testTransaction(
+        id: 'buy-cost-basis',
+        asset: asset,
+        date: DateTime(2026, 6, 1),
+        quantity: 2,
+        price: 50,
+        memo: 'Cost basis',
+      ),
+    ];
+  }
+}
+
+class _SortTransactionsRepository extends MockInvestmentRepository {
+  _SortTransactionsRepository() : super.seeded();
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() async {
+    final apple = allAssets.firstWhere((asset) => asset.ticker == 'AAPL');
+    final microsoft = allAssets.firstWhere((asset) => asset.ticker == 'MSFT');
+    return [
+      testTransaction(
+        id: 'sort-msft',
+        asset: microsoft,
+        date: DateTime(2026, 6, 3),
+        price: 410,
+        memo: 'Microsoft grouped',
+      ),
+      testTransaction(
+        id: 'sort-aapl-newer',
+        asset: apple,
+        date: DateTime(2026, 6, 2),
+        price: 200,
+        memo: 'Apple grouped newer',
+      ),
+      testTransaction(
+        id: 'sort-aapl-older',
+        asset: apple,
+        date: DateTime(2026, 6, 1),
+        price: 190,
+        memo: 'Apple grouped older',
+      ),
+    ];
+  }
+}
+
+class _FilterTransactionsRepository extends MockInvestmentRepository {
+  _FilterTransactionsRepository() : super.seeded();
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() async {
+    final apple = allAssets.firstWhere((asset) => asset.ticker == 'AAPL');
+    final microsoft = allAssets.firstWhere((asset) => asset.ticker == 'MSFT');
+    return [
+      testTransaction(
+        id: 'filter-msft',
+        asset: microsoft,
+        date: DateTime(2026, 6, 3),
+        price: 410,
+        memo: 'Microsoft exact day',
+      ),
+      testTransaction(
+        id: 'filter-aapl-range',
+        asset: apple,
+        date: DateTime(2026, 6, 2),
+        price: 200,
+        memo: 'Apple range day',
+      ),
+      testTransaction(
+        id: 'filter-aapl-outside',
+        asset: apple,
+        date: DateTime(2026, 5, 30),
+        price: 190,
+        memo: 'Apple outside range',
+      ),
+    ];
+  }
+}
+
+class _JournalTransactionsRepository extends MockInvestmentRepository {
+  _JournalTransactionsRepository() : super.seeded();
+
+  final List<TradeJournalEntry> _entries = [];
+  TradeJournalEntry? savedEntry;
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() async {
+    final apple = allAssets.firstWhere((asset) => asset.ticker == 'AAPL');
+    return [
+      testTransaction(
+        id: 'journal-target',
+        asset: apple,
+        date: DateTime(2026, 6, 10),
+        quantity: 12,
+        price: 123.45,
+        memo:
+            'This note is intentionally long enough to be clipped in the transaction table preview.',
+      ),
+    ];
+  }
+
+  @override
+  Future<List<TradeJournalEntry>> getEntries() async => List.of(_entries);
+
+  @override
+  Future<void> saveEntry(TradeJournalEntry entry) async {
+    savedEntry = entry;
+    final index = _entries.indexWhere((item) => item.id == entry.id);
+    if (index >= 0) {
+      _entries[index] = entry;
+    } else {
+      _entries.add(entry);
+    }
+  }
+}

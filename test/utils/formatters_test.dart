@@ -1,0 +1,47 @@
+import 'package:portfolio_journal/utils/formatters.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('formats KRW without decimal places', () {
+    expect(formatCurrency(0), '₩0');
+    expect(formatCurrency(1234.56), '₩1,235');
+    expect(formatCurrency(-9876.4), '-₩9,876');
+  });
+
+  test('does not abbreviate KRW or USD compact currency', () {
+    expect(formatCompactCurrency(1234567.89), '₩1,234,568');
+    expect(
+      formatCompactCurrency(1234567.89, currency: 'USD'),
+      r'$1,234,567.89',
+    );
+  });
+
+  test('formats negative compact currency with sign before prefix', () {
+    expect(formatCompactCurrency(-1250, currency: 'EUR'), '-EUR 1.3K');
+    expect(
+      formatCompactCurrency(-1250000, currency: 'EUR', symbol: '€'),
+      '-€1.3M',
+    );
+  });
+
+  test('formats quantities without unnecessary trailing decimals', () {
+    expect(formatQuantity(42), '42');
+    expect(formatQuantity(42.5), '42.5');
+    expect(formatQuantity(0.18), '0.18');
+    expect(formatQuantity(2.4000), '2.4');
+  });
+
+  test('formats relative data age', () {
+    final now = DateTime.utc(2026, 6, 12, 12);
+
+    expect(
+      formatRelativeAge(DateTime.utc(2026, 6, 12, 11, 58), now: now),
+      '2m old',
+    );
+    expect(formatRelativeAge(DateTime.utc(2026, 6, 12, 9), now: now), '3h old');
+    expect(
+      formatRelativeAge(DateTime.utc(2026, 6, 10, 12), now: now),
+      '2d old',
+    );
+  });
+}

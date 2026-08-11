@@ -1,0 +1,275 @@
+import 'package:portfolio_journal/models/asset.dart';
+import 'package:portfolio_journal/models/asset_price_history.dart';
+import 'package:portfolio_journal/models/portfolio_snapshot.dart';
+import 'package:portfolio_journal/services/market_data_service.dart';
+import 'package:portfolio_journal/services/portfolio_server_client.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('parses Upbit KRW crypto ticker payload fields', () {
+    final quote = MarketQuote.fromUpbitJson({
+      'market': 'KRW-BTC',
+      'trade_price': 103500000,
+      'acc_trade_volume_24h': 1234.5,
+      'signed_change_rate': 0.025,
+      'timestamp': 1780916400000,
+    });
+
+    expect(quote.symbol, 'KRW-BTC');
+    expect(quote.currency, 'KRW');
+    expect(quote.price, 103500000);
+    expect(quote.dayChangePercent, 0.025);
+    expect(quote.marketTime?.isUtc, isTrue);
+  });
+
+  test('normalizes BTC and ETH into Upbit KRW market symbols', () {
+    expect(upbitMarketForSymbol('BTC'), 'KRW-BTC');
+    expect(upbitMarketForSymbol('eth'), 'KRW-ETH');
+    expect(upbitMarketForSymbol('KRW-BTC'), 'KRW-BTC');
+  });
+
+  test(
+    'composite local refresh skips equity symbols and keeps Upbit crypto',
+    () async {
+      final upbit = _FakeUpbitMarketDataService({
+        'KRW-BTC': MarketQuote(
+          symbol: 'KRW-BTC',
+          price: 103500000,
+          currency: 'KRW',
+          marketTime: DateTime.utc(2026, 6, 14),
+        ),
+      });
+      final service = CompositeMarketDataService(upbit: upbit);
+
+      final quotes = await service.fetchQuotes(['AAPL', 'BTC']);
+
+      expect(upbit.requestedSymbols, ['BTC']);
+      expect(quotes.keys, containsAll(['KRW-BTC', 'BTC']));
+      expect(quotes.keys, isNot(contains('AAPL')));
+    },
+  );
+
+  test('composite local snapshot reports missing USD FX as skipped', () async {
+    final upbit = _FakeUpbitMarketDataService(const {});
+    final service = CompositeMarketDataService(upbit: upbit);
+
+    final snapshot = await service.fetchSnapshot(const [
+      Asset(
+        ticker: 'AAPL',
+        name: 'Apple Inc.',
+        type: AssetType.stock,
+        market: 'US',
+        sector: 'Technology',
+        currency: 'USD',
+      ),
+    ]);
+
+    expect(snapshot.quotes, isEmpty);
+    expect(snapshot.exchangeRates, {'KRW': 1.0});
+    expect(snapshot.exchangeRatesFreshness.status, DataFreshnessStatus.skipped);
+    expect(snapshot.exchangeRatesFreshness.source, 'local-cache');
+  });
+
+  test('server provider maps yfinance quotes, FX, and indices', () async {
+    final api = _FakeServerMarketDataApi();
+    final service = ServerMarketDataService(api);
+
+    final snapshot = await service.fetchSnapshot(const [
+      Asset(
+        ticker: 'AAPL',
+        name: 'Apple Inc.',
+        type: AssetType.stock,
+        market: 'US',
+        sector: 'Technology',
+        currency: 'USD',
+      ),
+    ], includeIndices: true);
+
+    expect(api.assets.single.ticker, 'AAPL');
+    expect(api.includeExchangeRates, isTrue);
+    expect(api.includeIndices, isTrue);
+    expect(snapshot.quotes['AAPL']?.price, 200);
+    expect(snapshot.exchangeRates['USD'], 1380);
+    expect(snapshot.marketIndicators.single.id, 'SP500');
+    expect(snapshot.source, 'yfinance');
+  });
+
+  test('server provider maps daily candle history and freshness', () async {
+    final api = _FakeServerMarketDataApi();
+    final service = ServerMarketDataService(api);
+    const asset = Asset(
+      ticker: 'NVDA',
+      name: 'NVIDIA Corp.',
+      type: AssetType.stock,
+      market: 'US',
+      sector: 'Technology',
+      currency: 'USD',
+    );
+
+    final history = await service.fetchHistory(
+      asset,
+      range: MarketHistoryRange.oneMonth,
+    );
+
+    expect(api.historyAsset?.ticker, 'NVDA');
+    expect(api.historyRange, '1M');
+    expect(api.historyInterval, '1d');
+    expect(history.provider, 'yfinance');
+    expect(history.providerSymbol, 'NVDA');
+    expect(history.range, MarketHistoryRange.oneMonth);
+    expect(history.interval, MarketHistoryInterval.oneDay);
+    expect(history.freshness.status, DataFreshnessStatus.stale);
+    expect(history.candles.map((candle) => candle.close), [184, 182]);
+  });
+
+  test('server provider treats cached candle history as non-problem', () async {
+    final api = _FakeServerMarketDataApi(historyFreshnessStatus: 'cached');
+    final service = ServerMarketDataService(api);
+    const asset = Asset(
+      ticker: 'NVDA',
+      name: 'NVIDIA Corp.',
+      type: AssetType.stock,
+      market: 'US',
+      sector: 'Technology',
+      currency: 'USD',
+    );
+
+    final history = await service.fetchHistory(asset);
+
+    expect(history.freshness.status, DataFreshnessStatus.cached);
+    expect(history.freshness.isProblem, isFalse);
+    expect(history.candles, isNotEmpty);
+  });
+
+  test('server provider rejects unknown candle freshness status', () async {
+    final api = _FakeServerMarketDataApi(historyFreshnessStatus: 'warming');
+    final service = ServerMarketDataService(api);
+    const asset = Asset(
+      ticker: 'NVDA',
+      name: 'NVIDIA Corp.',
+      type: AssetType.stock,
+      market: 'US',
+      sector: 'Technology',
+      currency: 'USD',
+    );
+
+    await expectLater(
+      service.fetchHistory(asset),
+      throwsA(isA<FormatException>()),
+    );
+  });
+}
+
+class _FakeUpbitMarketDataService extends UpbitMarketDataService {
+  _FakeUpbitMarketDataService(this.quotes);
+
+  final Map<String, MarketQuote> quotes;
+  final requestedSymbols = <String>[];
+
+  @override
+  Future<Map<String, MarketQuote>> fetchQuotes(Iterable<String> symbols) async {
+    requestedSymbols.addAll(symbols);
+    return {
+      for (final entry in quotes.entries) entry.key: entry.value,
+      for (final entry in quotes.entries)
+        if (entry.key.startsWith('KRW-'))
+          entry.key.split('-').last: entry.value,
+    };
+  }
+}
+
+class _FakeServerMarketDataApi
+    implements PortfolioServerMarketDataApi, PortfolioServerMarketHistoryApi {
+  _FakeServerMarketDataApi({this.historyFreshnessStatus = 'stale'});
+
+  List<PortfolioServerMarketAsset> assets = const [];
+  bool? includeExchangeRates;
+  bool? includeIndices;
+  PortfolioServerMarketAsset? historyAsset;
+  String? historyRange;
+  String? historyInterval;
+  final String historyFreshnessStatus;
+
+  @override
+  Future<PortfolioServerMarketSnapshot> fetchMarketData({
+    required Iterable<PortfolioServerMarketAsset> assets,
+    required bool includeExchangeRates,
+    required bool includeIndices,
+  }) async {
+    this.assets = assets.toList();
+    this.includeExchangeRates = includeExchangeRates;
+    this.includeIndices = includeIndices;
+    return PortfolioServerMarketSnapshot(
+      provider: 'yfinance',
+      quotes: [
+        PortfolioServerMarketQuote(
+          symbol: 'AAPL',
+          price: 200,
+          currency: 'USD',
+          dayChangePercent: 0.01,
+          marketTime: DateTime.utc(2026, 7, 28),
+        ),
+      ],
+      exchangeRates: const {'KRW': 1, 'USD': 1380},
+      indicators: [
+        PortfolioServerMarketIndicator(
+          id: 'SP500',
+          label: 'S&P 500',
+          value: 6400,
+          dayChangePercent: 0.005,
+          type: 'equityIndex',
+          source: 'yfinance',
+          asOf: DateTime.utc(2026, 7, 28),
+        ),
+      ],
+      asOf: DateTime.utc(2026, 7, 28),
+      failedSymbols: const [],
+    );
+  }
+
+  @override
+  Future<PortfolioServerMarketHistory> fetchMarketHistory({
+    required PortfolioServerMarketAsset asset,
+    required String range,
+    required String interval,
+  }) async {
+    historyAsset = asset;
+    historyRange = range;
+    historyInterval = interval;
+    return PortfolioServerMarketHistory(
+      provider: 'yfinance',
+      providerSymbol: asset.ticker,
+      interval: interval,
+      range: range,
+      currency: asset.currency,
+      adjusted: true,
+      asOf: DateTime.utc(2026, 8, 8),
+      freshness: PortfolioServerMarketHistoryFreshness(
+        status: historyFreshnessStatus,
+        asOf: DateTime.utc(2026, 8, 7),
+        message: historyFreshnessStatus == 'stale'
+            ? 'History cache is stale.'
+            : null,
+      ),
+      candles: [
+        PortfolioServerMarketCandle(
+          time: DateTime.utc(2026, 8, 6),
+          open: 180,
+          high: 185,
+          low: 178,
+          close: 184,
+          volume: 12345678,
+        ),
+        PortfolioServerMarketCandle(
+          time: DateTime.utc(2026, 8, 7),
+          open: 184,
+          high: 186,
+          low: 181,
+          close: 182,
+          volume: 11234567,
+        ),
+      ],
+      failedSymbols: const [],
+    );
+  }
+}

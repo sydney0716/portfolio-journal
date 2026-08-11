@@ -1,0 +1,499 @@
+import 'dart:async';
+
+import 'package:portfolio_journal/models/models.dart';
+import 'package:portfolio_journal/screens/dashboard_screen.dart';
+import 'package:portfolio_journal/theme/app_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/mock_investment_repository.dart';
+
+const _asset = Asset(
+  ticker: 'ACME',
+  name: 'Acme Corp',
+  type: AssetType.stock,
+  market: 'US',
+  sector: 'Industrials',
+);
+
+final _refreshedAt = DateTime(2026, 6, 1, 9, 30);
+
+void main() {
+  testWidgets('dashboard shows compact portfolio summary', (tester) async {
+    final holding = Holding(
+      asset: _asset,
+      quantity: 10,
+      averagePrice: 8,
+      latestPrice: 12,
+    );
+    final transaction = TransactionRecord(
+      id: 'txn-test',
+      asset: _asset,
+      side: TransactionSide.buy,
+      date: DateTime(2026, 5, 3),
+      quantity: 2,
+      price: 12.5,
+      fees: 0,
+      tax: 0,
+      memo: '',
+    );
+    final repository = _DashboardRepository(
+      () async => _snapshot(holdings: [holding], cash: 50),
+      transactionsLoader: () async => [transaction],
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Refresh latest prices'), findsOneWidget);
+    expect(find.text('Refresh'), findsNothing);
+    expect(find.textContaining('Last local refresh'), findsNothing);
+    expect(find.text('Portfolio overview'), findsNothing);
+    expect(find.text('₩170'), findsNWidgets(2));
+    expect(find.textContaining('Total portfolio value'), findsNothing);
+    expect(find.textContaining('Cash:'), findsNothing);
+    expect(find.text('₩50 KRW cash'), findsNothing);
+    expect(find.text('Invested'), findsOneWidget);
+    expect(find.text('Cash'), findsOneWidget);
+    expect(find.text('Total'), findsOneWidget);
+    expect(find.text('₩120'), findsOneWidget);
+    expect(find.text('₩50'), findsOneWidget);
+    expect(find.text('Unrealized P&L'), findsNothing);
+    expect(find.text('Realized P&L'), findsNothing);
+    expect(find.textContaining('+₩40'), findsOneWidget);
+    expect(find.text('Recent activity'), findsNothing);
+    expect(find.text('Buy ACME'), findsNothing);
+    expect(find.text(r'2026-05-03 - 2 units at $12.50'), findsNothing);
+    expect(find.text('KOSPI'), findsNothing);
+    expect(find.text('S&P 500'), findsNothing);
+    expect(find.text('NASDAQ'), findsNothing);
+    expect(find.text('USD/KRW'), findsNothing);
+    expect(find.text('Portfolio concentration'), findsNothing);
+  });
+
+  testWidgets('dashboard shows a useful empty portfolio state', (tester) async {
+    final repository = _DashboardRepository(() async => _snapshot());
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    expect(find.text('No portfolio data yet'), findsOneWidget);
+    expect(find.text('No allocation yet'), findsNothing);
+    expect(find.text('No positions to map'), findsOneWidget);
+    expect(find.text('No transactions recorded yet'), findsNothing);
+    expect(find.text('₩0'), findsWidgets);
+  });
+
+  testWidgets('dashboard keeps allocation grouping control off the page', (
+    tester,
+  ) async {
+    final holding = Holding(
+      asset: _asset,
+      quantity: 10,
+      averagePrice: 8,
+      latestPrice: 12,
+    );
+    final repository = _DashboardRepository(
+      () async => _snapshot(holdings: [holding], cash: 50),
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Type'), findsNothing);
+    expect(find.text('Currency'), findsNothing);
+    expect(find.text('Assets'), findsNothing);
+    expect(find.text('Stock'), findsNothing);
+  });
+
+  testWidgets('dashboard heatmap toggles between daily change and P/L', (
+    tester,
+  ) async {
+    final holding = Holding(
+      asset: _asset,
+      quantity: 10,
+      averagePrice: 8,
+      latestPrice: 12,
+      dayChangePercent: 0.05,
+    );
+    final repository = _DashboardRepository(
+      () async => _snapshot(holdings: [holding], cash: 50),
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    expect(find.text('+5.0%'), findsOneWidget);
+    expect(find.text('+50.0%'), findsNothing);
+
+    await tester.tap(find.text('P/L'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('+50.0%'), findsOneWidget);
+    expect(find.text('+5.0%'), findsNothing);
+  });
+
+  testWidgets('dashboard heatmap opens asset details', (tester) async {
+    final holding = Holding(
+      asset: _asset,
+      quantity: 10,
+      averagePrice: 8,
+      latestPrice: 12,
+      dayChangePercent: 0.05,
+    );
+    final transaction = TransactionRecord(
+      id: 'acme-buy',
+      asset: _asset,
+      type: TransactionType.buy,
+      date: DateTime(2026, 5, 3),
+      quantity: 10,
+      price: 8,
+      fees: 0,
+      tax: 0,
+      memo: 'Opened the position.',
+    );
+    final repository = _DashboardRepository(
+      () async => _snapshot(holdings: [holding]),
+      transactionsLoader: () async => [transaction],
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Acme Corp'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('asset-detail-top-row')), findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('asset-detail-header-name')))
+          .data,
+      'Acme Corp',
+    );
+    expect(find.byKey(const Key('asset-transaction-acme-buy')), findsOneWidget);
+  });
+
+  testWidgets('dashboard market indicators show percent moves and decimals', (
+    tester,
+  ) async {
+    final repository = _DashboardRepository(
+      () async => _snapshot(),
+      marketIndicatorsLoader: () async => [
+        const MarketIndicator(
+          id: 'KOSPI',
+          label: 'KOSPI',
+          value: 3005.10,
+          dayChangePercent: 0.051,
+        ),
+        const MarketIndicator(
+          id: 'SP500',
+          label: 'S&P 500',
+          value: 5500,
+          dayChangePercent: 0.019,
+        ),
+        const MarketIndicator(
+          id: 'IXIC',
+          label: 'NASDAQ',
+          value: 17850.40,
+          dayChangePercent: 0.01234,
+        ),
+        const MarketIndicator(
+          id: 'KOSDAQ',
+          label: 'KOSDAQ',
+          value: 905.40,
+          dayChangePercent: -0.0034,
+        ),
+        const MarketIndicator(
+          id: 'USD_KRW',
+          label: 'USD/KRW',
+          value: 1388.50,
+          dayChangePercent: 0.00234,
+          type: MarketIndicatorType.exchangeRate,
+        ),
+      ],
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('market-indicator-strip')), findsOneWidget);
+    expect(find.text('3,005.10'), findsOneWidget);
+    expect(find.text('+5.10%'), findsOneWidget);
+    expect(find.text('5,500.0'), findsOneWidget);
+    expect(find.text('+1.9%'), findsOneWidget);
+    expect(find.text('17,850.40'), findsOneWidget);
+    expect(find.text('+1.23%'), findsOneWidget);
+    expect(find.text('905.40'), findsOneWidget);
+    expect(find.text('-0.34%'), findsOneWidget);
+    expect(find.text('₩1,388.50'), findsOneWidget);
+    expect(find.text('+0.23%'), findsOneWidget);
+
+    final rowTop = tester.getTopLeft(find.text('USD/KRW')).dy;
+    expect(tester.getTopLeft(find.text('S&P 500')).dy, closeTo(rowTop, 1));
+    expect(tester.getTopLeft(find.text('NASDAQ')).dy, closeTo(rowTop, 1));
+    expect(tester.getTopLeft(find.text('KOSPI')).dy, closeTo(rowTop, 1));
+    expect(tester.getTopLeft(find.text('KOSDAQ')).dy, closeTo(rowTop, 1));
+  });
+
+  testWidgets('dashboard shows loading state while local data is pending', (
+    tester,
+  ) async {
+    final completer = Completer<PortfolioSnapshot>();
+    final repository = _DashboardRepository(() => completer.future);
+
+    await _pumpDashboard(tester, repository);
+    await tester.pump();
+
+    expect(find.text('Loading portfolio'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+    completer.complete(_snapshot());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('dashboard shows retryable error state', (tester) async {
+    final repository = _DashboardRepository(
+      () async => throw StateError('local data unavailable'),
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Dashboard data could not be loaded'), findsOneWidget);
+    expect(find.text('Bad state: local data unavailable'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+  });
+
+  testWidgets('dashboard falls back when market indicators are unavailable', (
+    tester,
+  ) async {
+    final repository = _DashboardRepository(
+      () async => _snapshot(),
+      marketIndicatorsLoader: () async {
+        throw TypeError();
+      },
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Dashboard data could not be loaded'), findsNothing);
+    expect(find.text('KOSPI'), findsNothing);
+    expect(find.text('S&P 500'), findsNothing);
+    expect(find.text('NASDAQ'), findsNothing);
+    expect(find.text('USD/KRW'), findsNothing);
+  });
+
+  testWidgets('dashboard hides market indicator source status', (tester) async {
+    final repository = _DashboardRepository(
+      () async => _snapshot(),
+      marketIndicatorsLoader: () async => [
+        const MarketIndicator(
+          id: 'KOSPI',
+          label: 'KOSPI',
+          value: 3005.10,
+          dayChangePercent: 0.005,
+          source: 'server-cache',
+          status: DataFreshnessStatus.stale,
+        ),
+      ],
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    expect(find.text('KOSPI'), findsOneWidget);
+    expect(find.textContaining('server-cache'), findsNothing);
+    expect(find.text('server-cache · stale'), findsNothing);
+  });
+
+  testWidgets('dashboard reports refresh failures without clearing data', (
+    tester,
+  ) async {
+    final holding = Holding(
+      asset: _asset,
+      quantity: 10,
+      averagePrice: 8,
+      latestPrice: 12,
+    );
+    final repository = _DashboardRepository(
+      () async => _snapshot(holdings: [holding], cash: 50),
+      refreshLoader: () async => throw StateError('bad app token'),
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Refresh latest prices'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('₩170'), findsNWidgets(2));
+    expect(find.textContaining('Latest price refresh failed'), findsOneWidget);
+  });
+
+  testWidgets('dashboard warns about stale quote values without metadata', (
+    tester,
+  ) async {
+    final holding = Holding(
+      asset: _asset,
+      quantity: 10,
+      averagePrice: 8,
+      latestPrice: 12,
+    );
+    final repository = _DashboardRepository(
+      () async => _snapshot(
+        holdings: [holding],
+        priceFreshness: const DataFreshness(
+          source: 'server-cache',
+          status: DataFreshnessStatus.stale,
+          message: 'Server quote cache is stale.',
+        ),
+      ),
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Portfolio prices'), findsNothing);
+    expect(find.textContaining('server-cache'), findsNothing);
+    expect(
+      find.textContaining('Some asset prices are stale or missing'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('dashboard warns about stale FX values without metadata', (
+    tester,
+  ) async {
+    final holding = Holding(
+      asset: _asset,
+      quantity: 10,
+      averagePrice: 8,
+      latestPrice: 12,
+    );
+    final repository = _DashboardRepository(
+      () async => _snapshot(
+        holdings: [holding],
+        fxFreshness: const DataFreshness(
+          source: 'local-cache',
+          status: DataFreshnessStatus.stale,
+          message: 'USD/KRW refresh unavailable; using previous rate.',
+        ),
+      ),
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('FX USD/KRW'), findsNothing);
+    expect(find.textContaining('local-cache'), findsNothing);
+    expect(
+      find.textContaining('The FX rate is stale, missing, or a fallback value'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('dashboard does not show refresh success on failed outcome', (
+    tester,
+  ) async {
+    final holding = Holding(
+      asset: _asset,
+      quantity: 10,
+      averagePrice: 8,
+      latestPrice: 12,
+    );
+    final failed = RefreshOutcome.failed(
+      attemptedAt: DateTime.utc(2026, 6, 1, 9, 45),
+      source: 'server-cache',
+      message: 'Server quote refresh failed.',
+    );
+    final repository = _DashboardRepository(
+      () async => _snapshot(holdings: [holding], cash: 50),
+      refreshLoader: () async => _snapshot(
+        holdings: [holding],
+        cash: 50,
+        refreshOutcome: failed,
+        priceFreshness: failed.toPriceFreshness(asOf: _refreshedAt),
+      ),
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Refresh latest prices'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('₩170'), findsNWidgets(2));
+    expect(find.textContaining('Latest price refresh failed'), findsWidgets);
+    expect(find.textContaining('Server quote refresh failed'), findsNothing);
+    expect(find.textContaining('cached data'), findsNothing);
+    expect(find.textContaining('Latest prices refreshed'), findsNothing);
+  });
+}
+
+Future<void> _pumpDashboard(
+  WidgetTester tester,
+  MockInvestmentRepository repository,
+) {
+  return tester.pumpWidget(
+    MaterialApp(
+      theme: AppTheme.dark(),
+      home: Scaffold(body: DashboardScreen(repository: repository)),
+    ),
+  );
+}
+
+PortfolioSnapshot _snapshot({
+  List<Holding> holdings = const [],
+  double cash = 0,
+  DataFreshness? priceFreshness,
+  DataFreshness? fxFreshness,
+  RefreshOutcome? refreshOutcome,
+}) {
+  return PortfolioSnapshot(
+    holdings: holdings,
+    cashBalance: cash,
+    refreshedAt: _refreshedAt,
+    priceFreshness: priceFreshness,
+    fxFreshness: fxFreshness,
+    refreshOutcome: refreshOutcome,
+  );
+}
+
+class _DashboardRepository extends MockInvestmentRepository {
+  _DashboardRepository(
+    this._snapshotLoader, {
+    this._refreshLoader,
+    Future<List<TransactionRecord>> Function()? transactionsLoader,
+    Future<List<MarketIndicator>> Function()? marketIndicatorsLoader,
+  }) : _transactionsLoader =
+           transactionsLoader ?? (() async => const <TransactionRecord>[]),
+       _marketIndicatorsLoader =
+           marketIndicatorsLoader ?? (() async => const <MarketIndicator>[]),
+       super.seeded();
+
+  final Future<PortfolioSnapshot> Function() _snapshotLoader;
+  final Future<PortfolioSnapshot> Function()? _refreshLoader;
+  final Future<List<TransactionRecord>> Function() _transactionsLoader;
+  final Future<List<MarketIndicator>> Function() _marketIndicatorsLoader;
+
+  @override
+  Future<PortfolioSnapshot> getSnapshot() {
+    return _snapshotLoader();
+  }
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() {
+    return _transactionsLoader();
+  }
+
+  @override
+  Future<List<MarketIndicator>> getMarketIndicators() {
+    return _marketIndicatorsLoader();
+  }
+
+  @override
+  Future<PortfolioSnapshot> refresh() {
+    return (_refreshLoader ?? _snapshotLoader)();
+  }
+}

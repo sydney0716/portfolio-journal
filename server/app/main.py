@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+import re
+import secrets
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Annotated, cast
+
+from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from .config import Settings
+from .market_data import (
+    MarketDataProvider,
+    MarketDataUnavailable,
+    MarketHistoryService,
+    create_market_data_provider,
+)
+from .models import (
+    MarketDataHistoryRequest,
+    MarketDataHistoryResponse,
+    MarketDataSnapshotRequest,
+    MarketDataSnapshotResponse,
+    PortfolioStateResponse,
+    PortfolioWriteRequest,
+)
+from .store import (
+    IdempotencyConflict,
+    MarketCandleStore,
+    PortfolioStore,
+    PostgresPortfolioStore,
+    RevisionConflict,
+    StoredPortfolio,
+)
+
+_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._~%:+/=-]{1,200}$")
+
+
+def create_app(
+    *,
+    settings: Settings | None = None,
+    store: PortfolioStore | None = None,
+    market_data_provider: MarketDataProvider | None = None,
+    market_history_now: Callable[[], datetime] | None = None,
+) -> FastAPI:
+    resolved_settings = settings or Settings.from_environment()
+    resolved_settings.validate()
+    resolved_store = store or PostgresPortfolioStore(resolved_settings.database_url)
+    resolved_market_data_provider = market_data_provider or create_market_data_provider(
+        resolved_settings
+    )
+    resolved_market_history_service = MarketHistoryService(
+        provider=resolved_market_data_provider,
+        store=cast(MarketCandleStore, resolved_store),
+        now=market_history_now,
+    )
+    bearer = HTTPBearer(auto_error=False)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        resolved_store.open()
+        try:
+            yield
+        finally:
+            resolved_store.close()
+
+    app = FastAPI(
+        title="Portfolio Journal API",
+        version="1.0.0",
+        lifespan=lifespan,
+    )
+
+    def authorize(
+        credentials: HTTPAuthorizationCredentials | None = Depends(bearer),  # noqa: B008
+    ) -> None:
+        if (
+            credentials is None
+            or credentials.scheme.lower() != "bearer"
+            or not secrets.compare_digest(
+                credentials.credentials,
+                resolved_settings.api_token,
+            )
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid credential.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    def response_for(stored: StoredPortfolio) -> PortfolioStateResponse:
+        return PortfolioStateResponse(
+            serverId=resolved_settings.server_id,
+            portfolioId=resolved_settings.portfolio_id,
+            revision=stored.revision,
+            updatedAt=stored.updated_at,
+            ledger=stored.ledger,
+        )
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        resolved_store.healthcheck()
+        return {"status": "ok"}
+
+    @app.get(
+        "/v1/portfolio",
+        response_model=PortfolioStateResponse,
+        response_model_by_alias=True,
+        dependencies=[Depends(authorize)],
+    )
+    def get_portfolio() -> PortfolioStateResponse:
+        stored = resolved_store.get(resolved_settings.portfolio_id)
+        if stored is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Portfolio is not initialized.",
+            )
+        return response_for(stored)
+
+    @app.put(
+        "/v1/portfolio",
+        response_model=PortfolioStateResponse,
+        response_model_by_alias=True,
+        dependencies=[Depends(authorize)],
+    )
+    def replace_portfolio(
+        request: PortfolioWriteRequest,
+        idempotency_key: Annotated[
+            str | None,
+            Header(alias="Idempotency-Key"),
+        ] = None,
+    ) -> PortfolioStateResponse | JSONResponse:
+        if idempotency_key is None or not _IDEMPOTENCY_KEY.fullmatch(idempotency_key):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A valid Idempotency-Key header is required.",
+            )
+        ledger = request.ledger.model_dump(by_alias=True, mode="json")
+        try:
+            stored = resolved_store.replace(
+                owner_id=resolved_settings.portfolio_id,
+                expected_revision=request.expected_revision,
+                ledger=ledger,
+                idempotency_key=idempotency_key,
+            )
+        except RevisionConflict as error:
+            return JSONResponse(
+                status_code=status.HTTP_409_CONFLICT,
+                content={
+                    "error": "revision_conflict",
+                    "currentRevision": error.current_revision,
+                },
+            )
+        except IdempotencyConflict:
+            return JSONResponse(
+                status_code=status.HTTP_409_CONFLICT,
+                content={"error": "idempotency_key_reused"},
+            )
+        return response_for(stored)
+
+    @app.post(
+        "/v1/market-data/snapshot",
+        response_model=MarketDataSnapshotResponse,
+        response_model_by_alias=True,
+        dependencies=[Depends(authorize)],
+    )
+    def get_market_data_snapshot(
+        request: MarketDataSnapshotRequest,
+    ) -> MarketDataSnapshotResponse:
+        try:
+            return resolved_market_data_provider.fetch_snapshot(request)
+        except MarketDataUnavailable as error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(error),
+            ) from error
+
+    @app.post(
+        "/v1/market-data/history",
+        response_model=MarketDataHistoryResponse,
+        response_model_by_alias=True,
+        dependencies=[Depends(authorize)],
+    )
+    def get_market_data_history(
+        request: MarketDataHistoryRequest,
+    ) -> MarketDataHistoryResponse:
+        try:
+            return resolved_market_history_service.fetch_history(request)
+        except MarketDataUnavailable as error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(error),
+            ) from error
+
+    return app
