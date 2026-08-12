@@ -32,8 +32,6 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Sync Toss Account'), findsNothing);
-
     await tester.tap(find.byKey(const Key('settings-refresh-button')));
     await tester.pumpAndSettle();
 

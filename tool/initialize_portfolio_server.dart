@@ -75,12 +75,8 @@ AppConfiguration? _serverConfiguration() {
     final environment = Platform.environment;
     return AppConfiguration.fromValues(
       dataMode: 'server',
-      serverUrl:
-          environment['PORTFOLIO_JOURNAL_SERVER_URL'] ??
-          environment['MYFINANCE_SERVER_URL'],
-      serverToken:
-          environment['PORTFOLIO_JOURNAL_SERVER_TOKEN'] ??
-          environment['MYFINANCE_SERVER_TOKEN'],
+      serverUrl: environment['PORTFOLIO_JOURNAL_SERVER_URL'],
+      serverToken: environment['PORTFOLIO_JOURNAL_SERVER_TOKEN'],
     );
   } on ArgumentError catch (error) {
     stderr.writeln(error.message);

@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../repositories/investment_repository.dart';
@@ -30,15 +29,11 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
-  static const _compactPreviewWidth = 390.0;
-  static const _windowChannel = MethodChannel('portfolio_journal/window');
-
   var _selectedIndex = 0;
   var _navigationMode = SettingsNavigationMode.auto;
   bool? _navigationRailExpandedOverride;
   var _showStatusChip = true;
   var _twoLineCompactHoldings = true;
-  var _compactPreview = false;
   late MarketRefreshPreferences _refreshPreferences;
   Timer? _autoRefreshTimer;
   bool _autoRefreshInFlight = false;
@@ -136,14 +131,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final selected = _destinations[_selectedIndex];
     return LayoutBuilder(
       builder: (context, constraints) {
-        final useCompactPreview =
-            _compactPreview && constraints.maxWidth > _compactPreviewWidth;
-        final layout = AdaptiveLayout.of(
-          context,
-          width: useCompactPreview
-              ? _compactPreviewWidth
-              : constraints.maxWidth,
-        );
+        final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
         final useRail = layout.useNavigationRail;
         final defaultExtendedRail = _extendedRailFor(layout);
         final extendedRail =
@@ -165,9 +153,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       padding: const EdgeInsets.only(right: 16),
                       child: _ModeChip(
                         compact: layout.isCompact,
-                        compactPreview: useCompactPreview,
                         storageStatus: widget.repository.effectiveStorageStatus,
-                        onPressed: _toggleCompactPreview,
                       ),
                     ),
                   ]
@@ -200,12 +186,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         );
 
         if (!useRail) {
-          return useCompactPreview
-              ? _CompactPreviewFrame(
-                  width: _compactPreviewWidth,
-                  child: content,
-                )
-              : content;
+          return content;
         }
 
         return Scaffold(
@@ -254,18 +235,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         );
       },
     );
-  }
-
-  Future<void> _toggleCompactPreview() async {
-    final enabled = !_compactPreview;
-    setState(() => _compactPreview = enabled);
-    try {
-      await _windowChannel.invokeMethod<void>('setCompactPreview', {
-        'enabled': enabled,
-      });
-    } on MissingPluginException {
-      // Non-macOS targets do not provide a native window to resize.
-    }
   }
 
   void _updateRefreshPreferences(MarketRefreshPreferences preferences) {
@@ -502,97 +471,44 @@ class _RailIcon extends StatelessWidget {
   }
 }
 
-class _CompactPreviewFrame extends StatelessWidget {
-  const _CompactPreviewFrame({required this.width, required this.child});
-
-  final double width;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return ColoredBox(
-          color: AppTheme.background,
-          child: Center(
-            child: SizedBox(
-              width: width,
-              height: constraints.maxHeight,
-              child: MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(size: Size(width, constraints.maxHeight)),
-                child: child,
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
 class _ModeChip extends StatelessWidget {
-  const _ModeChip({
-    required this.compact,
-    required this.compactPreview,
-    required this.storageStatus,
-    required this.onPressed,
-  });
+  const _ModeChip({required this.compact, required this.storageStatus});
 
   final bool compact;
-  final bool compactPreview;
   final RepositoryStorageStatus storageStatus;
-  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final tooltip = compactPreview
-        ? 'Switch to macOS layout'
-        : 'Switch to small Android layout';
     return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onPressed,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 8 : 10,
-              vertical: 6,
+      message: storageStatus.detail,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 8 : 10,
+          vertical: 6,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              storageStatus.isReadOnlyCache
+                  ? Icons.cloud_off_outlined
+                  : storageStatus.isServerBacked
+                  ? Icons.cloud_done_outlined
+                  : Icons.storage_outlined,
+              size: 14,
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  compactPreview
-                      ? Icons.phone_android
-                      : storageStatus.isReadOnlyCache
-                      ? Icons.cloud_off_outlined
-                      : storageStatus.isServerBacked
-                      ? Icons.cloud_done_outlined
-                      : Icons.storage_outlined,
-                  size: 14,
-                ),
-                if (!compact) ...[
-                  const SizedBox(width: 6),
-                  Text(
-                    compactPreview
-                        ? 'Compact preview'
-                        : storageStatus.isReadOnlyCache
-                        ? 'Offline cache'
-                        : storageStatus.isServerBacked
-                        ? 'Server'
-                        : 'Local',
-                    style: const TextStyle(
-                      color: AppTheme.textMuted,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
+            if (!compact) ...[
+              const SizedBox(width: 6),
+              Text(
+                storageStatus.isReadOnlyCache
+                    ? 'Offline cache'
+                    : storageStatus.isServerBacked
+                    ? 'Server'
+                    : 'Local',
+                style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
+              ),
+            ],
+          ],
         ),
       ),
     );

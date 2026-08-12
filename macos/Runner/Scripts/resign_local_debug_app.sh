@@ -24,13 +24,13 @@ if [ ! -d "$app_path" ]; then
   exit 0
 fi
 
-keychain="${PORTFOLIO_JOURNAL_CODESIGN_KEYCHAIN:-${MYFINANCE_CODESIGN_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}}"
+keychain="${PORTFOLIO_JOURNAL_CODESIGN_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
 if [ ! -f "$keychain" ]; then
   echo "Portfolio Journal: keychain not found at $keychain; skipping local re-sign"
   exit 0
 fi
 
-identity="${PORTFOLIO_JOURNAL_CODESIGN_IDENTITY:-${MYFINANCE_CODESIGN_IDENTITY:-}}"
+identity="${PORTFOLIO_JOURNAL_CODESIGN_IDENTITY:-}"
 if [ -z "$identity" ]; then
   identity="$(security find-identity -v -p codesigning "$keychain" \
     | awk -F '"' '/"Apple Development:|Mac Developer:|Developer ID Application:/{ print $2; exit }')"

@@ -23,11 +23,8 @@ class LocalJsonInvestmentRepository
   static const _baseCurrency = 'KRW';
   static const _storageFileName = 'investment_data_v1.json';
   static const _appDataDirectoryName = 'portfolio_journal';
-  static const _legacyAppDataDirectoryName = 'my_finance_portfolio';
   static const _macOSBundleDirectoryName = 'com.portfoliojournal.app';
-  static const _legacyMacOSBundleDirectoryName = 'com.myfinance.portfolio';
   static const _androidApplicationId = 'com.portfoliojournal.app';
-  static const _legacyAndroidApplicationId = 'com.myfinance.portfolio';
   static const _fallbackExchangeRates = {'KRW': 1.0, 'USD': 1375.0};
 
   final File _storageFile;
@@ -68,26 +65,13 @@ class LocalJsonInvestmentRepository
     String fileName = _storageFileName,
   }) async {
     final appDirectory = _defaultAppSupportDirectory();
-    final storageFile = File(
-      '${appDirectory.path}${Platform.pathSeparator}$fileName',
-    );
-    if (await storageFile.exists()) return storageFile;
-
-    final legacyDirectory = _legacyAppSupportDirectory();
-    final legacyFile = File(
-      '${legacyDirectory.path}${Platform.pathSeparator}$fileName',
-    );
-    if (await legacyFile.exists()) return legacyFile;
-
-    return storageFile;
+    return File('${appDirectory.path}${Platform.pathSeparator}$fileName');
   }
 
   File get storageFile => _storageFile;
 
   static Directory _defaultAppSupportDirectory() {
-    final override =
-        _nonEmptyEnv('PORTFOLIO_JOURNAL_LOCAL_DATA_DIR') ??
-        _nonEmptyEnv('MYFINANCE_LOCAL_DATA_DIR');
+    final override = _nonEmptyEnv('PORTFOLIO_JOURNAL_LOCAL_DATA_DIR');
     if (override != null) {
       return Directory(override);
     }
@@ -96,14 +80,6 @@ class LocalJsonInvestmentRepository
       directoryName: _appDataDirectoryName,
       macOSBundleDirectoryName: _macOSBundleDirectoryName,
       androidApplicationId: _androidApplicationId,
-    );
-  }
-
-  static Directory _legacyAppSupportDirectory() {
-    return _platformAppSupportDirectory(
-      directoryName: _legacyAppDataDirectoryName,
-      macOSBundleDirectoryName: _legacyMacOSBundleDirectoryName,
-      androidApplicationId: _legacyAndroidApplicationId,
     );
   }
 

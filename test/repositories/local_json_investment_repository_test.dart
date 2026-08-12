@@ -81,7 +81,6 @@ void main() {
             'malformed',
             {'asset': null},
           ],
-          'externalAccountImports': 'malformed',
           'unknownFutureFeature': {
             'nested': [Object().toString()],
           },
@@ -671,7 +670,6 @@ void _expectPortfolioOnlyKeys(Map<String, dynamic> json) {
   expect(json, isNot(contains('quantScores')));
   expect(json, isNot(contains('priceCandles')));
   expect(json, isNot(contains('watchlist')));
-  expect(json, isNot(contains('externalAccountImports')));
   expect(json, isNot(contains('unknownFutureFeature')));
 }
 

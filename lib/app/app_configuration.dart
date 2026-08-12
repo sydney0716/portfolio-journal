@@ -12,24 +12,17 @@ class AppConfiguration {
   factory AppConfiguration.fromEnvironment({Map<String, String>? environment}) {
     final values = environment ?? Platform.environment;
     const dartDataMode = String.fromEnvironment('PORTFOLIO_JOURNAL_DATA_MODE');
-    const legacyDartDataMode = String.fromEnvironment('MYFINANCE_DATA_MODE');
     const dartServerUrl = String.fromEnvironment(
       'PORTFOLIO_JOURNAL_SERVER_URL',
     );
-    const legacyDartServerUrl = String.fromEnvironment('MYFINANCE_SERVER_URL');
     return AppConfiguration.fromValues(
       dataMode:
           values['PORTFOLIO_JOURNAL_DATA_MODE'] ??
-          values['MYFINANCE_DATA_MODE'] ??
-          _firstNonEmpty(dartDataMode, legacyDartDataMode) ??
+          _nonEmpty(dartDataMode) ??
           'local',
       serverUrl:
-          values['PORTFOLIO_JOURNAL_SERVER_URL'] ??
-          values['MYFINANCE_SERVER_URL'] ??
-          _firstNonEmpty(dartServerUrl, legacyDartServerUrl),
-      serverToken:
-          values['PORTFOLIO_JOURNAL_SERVER_TOKEN'] ??
-          values['MYFINANCE_SERVER_TOKEN'],
+          values['PORTFOLIO_JOURNAL_SERVER_URL'] ?? _nonEmpty(dartServerUrl),
+      serverToken: values['PORTFOLIO_JOURNAL_SERVER_TOKEN'],
     );
   }
 
@@ -92,11 +85,9 @@ class AppConfiguration {
   final Uri? serverUrl;
   final String? serverToken;
 
-  static String? _firstNonEmpty(String first, String second) {
-    final normalizedFirst = first.trim();
-    if (normalizedFirst.isNotEmpty) return normalizedFirst;
-    final normalizedSecond = second.trim();
-    if (normalizedSecond.isNotEmpty) return normalizedSecond;
+  static String? _nonEmpty(String value) {
+    final normalized = value.trim();
+    if (normalized.isNotEmpty) return normalized;
     return null;
   }
 }

@@ -13,15 +13,6 @@ void main() {
 
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.text('Dashboard'), findsWidgets);
-    expect(find.text('Portfolio overview'), findsNothing);
-    expect(find.textContaining('Total portfolio value:'), findsNothing);
-    expect(find.text('Portfolio concentration'), findsNothing);
-    expect(find.text('Asset allocation'), findsNothing);
-    expect(find.text('Trade Journal'), findsNothing);
-    expect(find.text('Quant'), findsNothing);
-    expect(find.text('Assets'), findsNothing);
-    expect(find.text('Screener'), findsNothing);
-    expect(find.text('Heatmap'), findsNothing);
     expect(find.text('Local'), findsOneWidget);
 
     final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
@@ -31,28 +22,6 @@ void main() {
           .toList(),
       ['Dashboard', 'Portfolio', 'Transactions', 'Settings'],
     );
-  });
-
-  testWidgets('storage chip toggles compact Android preview on wide screens', (
-    WidgetTester tester,
-  ) async {
-    await _pumpInvestmentApp(tester);
-
-    expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.byTooltip('Open navigation menu'), findsNothing);
-
-    await tester.tap(find.text('Local'));
-    await tester.pumpAndSettle();
-
-    expect(find.byType(NavigationRail), findsNothing);
-    expect(find.byTooltip('Open navigation menu'), findsOneWidget);
-    expect(find.byTooltip('Switch to macOS layout'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Switch to macOS layout'));
-    await tester.pumpAndSettle();
-
-    expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.byTooltip('Open navigation menu'), findsNothing);
   });
 
   testWidgets('desktop shell can fold and unfold the navigation rail', (
@@ -91,7 +60,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Portfolio workspace'), findsOneWidget);
-    expect(find.text('Trade Journal'), findsNothing);
 
     await tester.tap(find.text('Settings').last);
     await tester.pumpAndSettle();
@@ -103,12 +71,9 @@ void main() {
     expect(find.text('Crypto refresh'), findsOneWidget);
     expect(find.text('Stocks & ETFs refresh'), findsOneWidget);
     expect(find.text('FX refresh'), findsOneWidget);
-    expect(find.text('Sync Toss Account'), findsNothing);
     expect(find.text('Navigation labels'), findsOneWidget);
     expect(find.text('Status chip'), findsOneWidget);
     expect(find.text('Compact holdings rows'), findsOneWidget);
-    expect(find.text('Runtime status'), findsNothing);
-    expect(find.text('MVP boundaries'), findsNothing);
   });
 
   testWidgets('medium shell exposes rail tooltips and navigation', (
@@ -136,10 +101,6 @@ void main() {
     expect(find.byTooltip('Portfolio holdings'), findsOneWidget);
     expect(find.byTooltip('Manual transaction records'), findsOneWidget);
     expect(find.byTooltip('App settings and status'), findsOneWidget);
-    expect(find.byTooltip('Asset list'), findsNothing);
-    expect(find.byTooltip('Stock screening filters'), findsNothing);
-    expect(find.byTooltip('DSL backtesting'), findsNothing);
-    expect(find.byTooltip('Market stock heatmap'), findsNothing);
   });
 
   testWidgets('automatic refresh requests only due market categories', (

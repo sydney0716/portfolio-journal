@@ -26,7 +26,7 @@ void main() {
     );
   });
 
-  test('reads renamed runtime environment and legacy fallbacks', () {
+  test('reads portfolio journal runtime environment', () {
     final configuration = AppConfiguration.fromEnvironment(
       environment: const {
         'PORTFOLIO_JOURNAL_DATA_MODE': 'server',
@@ -38,19 +38,6 @@ void main() {
     expect(
       configuration.serverUrl,
       Uri.parse('https://portfolio.example.test'),
-    );
-
-    final legacyConfiguration = AppConfiguration.fromEnvironment(
-      environment: const {
-        'MYFINANCE_DATA_MODE': 'server',
-        'MYFINANCE_SERVER_URL': 'https://legacy.example.test',
-        'MYFINANCE_SERVER_TOKEN': 'private-token',
-      },
-    );
-    expect(legacyConfiguration.dataMode, PortfolioDataMode.server);
-    expect(
-      legacyConfiguration.serverUrl,
-      Uri.parse('https://legacy.example.test'),
     );
   });
 
