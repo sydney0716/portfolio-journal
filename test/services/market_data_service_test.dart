@@ -29,7 +29,7 @@ void main() {
   });
 
   test(
-    'composite local refresh skips equity symbols and keeps Upbit crypto',
+    'composite snapshot routes crypto to Upbit and keeps equity unsupported locally',
     () async {
       final upbit = _FakeUpbitMarketDataService({
         'KRW-BTC': MarketQuote(
@@ -41,7 +41,24 @@ void main() {
       });
       final service = CompositeMarketDataService(upbit: upbit);
 
-      final quotes = await service.fetchQuotes(['AAPL', 'BTC']);
+      final snapshot = await service.fetchSnapshot(const [
+        Asset(
+          ticker: 'AAPL',
+          name: 'Apple',
+          type: AssetType.stock,
+          market: 'US',
+          sector: 'Technology',
+        ),
+        Asset(
+          ticker: 'BTC',
+          name: 'Bitcoin',
+          type: AssetType.crypto,
+          market: 'Upbit',
+          sector: 'Crypto',
+          currency: 'KRW',
+        ),
+      ]);
+      final quotes = snapshot.quotes;
 
       expect(upbit.requestedSymbols, ['BTC']);
       expect(quotes.keys, containsAll(['KRW-BTC', 'BTC']));

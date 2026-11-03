@@ -17,8 +17,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "httpx>=0.28,<1",
-  "pytest>=8.4,<9",
-  "ruff>=0.12,<1",
+  "pytest==8.4.2",
+  "ruff==0.17.3",
 ]
 
 [tool.pytest.ini_options]
@@ -30,3 +30,6 @@ target-version = "py312"
 
 [tool.hatch.build.targets.wheel]
 packages = ["app"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"migrations" = "app/sql"

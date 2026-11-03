@@ -5,17 +5,17 @@ import secrets
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Annotated, cast
+from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .config import Settings
+from .history import MarketHistoryService
 from .market_data import (
     MarketDataProvider,
     MarketDataUnavailable,
-    MarketHistoryService,
     create_market_data_provider,
 )
 from .models import (
@@ -27,9 +27,8 @@ from .models import (
     PortfolioWriteRequest,
 )
 from .store import (
+    ApplicationStore,
     IdempotencyConflict,
-    MarketCandleStore,
-    PortfolioStore,
     PostgresPortfolioStore,
     RevisionConflict,
     StoredPortfolio,
@@ -41,7 +40,7 @@ _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._~%:+/=-]{1,200}$")
 def create_app(
     *,
     settings: Settings | None = None,
-    store: PortfolioStore | None = None,
+    store: ApplicationStore | None = None,
     market_data_provider: MarketDataProvider | None = None,
     market_history_now: Callable[[], datetime] | None = None,
 ) -> FastAPI:
@@ -53,7 +52,7 @@ def create_app(
     )
     resolved_market_history_service = MarketHistoryService(
         provider=resolved_market_data_provider,
-        store=cast(MarketCandleStore, resolved_store),
+        store=resolved_store,
         now=market_history_now,
     )
     bearer = HTTPBearer(auto_error=False)

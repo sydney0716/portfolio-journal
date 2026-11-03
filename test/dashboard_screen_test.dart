@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:portfolio_journal/models/models.dart';
+import 'package:portfolio_journal/services/portfolio_server_client.dart';
 import 'package:portfolio_journal/screens/dashboard_screen.dart';
 import 'package:portfolio_journal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -260,7 +261,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Dashboard data could not be loaded'), findsOneWidget);
-    expect(find.text('Bad state: local data unavailable'), findsOneWidget);
+    expect(find.text('Technical details'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
   });
 
@@ -270,7 +271,7 @@ void main() {
     final repository = _DashboardRepository(
       () async => _snapshot(),
       marketIndicatorsLoader: () async {
-        throw TypeError();
+        throw const PortfolioServerException('Offline', statusCode: 503);
       },
     );
 
@@ -453,6 +454,7 @@ PortfolioSnapshot _snapshot({
   return PortfolioSnapshot(
     holdings: holdings,
     cashBalance: cash,
+    exchangeRates: const {'KRW': 1, 'USD': 1},
     refreshedAt: _refreshedAt,
     priceFreshness: priceFreshness,
     fxFreshness: fxFreshness,

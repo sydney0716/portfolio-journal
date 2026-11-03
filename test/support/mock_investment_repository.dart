@@ -221,7 +221,6 @@ class MockInvestmentRepository implements InvestmentRepository {
       openingCashBalances: _cashBalances,
       transactions: transactions ?? _transactions,
       latestPrices: {
-        ..._latestTradePrices(transactions ?? _transactions),
         for (final holding in _holdings)
           holding.asset.ticker: holding.latestPrice,
       },
@@ -232,30 +231,7 @@ class MockInvestmentRepository implements InvestmentRepository {
       },
       baseCurrency: 'KRW',
       exchangeRates: _exchangeRates,
-      calculatedAt: _lastRefresh,
     );
-  }
-
-  Map<String, double> _latestTradePrices(
-    Iterable<TransactionRecord> transactions,
-  ) {
-    final ordered =
-        transactions
-            .where(
-              (transaction) =>
-                  transaction.type == TransactionType.buy ||
-                  transaction.type == TransactionType.sell,
-            )
-            .toList()
-          ..sort((a, b) {
-            final dateComparison = a.date.compareTo(b.date);
-            if (dateComparison != 0) return dateComparison;
-            return a.id.compareTo(b.id);
-          });
-    return {
-      for (final transaction in ordered)
-        transaction.asset.ticker: transaction.price,
-    };
   }
 
   static Map<String, Asset> _seedAssets() {

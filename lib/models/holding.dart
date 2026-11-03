@@ -21,12 +21,8 @@ class Holding {
     return Holding(
       asset: asset,
       quantity: (json['quantity'] as num).toDouble(),
-      averagePrice: asset.normalizeListedPrice(
-        (json['averagePrice'] as num).toDouble(),
-      ),
-      latestPrice: asset.normalizeListedPrice(
-        (json['latestPrice'] as num).toDouble(),
-      ),
+      averagePrice: (json['averagePrice'] as num).toDouble(),
+      latestPrice: (json['latestPrice'] as num).toDouble(),
       dayChangePercent: (json['dayChangePercent'] as num?)?.toDouble(),
     );
   }
@@ -48,10 +44,6 @@ class Holding {
   double marketValueInBase(Map<String, double> exchangeRates) {
     return marketValue *
         ExchangeRateHelper.rateFor(asset.currency, exchangeRates);
-  }
-
-  double gainLossInBase(Map<String, double> exchangeRates) {
-    return gainLoss * ExchangeRateHelper.rateFor(asset.currency, exchangeRates);
   }
 
   Holding copyWith({

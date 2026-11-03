@@ -40,7 +40,7 @@ sync through a personal server.
 
 - [Flutter](https://docs.flutter.dev/get-started/install) with a compatible
   Dart SDK
-- Xcode for macOS builds
+- macOS 12 or newer and Xcode for macOS builds
 - Android Studio or Android SDK for Android builds
 - Docker Compose if you want to run the optional server
 
@@ -74,6 +74,62 @@ information, and opening cash balances are saved to PostgreSQL on your server.
 
 Server setup, upload, and server-mode run instructions are in
 [server/README.md](server/README.md).
+
+## Back up and restore local data
+
+Close the app before exporting or restoring so another process cannot change
+the ledger during the operation. These commands operate on the local ledger;
+they never upload or overwrite the server. `PORTFOLIO_JOURNAL_LOCAL_DATA_DIR`
+can select a separate local data directory for development and testing.
+
+```bash
+dart run tool/portfolio_backup.dart export /path/to/backup.json
+dart run tool/portfolio_backup.dart preview /path/to/backup.json
+dart run tool/portfolio_backup.dart restore /path/to/backup.json \
+  --confirm-restore --expect-current=<sha256-from-preview>
+```
+
+Export refuses an existing destination. Preview validates structure, accounting
+replay, and the SHA-256 digest without changing stored data. Restore requires
+the current local digest shown by preview and saves a separate
+`investment_data_v1.json.before-restore.json` rollback backup. Restore that file
+through the same preview/confirmation flow to undo a restore. For a new data
+directory with no ledger, only `--confirm-restore` is needed.
+
+Backups contain assets, opening cash, transactions, journals, and asset profiles.
+Prices, candle caches, server credentials/sync metadata, and display/refresh
+preferences are excluded. Keep backups private. SHA-256 detects accidental
+changes; it does not encrypt the data.
+
+Startup prefers a valid main storage file, then `.previous`, then `.tmp`. It
+preserves a damaged main as `.rejected` before recovery and refuses to initialize
+an empty ledger over invalid recovery files. Server cache recovery requires a
+matching ledger/metadata digest and remains read-only offline. File writes flush
+data and atomically replace the main file without deleting it first; actual
+power-loss durability still depends on the filesystem and device.
+
+## Development and release checks
+
+```bash
+flutter analyze
+flutter test
+flutter build macos --debug
+flutter build apk --debug
+```
+
+CI runs those checks plus Python 3.12/PostgreSQL 17 server tests against a
+disposable database. Before distributing a release, use a separate test data
+directory to verify create, close, reopen, and online/offline/reconnect flows.
+
+Android releases stay unsigned until you create ignored `android/key.properties`
+with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`. `storeFile` is
+resolved relative to `android/app`. Keep the keystore and passwords outside Git;
+release builds do not fall back to the debug signing key.
+
+The macOS local signing workaround runs only when
+`PORTFOLIO_JOURNAL_CODESIGN_IDENTITY` is explicitly set. An optional
+`PORTFOLIO_JOURNAL_CODESIGN_KEYCHAIN` selects the keychain. Normal builds retain
+Xcode's signature. No signing identity is selected automatically.
 
 ## Project layout
 
@@ -131,7 +187,7 @@ tool/                 Maintenance and migration scripts
 
 - 호환되는 Dart SDK가 포함된
   [Flutter](https://docs.flutter.dev/get-started/install)
-- macOS 빌드를 위한 Xcode
+- macOS 12 이상 및 macOS 빌드를 위한 Xcode
 - Android 빌드를 위한 Android Studio 또는 Android SDK
 - 개인 서버를 사용한다면, Docker Compose
 

@@ -76,27 +76,30 @@ void main() {
       },
     );
 
-    test('normalizes fractional Korean stock prices from old JSON', () {
-      final transaction = TransactionRecord.fromJson({
-        'id': 'txn-kr',
-        'asset': const Asset(
-          ticker: '005930.KS',
-          name: 'Samsung Electronics',
-          type: AssetType.stock,
-          market: 'KR',
-          sector: 'Semiconductors',
-          currency: 'KRW',
-        ).toJson(),
-        'type': 'buy',
-        'date': '2026-06-01T00:00:00.000',
-        'quantity': 90,
-        'price': 62.1,
-        'fees': 0,
-        'tax': 0,
-        'memo': 'legacy scaled quote',
-      });
+    test(
+      'current Korean transaction JSON preserves fractional execution prices',
+      () {
+        final transaction = TransactionRecord.fromJson({
+          'id': 'txn-kr',
+          'asset': const Asset(
+            ticker: '005930.KS',
+            name: 'Samsung Electronics',
+            type: AssetType.stock,
+            market: 'KR',
+            sector: 'Semiconductors',
+            currency: 'KRW',
+          ).toJson(),
+          'type': 'buy',
+          'date': '2026-06-01T00:00:00.000',
+          'quantity': 90,
+          'price': 62.1,
+          'fees': 0,
+          'tax': 0,
+          'memo': 'legacy scaled quote',
+        });
 
-      expect(transaction.price, 62100);
-    });
+        expect(transaction.price, 62.1);
+      },
+    );
   });
 }

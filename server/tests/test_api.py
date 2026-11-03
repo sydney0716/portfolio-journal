@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
+from support import InMemoryPortfolioStore
 
 from app.config import Settings
 from app.main import create_app
@@ -17,7 +18,7 @@ from app.models import (
     MarketDataSnapshotResponse,
     MarketQuoteResponse,
 )
-from app.store import InMemoryPortfolioStore, StoredMarketCandle
+from app.store import StoredMarketCandle
 
 TOKEN = "test-token-that-is-at-least-thirty-two-characters"
 AUTHORIZATION = {"Authorization": f"Bearer {TOKEN}"}
@@ -189,10 +190,13 @@ def test_market_data_requires_authentication_and_returns_provider_data() -> None
 def test_market_history_requires_authentication_and_validates_request() -> None:
     provider = FakeMarketDataProvider()
     with client(provider) as api:
-        assert api.post(
-            "/v1/market-data/history",
-            json=history_request(),
-        ).status_code == 401
+        assert (
+            api.post(
+                "/v1/market-data/history",
+                json=history_request(),
+            ).status_code
+            == 401
+        )
 
         invalid_range = api.post(
             "/v1/market-data/history",

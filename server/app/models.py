@@ -43,6 +43,18 @@ def _reject_non_finite(value: Any) -> None:
             _reject_non_finite(child)
 
 
+def _trimmed_identity(value: str) -> str:
+    if not value.strip() or value != value.strip():
+        raise ValueError("Identity fields must be nonempty and trimmed.")
+    return value
+
+
+def _date_input(value: Any) -> Any:
+    if not isinstance(value, (str, datetime)):
+        raise ValueError("Dates must be ISO timestamps with a UTC offset.")  # noqa: TRY004 -- Pydantic requires ValueError for validation.
+    return value
+
+
 class AssetDocument(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -51,7 +63,9 @@ class AssetDocument(BaseModel):
     type: AssetTypeName
     market: str = Field(min_length=1, max_length=32)
     sector: str = Field(max_length=100)
-    currency: str = Field(min_length=3, max_length=8)
+    currency: Literal["KRW", "USD"]
+
+    _identity = field_validator("ticker", "market")(_trimmed_identity)
 
 
 class TransactionDocument(BaseModel):
@@ -73,6 +87,9 @@ class TransactionDocument(BaseModel):
         default=None,
         alias="linkedAsset",
     )
+
+    _identity = field_validator("id")(_trimmed_identity)
+    _date_type = field_validator("date", mode="before")(_date_input)
 
     @field_validator("date")
     @classmethod
@@ -106,6 +123,14 @@ class JournalEntryDocument(BaseModel):
     tags: list[str] = Field(max_length=100)
     rating: Literal["good", "moderate", "bad"]
 
+    _identity = field_validator("id")(_trimmed_identity)
+    _date_type = field_validator("date", mode="before")(_date_input)
+
+    @field_validator("transaction_id")
+    @classmethod
+    def require_transaction_identity(cls, value: str | None) -> str | None:
+        return _trimmed_identity(value) if value is not None else None
+
     @field_validator("date")
     @classmethod
     def require_utc_offset(cls, value: datetime) -> datetime:
@@ -136,7 +161,18 @@ class AssetProfileDocument(BaseModel):
     memo: str = Field(max_length=20_000)
     created_at: datetime
     updated_at: datetime
-    revision: int = Field(ge=1)
+    revision: int = Field(ge=1, strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def require_profile_schema_type(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            version = value.get(
+                "profileSchemaVersion", value.get("profile_schema_version")
+            )
+            if type(version) is not int:
+                raise ValueError("Profile schema version must be an integer.")
+        return value
 
     @field_validator("id", "asset_ticker")
     @classmethod
@@ -153,6 +189,8 @@ class AssetProfileDocument(BaseModel):
         if not value.strip() or value != value.strip():
             raise ValueError("Asset profile overrides must be non-empty and trimmed.")
         return value
+
+    _date_type = field_validator("created_at", "updated_at", mode="before")(_date_input)
 
     @field_validator("created_at", "updated_at")
     @classmethod
@@ -184,7 +222,7 @@ class LedgerDocument(BaseModel):
     )
 
     ledger_schema_version: Literal[1, 2]
-    calculation_policy_version: str = Field(min_length=1, max_length=100)
+    calculation_policy_version: Literal["financial-calculation-policy-v3"]
     base_currency: Literal["KRW"]
     cash_balances: dict[str, float]
     cash_balances_are_opening_balances: Literal[True]
@@ -192,6 +230,36 @@ class LedgerDocument(BaseModel):
     transactions: list[TransactionDocument]
     journal_entries: list[JournalEntryDocument]
     asset_profiles: list[AssetProfileDocument] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def require_canonical_types(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            raise ValueError("Ledger must be an object.")  # noqa: TRY004 -- validation error
+        opening = value.get(
+            "cashBalancesAreOpeningBalances",
+            value.get("cash_balances_are_opening_balances"),
+        )
+        if opening is not True:
+            raise ValueError("Cash balances must be marked as opening balances.")
+        version = value.get("ledgerSchemaVersion", value.get("ledger_schema_version"))
+        if type(version) is not int:
+            raise ValueError("Ledger schema version must be an integer.")
+        balances = value.get("cashBalances", value.get("cash_balances"))
+        if isinstance(balances, dict):
+            for amount in balances.values():
+                if type(amount) not in (int, float):
+                    raise ValueError("Cash balances must be numbers.")
+        for transaction in (
+            value.get("transactions")
+            if isinstance(value.get("transactions"), list)
+            else []
+        ):
+            if isinstance(transaction, dict):
+                for key in ("quantity", "price", "fees", "tax"):
+                    if type(transaction.get(key)) not in (int, float):
+                        raise ValueError("Transaction amounts must be numbers.")
+        return value
 
     @model_serializer(mode="wrap")
     def serialize_ledger(self, handler: Any) -> dict[str, Any]:
@@ -210,18 +278,72 @@ class LedgerDocument(BaseModel):
         elif self.asset_profiles is None:
             raise ValueError("Ledger schema v2 requires assetProfiles.")
 
+        if set(self.cash_balances) - {"KRW", "USD"}:
+            raise ValueError("Only KRW and USD opening cash balances are supported.")
+        catalog: dict[str, AssetDocument] = {}
+        normalized_tickers: set[str] = set()
+        for asset in self.assets:
+            if asset.ticker.upper() in normalized_tickers:
+                raise ValueError("Asset tickers must be unique.")
+            normalized_tickers.add(asset.ticker.upper())
+            catalog[asset.ticker] = asset
+
+        def canonical_asset(asset: AssetDocument) -> AssetDocument:
+            canonical = catalog.get(asset.ticker)
+            if canonical is None:
+                raise ValueError("Embedded assets must reference the catalog.")
+            if any(
+                getattr(asset, key) != getattr(canonical, key)
+                for key in ("type", "market", "currency")
+            ):
+                raise ValueError("Embedded asset identity must match the catalog.")
+            return canonical.model_copy()
+
         transaction_ids: set[str] = set()
         for transaction in self.transactions:
             transaction_id = transaction.id
             if transaction_id in transaction_ids:
                 raise ValueError("Transaction IDs must be unique.")
             transaction_ids.add(transaction_id)
+            transaction.asset = canonical_asset(transaction.asset)
+            if transaction.linked_asset is not None:
+                transaction.linked_asset = canonical_asset(transaction.linked_asset)
+            if transaction.type == "exchange":
+                if (
+                    transaction.asset.type != "cash"
+                    or transaction.linked_asset is None
+                    or transaction.linked_asset.type != "cash"
+                    or transaction.asset.currency == transaction.linked_asset.currency
+                ):
+                    raise ValueError("Exchanges require two distinct cash currencies.")
+            elif transaction.linked_asset is not None:
+                raise ValueError("Only exchanges may contain linkedAsset.")
+            if transaction.type not in {"buy", "sell", "dividend", "exchange"} and (
+                transaction.fees or transaction.tax
+            ):
+                raise ValueError(
+                    "Cash-only transactions cannot contain linked fees or tax."
+                )
+        transactions_by_id = {
+            transaction.id: transaction for transaction in self.transactions
+        }
         journal_ids: set[str] = set()
         for entry in self.journal_entries:
             entry_id = entry.id
             if entry_id in journal_ids:
                 raise ValueError("Journal entry IDs must be unique.")
             journal_ids.add(entry_id)
+            entry.asset = canonical_asset(entry.asset)
+            if entry.transaction_id is not None:
+                linked = transactions_by_id.get(entry.transaction_id)
+                if (
+                    linked is None
+                    or linked.asset.ticker != entry.asset.ticker
+                    or linked.type != entry.side
+                ):
+                    raise ValueError(
+                        "Journal transaction link must match asset and side."
+                    )
         if not self.cash_balances:
             raise ValueError("Opening cash balances cannot be empty.")
 
@@ -246,7 +368,7 @@ class LedgerDocument(BaseModel):
 class PortfolioWriteRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
-    expected_revision: int = Field(alias="expectedRevision", ge=0)
+    expected_revision: int = Field(alias="expectedRevision", ge=0, strict=True)
     ledger: LedgerDocument
 
 
@@ -288,7 +410,8 @@ class MarketQuoteResponse(BaseModel):
     price: float = Field(gt=0)
     currency: str
     day_change_percent: float | None = Field(alias="dayChangePercent")
-    market_time: datetime = Field(alias="marketTime")
+    market_time: datetime | None = Field(alias="marketTime")
+    fetched_at: datetime | None = Field(default=None, alias="fetchedAt")
 
 
 class MarketIndicatorResponse(BaseModel):
@@ -300,7 +423,8 @@ class MarketIndicatorResponse(BaseModel):
     day_change_percent: float = Field(alias="dayChangePercent")
     type: Literal["equityIndex", "exchangeRate"]
     source: str
-    as_of: datetime = Field(alias="asOf")
+    as_of: datetime | None = Field(alias="asOf")
+    fetched_at: datetime | None = Field(default=None, alias="fetchedAt")
 
 
 class MarketDataSnapshotResponse(BaseModel):
@@ -310,7 +434,8 @@ class MarketDataSnapshotResponse(BaseModel):
     quotes: list[MarketQuoteResponse]
     exchange_rates: dict[str, float] = Field(alias="exchangeRates")
     indicators: list[MarketIndicatorResponse]
-    as_of: datetime = Field(alias="asOf")
+    as_of: datetime | None = Field(alias="asOf")
+    fetched_at: datetime | None = Field(default=None, alias="fetchedAt")
     failed_symbols: list[str] = Field(alias="failedSymbols")
 
 

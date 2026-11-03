@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../models/market_refresh_preferences.dart';
+import 'serial_operation_queue.dart';
 
 abstract interface class MarketRefreshPreferencesStore {
   Future<MarketRefreshPreferences> load();
@@ -14,7 +15,7 @@ class JsonMarketRefreshPreferencesStore
   JsonMarketRefreshPreferencesStore(this.file);
 
   final File file;
-  Future<void> _writeTail = Future.value();
+  final _writes = SerialOperationQueue();
 
   @override
   Future<MarketRefreshPreferences> load() async {
@@ -34,9 +35,7 @@ class JsonMarketRefreshPreferencesStore
 
   @override
   Future<void> save(MarketRefreshPreferences preferences) {
-    final operation = _writeTail.then((_) => _write(preferences));
-    _writeTail = operation.catchError((_) {});
-    return operation;
+    return _writes.run(() => _write(preferences));
   }
 
   Future<void> _write(MarketRefreshPreferences preferences) async {

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'app_configuration.dart';
+import '../models/display_preferences.dart';
+import '../services/display_preferences_store.dart';
 import '../models/models.dart';
 import '../repositories/investment_repository.dart';
 import '../repositories/investment_repository_factory.dart';
@@ -18,12 +20,14 @@ class InvestmentApp extends StatefulWidget {
     this.configuration,
     this.repositoryLoader,
     this.refreshPreferencesStore,
+    this.displayPreferencesStore,
   });
 
   final InvestmentRepository? repository;
   final AppConfiguration? configuration;
   final InvestmentRepositoryLoader? repositoryLoader;
   final MarketRefreshPreferencesStore? refreshPreferencesStore;
+  final DisplayPreferencesStore? displayPreferencesStore;
 
   @override
   State<InvestmentApp> createState() => _InvestmentAppState();
@@ -48,10 +52,22 @@ class _InvestmentAppState extends State<InvestmentApp> {
           ),
         );
     final refreshPreferences = await refreshPreferencesStore.load();
+    final displayPreferencesStore =
+        widget.displayPreferencesStore ??
+        (widget.repository != null || widget.repositoryLoader != null
+            ? MemoryDisplayPreferencesStore()
+            : JsonDisplayPreferencesStore(
+                await LocalJsonInvestmentRepository.defaultStorageFile(
+                  fileName: 'display_preferences_v1.json',
+                ),
+              ));
+    final displayPreferences = await displayPreferencesStore.load();
     return _AppDependencies(
       repository: repository,
       refreshPreferencesStore: refreshPreferencesStore,
       refreshPreferences: refreshPreferences,
+      displayPreferencesStore: displayPreferencesStore,
+      displayPreferences: displayPreferences,
     );
   }
 
@@ -61,6 +77,19 @@ class _InvestmentAppState extends State<InvestmentApp> {
     final configuration =
         widget.configuration ?? AppConfiguration.fromEnvironment();
     return InvestmentRepositoryFactory.open(configuration);
+  }
+
+  @override
+  void dispose() {
+    if (widget.repository == null) {
+      _dependenciesFuture.then<void>((dependencies) {
+        final repository = dependencies.repository;
+        if (repository is RepositoryResourceOwner) {
+          (repository as RepositoryResourceOwner).close();
+        }
+      }, onError: (Object _, StackTrace _) {});
+    }
+    super.dispose();
   }
 
   @override
@@ -78,6 +107,8 @@ class _InvestmentAppState extends State<InvestmentApp> {
               repository: dependencies.repository,
               refreshPreferencesStore: dependencies.refreshPreferencesStore,
               initialRefreshPreferences: dependencies.refreshPreferences,
+              displayPreferencesStore: dependencies.displayPreferencesStore,
+              initialDisplayPreferences: dependencies.displayPreferences,
             );
           }
           if (snapshot.hasError) {
@@ -97,11 +128,15 @@ class _AppDependencies {
     required this.repository,
     required this.refreshPreferencesStore,
     required this.refreshPreferences,
+    required this.displayPreferencesStore,
+    required this.displayPreferences,
   });
 
   final InvestmentRepository repository;
   final MarketRefreshPreferencesStore refreshPreferencesStore;
   final MarketRefreshPreferences refreshPreferences;
+  final DisplayPreferencesStore displayPreferencesStore;
+  final DisplayPreferences displayPreferences;
 }
 
 class _RepositoryError extends StatelessWidget {

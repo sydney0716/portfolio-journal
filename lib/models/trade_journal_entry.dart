@@ -12,7 +12,7 @@ enum TradeJournalRating {
 }
 
 class TradeJournalEntry {
-  const TradeJournalEntry({
+  TradeJournalEntry({
     required this.id,
     required this.asset,
     required this.side,
@@ -20,10 +20,10 @@ class TradeJournalEntry {
     required this.memo,
     required this.investmentRationale,
     required this.postTradeEvaluation,
-    required this.tags,
+    required List<String> tags,
     this.rating = TradeJournalRating.moderate,
     this.transactionId,
-  });
+  }) : tags = List.unmodifiable(tags);
 
   final String id;
   final String? transactionId;
@@ -80,11 +80,11 @@ class TradeJournalEntry {
       'transactionId': transactionId,
       'asset': asset.toJson(),
       'side': side.name,
-      'date': date.toIso8601String(),
+      'date': date.toUtc().toIso8601String(),
       'memo': memo,
       'investmentRationale': investmentRationale,
       'postTradeEvaluation': postTradeEvaluation,
-      'tags': tags,
+      'tags': List<String>.of(tags),
       'rating': rating.name,
     };
   }

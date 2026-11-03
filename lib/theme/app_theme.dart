@@ -107,10 +107,6 @@ class AppTheme {
         backgroundColor: Color(0xFF0F151D),
         indicatorColor: Color(0xFF1E3347),
       ),
-      navigationBarTheme: const NavigationBarThemeData(
-        backgroundColor: Color(0xFF0F151D),
-        indicatorColor: Color(0xFF1E3347),
-      ),
       listTileTheme: const ListTileThemeData(
         dense: true,
         minLeadingWidth: 24,
@@ -131,11 +127,13 @@ class AppTheme {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       ),
-      sliderTheme: SliderThemeData(
-        activeTrackColor: accent,
-        inactiveTrackColor: surfaceAlt,
-        thumbColor: accent,
-        overlayColor: accent.withValues(alpha: 0.18),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          visualDensity: VisualDensity.compact,
+          textStyle: WidgetStatePropertyAll(
+            TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+        ),
       ),
       tooltipTheme: TooltipThemeData(
         waitDuration: const Duration(milliseconds: 450),

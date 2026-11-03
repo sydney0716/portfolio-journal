@@ -10,6 +10,7 @@ from typing import Any
 from .config import Settings
 from .models import LedgerDocument
 from .store import IdempotencyConflict, PostgresPortfolioStore, RevisionConflict
+from .symbols import provider_symbols_for
 
 MetadataLoader = Callable[[Iterable[str]], Mapping[str, "ProviderAssetMetadata"]]
 
@@ -80,6 +81,7 @@ def backfill_asset_metadata(
     *,
     metadata_loader: MetadataLoader | None = None,
     overwrite_existing: bool = False,
+    correct_asset_types: bool = False,
 ) -> AssetMetadataBackfillResult:
     loader = metadata_loader or _load_yfinance_asset_metadata
     output = copy.deepcopy(dict(ledger))
@@ -89,9 +91,19 @@ def backfill_asset_metadata(
     requested_symbols: list[str] = []
     for ticker in sorted(occurrences):
         ticker_occurrences = occurrences[ticker]
-        if not overwrite_existing and not any(
-            _asset_needs_backfill(occurrence.asset)
-            for occurrence in ticker_occurrences
+        if (
+            not overwrite_existing
+            and not (
+                correct_asset_types
+                and any(
+                    _normalized_text(o.asset.get("type")) == "stock"
+                    for o in ticker_occurrences
+                )
+            )
+            and not any(
+                _asset_needs_backfill(occurrence.asset)
+                for occurrence in ticker_occurrences
+            )
         ):
             continue
         provider_asset = next(
@@ -104,7 +116,9 @@ def backfill_asset_metadata(
         )
         if provider_asset is None:
             continue
-        candidates = _provider_symbols_for(provider_asset)
+        candidates = provider_symbols_for(
+            str(provider_asset.get("ticker", "")), str(provider_asset.get("market", ""))
+        )
         if not candidates:
             continue
         candidate_symbols[ticker] = candidates
@@ -179,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
         result = backfill_asset_metadata(
             stored.ledger,
             overwrite_existing=args.overwrite_existing,
+            correct_asset_types=args.correct_asset_types,
         )
         _print_result(
             result,
@@ -355,17 +370,6 @@ def _is_yfinance_supported_asset(asset: Mapping[str, Any]) -> bool:
     return market not in {"cash", "crypto"}
 
 
-def _provider_symbols_for(asset: Mapping[str, Any]) -> tuple[str, ...]:
-    ticker = _clean_text(asset.get("ticker"))
-    if ticker is None:
-        return ()
-    ticker = ticker.upper()
-    market = _normalized_text(asset.get("market"))
-    if market == "kr" and not ticker.endswith((".KS", ".KQ")):
-        return (f"{ticker}.KS", f"{ticker}.KQ")
-    return (ticker,)
-
-
 def _first_metadata(
     loaded: Mapping[str, ProviderAssetMetadata],
     candidates: Iterable[str],
@@ -473,6 +477,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--confirm-write",
         action="store_true",
         help="Write the updated ledger to PostgreSQL. Without this, dry-run only.",
+    )
+    parser.add_argument(
+        "--correct-asset-types",
+        action="store_true",
+        help="Also inspect otherwise complete stock records for ETF corrections.",
     )
     parser.add_argument(
         "--overwrite-existing",

@@ -14,7 +14,6 @@ class PortfolioAccounting {
     Map<String, double> latestDayChanges = const {},
     String baseCurrency = 'KRW',
     Map<String, double> exchangeRates = const {'KRW': 1},
-    DateTime? calculatedAt,
   }) {
     final openLots = <_MutableLot>[];
     final realizedEvents = <RealizedPnLEvent>[];
@@ -248,7 +247,6 @@ class PortfolioAccounting {
       exchangeRates: Map.unmodifiable(rates),
       realizedGainLoss: realizedGainLoss,
       realizedEvents: List.unmodifiable(realizedEvents),
-      calculatedAt: calculatedAt ?? DateTime.now(),
     );
   }
 
@@ -394,7 +392,6 @@ class PortfolioAccountingResult {
     Map<String, double> exchangeRates = const {'KRW': 1},
     required this.realizedGainLoss,
     required this.realizedEvents,
-    required this.calculatedAt,
   }) : cashBalances = Map.unmodifiable(
          cashBalances ?? {baseCurrency.toUpperCase(): cashBalance ?? 0},
        ),
@@ -409,7 +406,6 @@ class PortfolioAccountingResult {
   final Map<String, double> exchangeRates;
   final double realizedGainLoss;
   final List<RealizedPnLEvent> realizedEvents;
-  final DateTime calculatedAt;
 
   double get cashBalance {
     return ExchangeRateHelper.baseCashBalance(

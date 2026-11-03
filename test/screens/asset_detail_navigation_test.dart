@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/app/investment_app.dart';
 import 'package:portfolio_journal/charts/portfolio_heatmap.dart';
 import 'package:portfolio_journal/models/models.dart';
-import 'package:portfolio_journal/services/market_refresh_preferences_store.dart';
+import '../support/memory_refresh_preferences_store.dart';
 
 import '../support/mock_investment_repository.dart';
 
@@ -17,7 +17,13 @@ void main() {
       await tester.pumpWidget(
         InvestmentApp(
           repository: repository,
-          refreshPreferencesStore: _MemoryRefreshPreferencesStore(),
+          refreshPreferencesStore: MemoryRefreshPreferencesStore(
+            preferences: const MarketRefreshPreferences(
+              crypto: MarketRefreshInterval.manual,
+              securities: MarketRefreshInterval.manual,
+              fx: MarketRefreshInterval.manual,
+            ),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -88,21 +94,5 @@ class _WriteTrackingRepository extends MockInvestmentRepository {
       sectorOverride: sectorOverride,
       memo: memo,
     );
-  }
-}
-
-class _MemoryRefreshPreferencesStore implements MarketRefreshPreferencesStore {
-  MarketRefreshPreferences preferences = const MarketRefreshPreferences(
-    crypto: MarketRefreshInterval.manual,
-    securities: MarketRefreshInterval.manual,
-    fx: MarketRefreshInterval.manual,
-  );
-
-  @override
-  Future<MarketRefreshPreferences> load() async => preferences;
-
-  @override
-  Future<void> save(MarketRefreshPreferences preferences) async {
-    this.preferences = preferences;
   }
 }

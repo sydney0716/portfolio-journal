@@ -50,26 +50,6 @@ class DataFreshness {
   bool get isProblem {
     return status.isProblem || failedCount > 0 || skippedCount > 0;
   }
-
-  DataFreshness copyWith({
-    DateTime? asOf,
-    String? source,
-    DataFreshnessStatus? status,
-    String? message,
-    int? updatedCount,
-    int? failedCount,
-    int? skippedCount,
-  }) {
-    return DataFreshness(
-      asOf: asOf ?? this.asOf,
-      source: source ?? this.source,
-      status: status ?? this.status,
-      message: message ?? this.message,
-      updatedCount: updatedCount ?? this.updatedCount,
-      failedCount: failedCount ?? this.failedCount,
-      skippedCount: skippedCount ?? this.skippedCount,
-    );
-  }
 }
 
 class RefreshOutcome {
@@ -82,23 +62,6 @@ class RefreshOutcome {
     this.failedCount = 0,
     this.skippedCount = 0,
   });
-
-  factory RefreshOutcome.success({
-    required DateTime attemptedAt,
-    String? source,
-    int updatedCount = 0,
-    int skippedCount = 0,
-  }) {
-    return RefreshOutcome(
-      status: skippedCount > 0
-          ? DataFreshnessStatus.partial
-          : DataFreshnessStatus.fresh,
-      attemptedAt: attemptedAt,
-      source: source,
-      updatedCount: updatedCount,
-      skippedCount: skippedCount,
-    );
-  }
 
   factory RefreshOutcome.failed({
     required DateTime attemptedAt,
@@ -148,7 +111,7 @@ class RefreshOutcome {
 
 class PortfolioSnapshot {
   PortfolioSnapshot({
-    required this.holdings,
+    required List<Holding> holdings,
     required this.refreshedAt,
     double? cashBalance,
     Map<String, double>? cashBalances,
@@ -159,7 +122,8 @@ class PortfolioSnapshot {
     DataFreshness? priceFreshness,
     DataFreshness? fxFreshness,
     this.refreshOutcome,
-  }) : cashBalances = Map.unmodifiable(
+  }) : holdings = List.unmodifiable(holdings),
+       cashBalances = Map.unmodifiable(
          cashBalances ?? {baseCurrency.toUpperCase(): cashBalance ?? 0},
        ),
        exchangeRates = ExchangeRateHelper.normalize(

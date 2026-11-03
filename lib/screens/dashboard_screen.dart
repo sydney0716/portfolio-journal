@@ -1,4 +1,7 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import '../services/portfolio_server_client.dart';
+import '../widgets/data_state_views.dart';
 
 import '../charts/portfolio_heatmap.dart';
 import '../models/models.dart';
@@ -15,10 +18,12 @@ class DashboardScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.onRefreshAttempted,
+    this.dataRevision = 0,
   });
 
   final InvestmentRepository repository;
   final VoidCallback? onRefreshAttempted;
+  final int dataRevision;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -34,6 +39,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _future = _load();
   }
 
+  @override
+  void didUpdateWidget(DashboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dataRevision != widget.dataRevision ||
+        oldWidget.repository != widget.repository) {
+      _future = _load();
+    }
+  }
+
   Future<_DashboardData> _load() async {
     final snapshot = await widget.repository.getSnapshot();
     final marketIndicators = await _loadMarketIndicators();
@@ -47,8 +61,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     try {
       final indicators = await widget.repository.getMarketIndicators();
       if (indicators.isNotEmpty) return indicators;
-    } catch (_) {
-      // Market indicators are optional for older local stores.
+    } on IOException {
+      // Optional market indicators may be unavailable offline.
+    } on PortfolioServerException {
+      // An optional market lookup may fail while the ledger remains readable.
     }
     return const [];
   }
@@ -71,7 +87,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Latest price refresh failed: $error')),
+          const SnackBar(
+            content: Text(
+              'Latest price refresh failed. Try again when connected.',
+            ),
+          ),
         );
       }
       return _load();
@@ -110,7 +130,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
       builder: (context, snapshot) {
         final isLoading = snapshot.connectionState == ConnectionState.waiting;
         if (snapshot.hasError && !snapshot.hasData) {
-          return _DashboardErrorState(error: snapshot.error, onRetry: _retry);
+          return DataLoadErrorView(
+            title: 'Dashboard data could not be loaded',
+            error: snapshot.error,
+            onRetry: _retry,
+          );
         }
         if (!snapshot.hasData) return const _DashboardLoadingState();
 
@@ -202,12 +226,6 @@ class _HeatmapMetricToggle extends StatelessWidget {
       ],
       selected: {value},
       onSelectionChanged: (selected) => onChanged(selected.single),
-      style: ButtonStyle(
-        visualDensity: VisualDensity.compact,
-        textStyle: WidgetStateProperty.all(
-          const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-        ),
-      ),
     );
   }
 }
@@ -330,6 +348,16 @@ class _MarketIndicatorItem extends StatelessWidget {
                 fontSize: compact ? 18 : 15,
                 fontWeight: FontWeight.w800,
               ),
+            ),
+          ),
+          Text(
+            '${indicator.status.label}${indicator.asOf == null ? ' · update time unknown' : ' · ${formatRelativeAge(indicator.asOf!)}'}',
+            key: Key('indicator-freshness-${indicator.id}'),
+            style: TextStyle(
+              color: indicator.status == DataFreshnessStatus.fresh
+                  ? AppTheme.textMuted
+                  : AppTheme.amber,
+              fontSize: 10,
             ),
           ),
           SizedBox(height: compact ? 2 : 1),
@@ -586,60 +614,6 @@ class _DashboardLoadingState extends StatelessWidget {
   }
 }
 
-class _DashboardErrorState extends StatelessWidget {
-  const _DashboardErrorState({required this.error, required this.onRetry});
-
-  final Object? error;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
-        return Center(
-          child: SingleChildScrollView(
-            padding: layout.screenPadding,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: SectionPanel(
-                title: 'Dashboard data could not be loaded',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(
-                          Icons.error_outline,
-                          color: AppTheme.negative,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            error?.toString() ?? 'Unknown error',
-                            style: const TextStyle(color: AppTheme.textMuted),
-                          ),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: layout.sectionGap),
-                    FilledButton.icon(
-                      onPressed: onRetry,
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
 class _PanelEmptyState extends StatelessWidget {
   const _PanelEmptyState({
     required this.icon,
@@ -740,9 +714,9 @@ String _formatSignedCurrency(double value) {
 
 String _formatMarketIndicatorValue(MarketIndicator indicator) {
   if (indicator.type == MarketIndicatorType.exchangeRate) {
-    return '₩${_formatNumber(indicator.value, decimals: 2)}';
+    return '₩${formatNumber(indicator.value, decimals: 2)}';
   }
-  return _formatNumber(
+  return formatNumber(
     indicator.value,
     decimals: _marketIndicatorDecimals(indicator),
   );
@@ -757,29 +731,9 @@ String _formatMarketIndicatorPercentChange(MarketIndicator indicator) {
       ? '-'
       : '';
   final percent = value.abs() * 100;
-  return '$sign${_formatNumber(percent, decimals: _marketIndicatorDecimals(indicator))}%';
+  return '$sign${formatNumber(percent, decimals: _marketIndicatorDecimals(indicator))}%';
 }
 
 int _marketIndicatorDecimals(MarketIndicator indicator) {
-  final id = indicator.id.toUpperCase();
-  if (id == 'SPX' || id == 'SP500') return 1;
-  if (id == 'KOSPI' || id == 'IXIC' || id == 'USD_KRW') return 2;
-  if (indicator.type == MarketIndicatorType.exchangeRate) return 2;
-  return 2;
-}
-
-String _formatNumber(double value, {required int decimals}) {
-  final fixed = value.toStringAsFixed(decimals);
-  final parts = fixed.split('.');
-  final whole = parts.first;
-  final buffer = StringBuffer();
-  for (var index = 0; index < whole.length; index++) {
-    final reverseIndex = whole.length - index;
-    buffer.write(whole[index]);
-    if (reverseIndex > 1 && reverseIndex % 3 == 1) {
-      buffer.write(',');
-    }
-  }
-  if (parts.length == 1 || decimals == 0) return buffer.toString();
-  return '$buffer.${parts.last}';
+  return {'SPX', 'SP500'}.contains(indicator.id.toUpperCase()) ? 1 : 2;
 }

@@ -21,53 +21,63 @@ Future<void> main(List<String> arguments) async {
   final local = await LocalJsonInvestmentRepository.open(
     storageFile: sourceFile,
   );
-  final transactions = await local.getTransactions();
-  final entries = await local.getEntries();
-  final isEmpty = transactions.isEmpty && entries.isEmpty;
-  if (isEmpty && !arguments.contains('--allow-empty')) {
-    stderr.writeln(
-      'The local ledger is empty. Re-run with --allow-empty only if an empty '
-      'server portfolio is intentional.',
-    );
-    exitCode = 65;
-    return;
-  }
+  try {
+    final transactions = await local.getTransactions();
+    final entries = await local.getEntries();
+    final isEmpty = transactions.isEmpty && entries.isEmpty;
+    if (isEmpty && !arguments.contains('--allow-empty')) {
+      stderr.writeln(
+        'The local ledger is empty. Re-run with --allow-empty only if an empty '
+        'server portfolio is intentional.',
+      );
+      exitCode = 65;
+      return;
+    }
 
-  stdout.writeln('Source: ${sourceFile.path}');
-  stdout.writeln('Destination: ${configuration.serverUrl!.origin}');
-  stdout.writeln(
-    'Ledger: ${transactions.length} transactions, '
-    '${entries.length} journal entries',
-  );
-  if (!arguments.contains('--confirm-upload')) {
-    stderr.writeln(
-      'Review the source and destination, then re-run with '
-      '--confirm-upload.',
+    stdout.writeln('Source: ${sourceFile.path}');
+    stdout.writeln('Destination: ${configuration.serverUrl!.origin}');
+    stdout.writeln(
+      'Ledger: ${transactions.length} transactions, '
+      '${entries.length} journal entries',
     );
-    exitCode = 64;
-    return;
-  }
+    if (!arguments.contains('--confirm-upload')) {
+      stderr.writeln(
+        'Review the source and destination, then re-run with '
+        '--confirm-upload.',
+      );
+      exitCode = 64;
+      return;
+    }
 
-  final client = HttpPortfolioServerClient(
-    baseUrl: configuration.serverUrl!,
-    bearerToken: configuration.serverToken!,
-  );
-  final existing = await client.fetchState();
-  if (existing != null) {
-    stderr.writeln(
-      'The server portfolio already exists at revision '
-      '${existing.revision}; nothing was uploaded.',
+    final client = HttpPortfolioServerClient(
+      baseUrl: configuration.serverUrl!,
+      bearerToken: configuration.serverToken!,
     );
-    exitCode = 73;
-    return;
-  }
+    try {
+      final existing = await client.fetchState();
+      if (existing != null) {
+        stderr.writeln(
+          'The server portfolio already exists at revision '
+          '${existing.revision}; nothing was uploaded.',
+        );
+        exitCode = 73;
+        return;
+      }
 
-  final saved = await client.replaceState(
-    expectedRevision: 0,
-    ledger: local.exportLedgerDocument(),
-    idempotencyKey: 'initialize-local-ledger-v1',
-  );
-  stdout.writeln('Initialized server portfolio revision ${saved.revision}.');
+      final saved = await client.replaceState(
+        expectedRevision: 0,
+        ledger: local.exportLedgerDocument(),
+        idempotencyKey: 'initialize-local-ledger-v1',
+      );
+      stdout.writeln(
+        'Initialized server portfolio revision ${saved.revision}.',
+      );
+    } finally {
+      client.close();
+    }
+  } finally {
+    local.close();
+  }
 }
 
 AppConfiguration? _serverConfiguration() {

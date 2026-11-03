@@ -92,9 +92,9 @@ def test_serializes_concurrent_first_writes(
             )
         )
 
-    revisions = [item.revision for item in results if not isinstance(
-        item, RevisionConflict
-    )]
+    revisions = [
+        item.revision for item in results if not isinstance(item, RevisionConflict)
+    ]
     conflicts = [item for item in results if isinstance(item, RevisionConflict)]
     assert revisions == [1]
     assert len(conflicts) == 1

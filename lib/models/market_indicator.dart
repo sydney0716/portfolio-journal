@@ -1,7 +1,5 @@
 import 'portfolio_snapshot.dart';
 
-const _unset = Object();
-
 enum MarketIndicatorType { equityIndex, exchangeRate }
 
 class MarketIndicator {
@@ -26,30 +24,6 @@ class MarketIndicator {
   final DateTime? asOf;
   final DataFreshnessStatus status;
   final String? message;
-
-  MarketIndicator copyWith({
-    String? id,
-    String? label,
-    double? value,
-    double? dayChangePercent,
-    MarketIndicatorType? type,
-    Object? source = _unset,
-    Object? asOf = _unset,
-    DataFreshnessStatus? status,
-    Object? message = _unset,
-  }) {
-    return MarketIndicator(
-      id: id ?? this.id,
-      label: label ?? this.label,
-      value: value ?? this.value,
-      dayChangePercent: dayChangePercent ?? this.dayChangePercent,
-      type: type ?? this.type,
-      source: identical(source, _unset) ? this.source : source as String?,
-      asOf: identical(asOf, _unset) ? this.asOf : asOf as DateTime?,
-      status: status ?? this.status,
-      message: identical(message, _unset) ? this.message : message as String?,
-    );
-  }
 
   factory MarketIndicator.fromJson(Map<String, dynamic> json) {
     final typeName = json['type'] as String?;

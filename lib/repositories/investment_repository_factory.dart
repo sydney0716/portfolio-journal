@@ -8,7 +8,9 @@ import 'server_backed_investment_repository.dart';
 class InvestmentRepositoryFactory {
   const InvestmentRepositoryFactory._();
 
-  static Future<InvestmentRepository> open(AppConfiguration configuration) {
+  static Future<InvestmentRepository> open(
+    AppConfiguration configuration,
+  ) async {
     if (configuration.dataMode == PortfolioDataMode.local) {
       return LocalJsonInvestmentRepository.open();
     }
@@ -16,11 +18,18 @@ class InvestmentRepositoryFactory {
       baseUrl: configuration.serverUrl!,
       bearerToken: configuration.serverToken!,
     );
-    return ServerBackedInvestmentRepository.open(
-      client: client,
-      marketDataService: CompositeMarketDataService(
-        securitiesAndFx: ServerMarketDataService(client),
-      ),
+    final market = CompositeMarketDataService(
+      securitiesAndFx: ServerMarketDataService(client),
     );
+    try {
+      return await ServerBackedInvestmentRepository.open(
+        client: client,
+        marketDataService: market,
+      );
+    } catch (_) {
+      market.close();
+      client.close();
+      rethrow;
+    }
   }
 }

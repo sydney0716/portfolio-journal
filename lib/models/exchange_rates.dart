@@ -18,14 +18,19 @@ class ExchangeRateHelper {
     Map<String, double> fallbackRates = const {},
   }) {
     final rates = <String, double>{
-      baseCurrency.toUpperCase(): 1.0,
       ...exchangeRates.map(
         (currency, rate) => MapEntry(currency.toUpperCase(), rate),
       ),
+      baseCurrency.toUpperCase(): 1.0,
     };
     final normalizedFallbackRates = fallbackRates.map(
       (currency, rate) => MapEntry(currency.toUpperCase(), rate),
     );
+    for (final entry in exchangeRates.entries) {
+      if (!entry.value.isFinite || entry.value <= 0) {
+        throw FormatException('Invalid exchange rate for ${entry.key}.');
+      }
+    }
     var didBackfill = false;
 
     for (final currency in requiredCurrencies) {
@@ -33,6 +38,9 @@ class ExchangeRateHelper {
       if (normalized.isEmpty || rates.containsKey(normalized)) continue;
       final fallback = normalizedFallbackRates[normalized];
       if (fallback == null) continue;
+      if (!fallback.isFinite || fallback <= 0) {
+        throw FormatException('Invalid fallback rate for $normalized.');
+      }
       rates[normalized] = fallback;
       didBackfill = true;
     }
@@ -44,7 +52,11 @@ class ExchangeRateHelper {
   }
 
   static double rateFor(String currency, Map<String, double> exchangeRates) {
-    return exchangeRates[currency.toUpperCase()] ?? 1;
+    final rate = exchangeRates[currency.toUpperCase()];
+    if (rate == null || !rate.isFinite || rate <= 0) {
+      throw StateError('No valid exchange rate for ${currency.toUpperCase()}.');
+    }
+    return rate;
   }
 
   static double baseCashBalance({

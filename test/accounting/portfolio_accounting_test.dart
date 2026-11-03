@@ -13,6 +13,7 @@ void main() {
   group('PortfolioAccounting', () {
     test('matches sells with FIFO lots and includes fees in realized P&L', () {
       final result = PortfolioAccounting.project(
+        exchangeRates: const {'USD': 1},
         openingHoldings: const [],
         openingCashBalance: 1000,
         latestDayChanges: const {'ACME': 0.015},
@@ -63,6 +64,7 @@ void main() {
 
     test('dividends and standalone cash records affect cash only', () {
       final result = PortfolioAccounting.project(
+        exchangeRates: const {'USD': 1},
         openingHoldings: const [
           Holding(asset: asset, quantity: 10, averagePrice: 5, latestPrice: 6),
         ],
@@ -105,6 +107,7 @@ void main() {
 
     test('buy fees and taxes increase open lot cost basis', () {
       final result = PortfolioAccounting.project(
+        exchangeRates: const {'USD': 1},
         openingHoldings: const [],
         openingCashBalance: 100,
         latestPrices: const {'ACME': 15},
@@ -130,6 +133,7 @@ void main() {
 
     test('withdrawals and standalone taxes reduce cash only', () {
       final result = PortfolioAccounting.project(
+        exchangeRates: const {'USD': 1},
         openingHoldings: const [
           Holding(asset: asset, quantity: 2, averagePrice: 10, latestPrice: 12),
         ],
@@ -161,6 +165,7 @@ void main() {
     test('rejects sells that exceed available long quantity', () {
       expect(
         () => PortfolioAccounting.project(
+          exchangeRates: const {'USD': 1},
           openingHoldings: const [],
           openingCashBalance: 0,
           transactions: [
@@ -180,6 +185,7 @@ void main() {
     test('rejects cash-only rows with zero amount or linked fees', () {
       expect(
         () => PortfolioAccounting.project(
+          exchangeRates: const {'USD': 1},
           openingHoldings: const [],
           openingCashBalance: 0,
           transactions: [
@@ -197,6 +203,7 @@ void main() {
 
       expect(
         () => PortfolioAccounting.project(
+          exchangeRates: const {'USD': 1},
           openingHoldings: const [],
           openingCashBalance: 0,
           transactions: [
@@ -233,6 +240,7 @@ void main() {
       );
 
       final result = PortfolioAccounting.project(
+        exchangeRates: const {'USD': 1},
         openingHoldings: const [],
         openingCashBalances: const {'KRW': 100000, 'USD': 0},
         transactions: [
@@ -266,6 +274,7 @@ void main() {
 
       expect(
         () => PortfolioAccounting.project(
+          exchangeRates: const {'USD': 1},
           openingHoldings: const [],
           transactions: [
             _transaction(
@@ -283,6 +292,7 @@ void main() {
 
       expect(
         () => PortfolioAccounting.project(
+          exchangeRates: const {'USD': 1},
           openingHoldings: const [],
           transactions: [
             _transaction(
@@ -313,11 +323,13 @@ void main() {
       ];
 
       final first = PortfolioAccounting.project(
+        exchangeRates: const {'USD': 1},
         openingHoldings: const [],
         openingCashBalance: 50,
         transactions: transactions,
       );
       final second = PortfolioAccounting.project(
+        exchangeRates: const {'USD': 1},
         openingHoldings: const [],
         openingCashBalance: 50,
         transactions: transactions,
@@ -409,6 +421,7 @@ void main() {
       const ethPrice = 4250000.123456;
 
       final result = PortfolioAccounting.project(
+        exchangeRates: const {'USD': 1},
         openingHoldings: const [],
         openingCashBalances: const {'KRW': 1000000, 'USD': 1000},
         latestPrices: const {
@@ -479,6 +492,7 @@ void main() {
     test('rejects positive values below supported decimal precision', () {
       expect(
         () => PortfolioAccounting.project(
+          exchangeRates: const {'USD': 1},
           openingHoldings: const [],
           openingCashBalance: 0,
           transactions: [

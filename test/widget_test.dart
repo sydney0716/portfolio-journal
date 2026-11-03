@@ -1,11 +1,11 @@
 import 'package:portfolio_journal/app/investment_app.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
-import 'package:portfolio_journal/services/market_refresh_preferences_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/mock_investment_repository.dart';
+import 'support/memory_refresh_preferences_store.dart';
 
 void main() {
   testWidgets('investment app opens dashboard', (WidgetTester tester) async {
@@ -107,7 +107,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final repository = _TrackingMarketDataRepository();
-    final store = _MemoryRefreshPreferencesStore(
+    final store = MemoryRefreshPreferencesStore(
       preferences: const MarketRefreshPreferences(
         securities: MarketRefreshInterval.manual,
         fx: MarketRefreshInterval.manual,
@@ -142,26 +142,10 @@ Future<void> _pumpInvestmentApp(
   await tester.pumpWidget(
     InvestmentApp(
       repository: MockInvestmentRepository.seeded(),
-      refreshPreferencesStore: _MemoryRefreshPreferencesStore(),
+      refreshPreferencesStore: MemoryRefreshPreferencesStore(),
     ),
   );
   await tester.pumpAndSettle();
-}
-
-class _MemoryRefreshPreferencesStore implements MarketRefreshPreferencesStore {
-  _MemoryRefreshPreferencesStore({
-    this.preferences = const MarketRefreshPreferences(),
-  });
-
-  MarketRefreshPreferences preferences;
-
-  @override
-  Future<MarketRefreshPreferences> load() async => preferences;
-
-  @override
-  Future<void> save(MarketRefreshPreferences preferences) async {
-    this.preferences = preferences;
-  }
 }
 
 class _TrackingMarketDataRepository extends MockInvestmentRepository

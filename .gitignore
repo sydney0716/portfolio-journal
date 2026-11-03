@@ -50,6 +50,7 @@ docs/local/
 server/OPERATIONS.md
 .agents/
 .codex/
+AGENTS.md
 
 # Dart and Flutter
 .dart_tool/

@@ -3,7 +3,13 @@ String formatCurrency(double value, {String currency = 'KRW', String? symbol}) {
   final sign = value < 0 ? '-' : '';
   final absolute = value.abs();
   final decimals = currency.toUpperCase() == 'KRW' ? 0 : 2;
-  final fixed = absolute.toStringAsFixed(decimals);
+  return '$sign$prefix${formatNumber(absolute, decimals: decimals)}';
+}
+
+String formatNumber(double value, {int decimals = 2}) {
+  if (!value.isFinite) return '—';
+  final sign = value < 0 ? '-' : '';
+  final fixed = value.abs().toStringAsFixed(decimals);
   final parts = fixed.split('.');
   final whole = parts.first;
   final buffer = StringBuffer();
@@ -15,7 +21,7 @@ String formatCurrency(double value, {String currency = 'KRW', String? symbol}) {
     }
   }
   final decimalText = parts.length > 1 ? '.${parts.last}' : '';
-  return '$sign$prefix$buffer$decimalText';
+  return '$sign$buffer$decimalText';
 }
 
 String formatCompactCurrency(

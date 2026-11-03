@@ -9,6 +9,9 @@ import '../utils/formatters.dart';
 import '../widgets/data_state_views.dart';
 import '../widgets/freshness_status.dart';
 import '../widgets/section_panel.dart';
+import 'transactions_screen.dart';
+
+part 'assets/asset_profile_dialog.dart';
 
 const _recentTransactionLimit = 10;
 
@@ -109,7 +112,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
 
   Future<void> _openAssetSettings(_AssetDetailData data) async {
     final isReadOnly = widget.repository.effectiveStorageStatus.isReadOnlyCache;
-    final edits = await showDialog<_AssetProfileEdits>(
+    final saved = await showDialog<AssetProfile>(
       context: context,
       builder: (context) => _AssetProfileDialog(
         asset: data.asset,
@@ -117,38 +120,30 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
         effectiveName: data.effectiveName,
         effectiveSector: data.effectiveSector,
         isReadOnly: isReadOnly,
+        onSave: (edits) => widget.repository.saveAssetProfile(
+          assetTicker: data.asset.ticker,
+          nameOverride: edits.nameOverride,
+          sectorOverride: edits.sectorOverride,
+          memo: edits.memo,
+        ),
       ),
     );
-    if (edits == null || !mounted || isReadOnly) return;
-    try {
-      final saved = await widget.repository.saveAssetProfile(
-        assetTicker: data.asset.ticker,
-        nameOverride: edits.nameOverride,
-        sectorOverride: edits.sectorOverride,
-        memo: edits.memo,
+    if (saved == null || !mounted) return;
+    setState(() {
+      _effectiveName = saved.nameOverride ?? _catalogName(data.asset);
+      _future = Future.value(
+        _AssetDetailData(
+          asset: data.asset,
+          snapshot: data.snapshot,
+          position: data.position,
+          transactions: data.transactions,
+          profile: saved,
+        ),
       );
-      if (!mounted) return;
-      setState(() {
-        _effectiveName = saved.nameOverride ?? _catalogName(data.asset);
-        _future = Future.value(
-          _AssetDetailData(
-            asset: data.asset,
-            snapshot: data.snapshot,
-            position: data.position,
-            transactions: data.transactions,
-            profile: saved,
-          ),
-        );
-      });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Asset profile saved.')));
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Asset profile could not be saved: $error')),
-      );
-    }
+    });
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Asset profile saved.')));
   }
 
   @override
@@ -263,6 +258,28 @@ class _AssetDetailContent extends StatelessWidget {
                   ],
                   SectionPanel(
                     title: 'Recent transactions',
+                    actions: [
+                      TextButton.icon(
+                        key: const Key('asset-view-all-transactions'),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (context) => Scaffold(
+                              appBar: AppBar(
+                                title: Text(
+                                  '${data.asset.ticker} transactions',
+                                ),
+                              ),
+                              body: TransactionsScreen(
+                                repository: repository,
+                                initialTicker: data.asset.ticker,
+                              ),
+                            ),
+                          ),
+                        ),
+                        icon: const Icon(Icons.receipt_long_outlined),
+                        label: const Text('View all transactions'),
+                      ),
+                    ],
                     child: data.transactions.isEmpty
                         ? const _NoRecentTransactions()
                         : _RecentTransactions(transactions: data.transactions),
@@ -473,7 +490,8 @@ class _AssetPriceHistoryPanelState extends State<_AssetPriceHistoryPanel> {
                     height: height,
                     icon: Icons.error_outline,
                     title: 'Price history could not be loaded',
-                    message: snapshot.error.toString(),
+                    message:
+                        'Check the connection and try loading this range again.',
                     action: FilledButton(
                       key: const Key('asset-history-retry'),
                       onPressed: _retry,
@@ -481,7 +499,8 @@ class _AssetPriceHistoryPanelState extends State<_AssetPriceHistoryPanel> {
                     ),
                   );
                 }
-                if (!snapshot.hasData) {
+                if (snapshot.connectionState == ConnectionState.waiting ||
+                    !snapshot.hasData) {
                   return _HistoryMessagePanel(
                     key: const Key('asset-price-history-loading'),
                     asset: widget.asset,
@@ -930,271 +949,6 @@ class _RecentTransactionRow extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _ProfileValue extends StatelessWidget {
-  const _ProfileValue({
-    required this.label,
-    required this.value,
-    required this.usesCatalog,
-    this.valueKey,
-  });
-
-  final String label;
-  final String value;
-  final bool usesCatalog;
-  final Key? valueKey;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 240,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.labelMedium),
-          const SizedBox(height: 5),
-          Text(
-            value.trim().isEmpty ? '—' : value,
-            key: valueKey,
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-          if (usesCatalog)
-            const Text(
-              'From asset catalog',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AssetProfileEdits {
-  const _AssetProfileEdits({
-    required this.nameOverride,
-    required this.sectorOverride,
-    required this.memo,
-  });
-
-  final String? nameOverride;
-  final String? sectorOverride;
-  final String memo;
-}
-
-class _AssetProfileDialog extends StatefulWidget {
-  const _AssetProfileDialog({
-    required this.asset,
-    required this.profile,
-    required this.effectiveName,
-    required this.effectiveSector,
-    required this.isReadOnly,
-  });
-
-  final Asset asset;
-  final AssetProfile? profile;
-  final String effectiveName;
-  final String effectiveSector;
-  final bool isReadOnly;
-
-  @override
-  State<_AssetProfileDialog> createState() => _AssetProfileDialogState();
-}
-
-class _AssetProfileDialogState extends State<_AssetProfileDialog> {
-  final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _nameController;
-  late final TextEditingController _sectorController;
-  late final TextEditingController _memoController;
-
-  @override
-  void initState() {
-    super.initState();
-    _nameController = TextEditingController(
-      text: widget.profile?.nameOverride ?? '',
-    );
-    _sectorController = TextEditingController(
-      text: widget.profile?.sectorOverride ?? '',
-    );
-    _memoController = TextEditingController(text: widget.profile?.memo ?? '');
-  }
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _sectorController.dispose();
-    _memoController.dispose();
-    super.dispose();
-  }
-
-  String? _validateOverride(String? value, int maxLength) {
-    if ((value ?? '').trim().runes.length > maxLength) {
-      return 'Use $maxLength characters or fewer.';
-    }
-    return null;
-  }
-
-  void _save() {
-    if (widget.isReadOnly) return;
-    if (!_formKey.currentState!.validate()) return;
-    String? normalize(String value) {
-      final trimmed = value.trim();
-      return trimmed.isEmpty ? null : trimmed;
-    }
-
-    Navigator.of(context).pop(
-      _AssetProfileEdits(
-        nameOverride: normalize(_nameController.text),
-        sectorOverride: normalize(_sectorController.text),
-        memo: _memoController.text,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dialogWidth = MediaQuery.sizeOf(context).width < 560
-        ? double.maxFinite
-        : 520.0;
-    return AlertDialog(
-      key: const Key('asset-settings-dialog'),
-      title: Text('${widget.asset.ticker} asset settings'),
-      content: SizedBox(
-        width: dialogWidth,
-        child: Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.surfaceAlt,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    '${widget.asset.ticker} · ${widget.asset.displayType} · '
-                    '${widget.asset.market} · ${widget.asset.currency}\n'
-                    'Ticker, type, market, currency, and accounting data are read-only.',
-                    style: const TextStyle(color: AppTheme.textMuted),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 20,
-                  runSpacing: 12,
-                  children: [
-                    _ProfileValue(
-                      label: 'Display name',
-                      value: widget.effectiveName,
-                      usesCatalog: widget.profile?.nameOverride == null,
-                      valueKey: const Key('asset-detail-settings-name'),
-                    ),
-                    _ProfileValue(
-                      label: 'Sector',
-                      value: widget.effectiveSector,
-                      usesCatalog: widget.profile?.sectorOverride == null,
-                      valueKey: const Key('asset-detail-settings-sector'),
-                    ),
-                  ],
-                ),
-                if (widget.isReadOnly) ...[
-                  const SizedBox(height: 16),
-                  const Row(
-                    children: [
-                      Icon(Icons.cloud_off_outlined, color: AppTheme.textMuted),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Connect to the portfolio server before editing this asset profile.',
-                          style: TextStyle(color: AppTheme.textMuted),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 16),
-                TextFormField(
-                  key: const Key('asset-name-override'),
-                  controller: _nameController,
-                  enabled: !widget.isReadOnly,
-                  maxLength: AssetProfile.maxNameLength,
-                  decoration: InputDecoration(
-                    labelText: 'Display name override',
-                    helperText:
-                        'Leave blank to use catalog name: ${widget.asset.name}',
-                  ),
-                  validator: (value) =>
-                      _validateOverride(value, AssetProfile.maxNameLength),
-                ),
-                const SizedBox(height: 8),
-                TextFormField(
-                  key: const Key('asset-sector-override'),
-                  controller: _sectorController,
-                  enabled: !widget.isReadOnly,
-                  maxLength: AssetProfile.maxSectorLength,
-                  decoration: InputDecoration(
-                    labelText: 'Sector override',
-                    helperText:
-                        'Leave blank to use catalog sector: ${widget.asset.sector}',
-                  ),
-                  validator: (value) =>
-                      _validateOverride(value, AssetProfile.maxSectorLength),
-                ),
-                const SizedBox(height: 8),
-                TextFormField(
-                  key: const Key('asset-profile-memo'),
-                  controller: _memoController,
-                  enabled: !widget.isReadOnly,
-                  minLines: 4,
-                  maxLines: 8,
-                  maxLength: AssetProfile.maxMemoLength,
-                  decoration: const InputDecoration(
-                    labelText: 'Asset note',
-                    alignLabelWithHint: true,
-                  ),
-                  validator: (value) {
-                    if ((value ?? '').runes.length >
-                        AssetProfile.maxMemoLength) {
-                      return 'Use ${AssetProfile.maxMemoLength} characters or fewer.';
-                    }
-                    return null;
-                  },
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    key: const Key('asset-profile-reset-overrides'),
-                    onPressed: widget.isReadOnly
-                        ? null
-                        : () {
-                            _nameController.clear();
-                            _sectorController.clear();
-                          },
-                    icon: const Icon(Icons.restart_alt),
-                    label: const Text('Reset overrides to catalog'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          key: const Key('asset-profile-save'),
-          onPressed: widget.isReadOnly ? null : _save,
-          child: const Text('Save profile'),
-        ),
-      ],
     );
   }
 }

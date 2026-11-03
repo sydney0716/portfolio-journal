@@ -673,15 +673,10 @@ void _expectPortfolioOnlyKeys(Map<String, dynamic> json) {
   expect(json, isNot(contains('unknownFutureFeature')));
 }
 
-class _FakeMarketDataService implements MarketDataService {
+class _FakeMarketDataService extends MarketDataService {
   const _FakeMarketDataService(this.quotes);
 
   final Map<String, MarketQuote> quotes;
-
-  @override
-  Future<Map<String, MarketQuote>> fetchQuotes(Iterable<String> symbols) async {
-    return quotes;
-  }
 
   @override
   Future<MarketDataSnapshot> fetchSnapshot(
@@ -713,12 +708,7 @@ class _FakeMarketDataService implements MarketDataService {
   }
 }
 
-class _FailingMarketDataService implements MarketDataService {
-  @override
-  Future<Map<String, MarketQuote>> fetchQuotes(Iterable<String> symbols) async {
-    throw const MarketDataException('Test provider unavailable');
-  }
-
+class _FailingMarketDataService extends MarketDataService {
   @override
   Future<MarketDataSnapshot> fetchSnapshot(
     Iterable<Asset> assets, {
@@ -738,12 +728,7 @@ class _FailingMarketDataService implements MarketDataService {
   }
 }
 
-class _IndicatorMarketDataService implements MarketDataService {
-  @override
-  Future<Map<String, MarketQuote>> fetchQuotes(Iterable<String> symbols) async {
-    return const {};
-  }
-
+class _IndicatorMarketDataService extends MarketDataService {
   @override
   Future<MarketDataSnapshot> fetchSnapshot(
     Iterable<Asset> assets, {
@@ -785,15 +770,10 @@ class _IndicatorMarketDataService implements MarketDataService {
   }
 }
 
-class _TrackingMarketDataService implements MarketDataService {
+class _TrackingMarketDataService extends MarketDataService {
   List<String> requestedTickers = const [];
   bool? includeExchangeRates;
   bool? includeIndices;
-
-  @override
-  Future<Map<String, MarketQuote>> fetchQuotes(Iterable<String> symbols) async {
-    return const {};
-  }
 
   @override
   Future<MarketDataSnapshot> fetchSnapshot(

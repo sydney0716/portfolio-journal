@@ -1,10 +1,12 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import '../models/models.dart';
 import '../services/market_data_service.dart';
 import '../services/portfolio_server_client.dart';
+import '../services/serial_operation_queue.dart';
+import 'durable_json_file.dart';
+import 'ledger_backup.dart';
 import 'investment_repository.dart';
 import 'local_json_investment_repository.dart';
 
@@ -13,13 +15,16 @@ class ServerBackedInvestmentRepository
         InvestmentRepository,
         MarketDataRefreshRepository,
         AssetPriceHistoryRepository,
-        RepositoryStorageStatusProvider {
+        RepositoryStorageStatusProvider,
+        RepositoryResourceOwner {
   ServerBackedInvestmentRepository._({
     required this._client,
     required this._cache,
     required this._metadataFile,
     required this._metadata,
     required this._serverAvailable,
+    this.metadataWriteCheckpoint,
+    required this.minimumServerRevision,
   });
 
   static const cacheFileName = 'server_cache_v1.json';
@@ -30,13 +35,18 @@ class ServerBackedInvestmentRepository
   final File _metadataFile;
   _ServerCacheMetadata _metadata;
   bool _serverAvailable;
-  Future<void> _operationTail = Future.value();
+  bool _cacheDurabilityWarning = false;
+  final JsonWriteCheckpoint? metadataWriteCheckpoint;
+  final int minimumServerRevision;
+  final _operations = SerialOperationQueue();
 
   static Future<ServerBackedInvestmentRepository> open({
     required PortfolioServerApi client,
     File? cacheFile,
     File? metadataFile,
     MarketDataService? marketDataService,
+    JsonWriteCheckpoint? cacheWriteCheckpoint,
+    JsonWriteCheckpoint? metadataWriteCheckpoint,
   }) async {
     final resolvedCacheFile =
         cacheFile ??
@@ -49,56 +59,104 @@ class ServerBackedInvestmentRepository
           '${resolvedCacheFile.parent.path}'
           '${Platform.pathSeparator}$metadataFileName',
         );
-    final cacheExisted = await resolvedCacheFile.exists();
-    final savedMetadata = await _ServerCacheMetadata.read(resolvedMetadataFile);
-    final cache = await LocalJsonInvestmentRepository.open(
-      storageFile: resolvedCacheFile,
-      marketDataService: marketDataService,
+    final recovery = await _recoverCachePair(
+      resolvedCacheFile,
+      resolvedMetadataFile,
     );
-    final cacheMatchesServer =
-        cacheExisted &&
-        savedMetadata != null &&
-        savedMetadata.serverUrl == client.baseUrl.toString() &&
-        savedMetadata.ledgerDigest ==
-            _ledgerDigest(cache.exportLedgerDocument());
-
+    final savedMetadata = recovery.metadata;
+    final guard = recovery.guard;
+    PortfolioServerState? remote;
+    PortfolioServerException? offlineError;
     try {
-      final remote = await client.fetchState();
+      remote = await client.fetchState();
       if (remote == null) {
         throw const PortfolioServerException(
-          'The server portfolio has not been initialized. '
-          'Run the one-time local-ledger upload first.',
+          'The server portfolio has not been initialized. Run the one-time local-ledger upload first.',
           statusCode: HttpStatus.notFound,
         );
       }
-      _verifyServerIdentity(savedMetadata, remote, client.baseUrl);
+      _verifyServerIdentity(guard, remote, client.baseUrl);
       _verifyRevisionIsCurrent(
-        savedRevision: savedMetadata?.revision,
+        savedRevision: guard?.revision,
         remoteRevision: remote.revision,
       );
+    } on PortfolioServerException catch (error) {
+      if (!_canUseOfflineCache(error)) rethrow;
+      offlineError = error;
+    }
+    if (remote == null && savedMetadata == null) throw offlineError!;
+    LocalJsonInvestmentRepository cache;
+    try {
+      cache = await LocalJsonInvestmentRepository.open(
+        storageFile: resolvedCacheFile,
+        marketDataService: marketDataService,
+        writeCheckpoint: cacheWriteCheckpoint,
+      );
+    } on FormatException {
+      if (remote == null) rethrow;
+      // A cache is replaceable. Validate the authoritative ledger in a separate
+      // store before touching damaged originals, then preserve them on promotion.
+      final staging = File(
+        '${resolvedCacheFile.path}.rehydrating.${DateTime.now().microsecondsSinceEpoch}',
+      );
+      final temporary = await LocalJsonInvestmentRepository.open(
+        storageFile: staging,
+      );
+      try {
+        await temporary.replaceLedgerDocument(remote.ledger);
+        await DurableJsonFile.promote(resolvedCacheFile, staging);
+      } finally {
+        temporary.close();
+        for (final suffix in ['', '.previous', '.tmp']) {
+          final artifact = File('${staging.path}$suffix');
+          if (await artifact.exists()) await artifact.delete();
+        }
+      }
+      cache = await LocalJsonInvestmentRepository.open(
+        storageFile: resolvedCacheFile,
+        marketDataService: marketDataService,
+        writeCheckpoint: cacheWriteCheckpoint,
+      );
+    }
+    try {
+      if (remote == null) {
+        if (savedMetadata == null ||
+            savedMetadata.serverUrl != client.baseUrl.toString() ||
+            !savedMetadata.matchesLedger(cache.exportLedgerDocument())) {
+          throw offlineError!;
+        }
+        return ServerBackedInvestmentRepository._(
+          client: client,
+          cache: cache,
+          metadataFile: resolvedMetadataFile,
+          metadata: savedMetadata,
+          serverAvailable: false,
+          metadataWriteCheckpoint: metadataWriteCheckpoint,
+          minimumServerRevision: guard?.revision ?? savedMetadata.revision,
+        );
+      }
       await cache.replaceLedgerDocument(remote.ledger);
       final metadata = _ServerCacheMetadata.fromServer(
         client.baseUrl,
         remote,
         cachedLedger: cache.exportLedgerDocument(),
       );
-      await metadata.write(resolvedMetadataFile);
+      await metadata.write(
+        resolvedMetadataFile,
+        checkpoint: metadataWriteCheckpoint,
+      );
       return ServerBackedInvestmentRepository._(
         client: client,
         cache: cache,
         metadataFile: resolvedMetadataFile,
         metadata: metadata,
         serverAvailable: true,
+        metadataWriteCheckpoint: metadataWriteCheckpoint,
+        minimumServerRevision: remote.revision,
       );
-    } on PortfolioServerException catch (error) {
-      if (!cacheMatchesServer || !_canUseOfflineCache(error)) rethrow;
-      return ServerBackedInvestmentRepository._(
-        client: client,
-        cache: cache,
-        metadataFile: resolvedMetadataFile,
-        metadata: savedMetadata,
-        serverAvailable: false,
-      );
+    } catch (_) {
+      cache.close();
+      rethrow;
     }
   }
 
@@ -106,11 +164,22 @@ class ServerBackedInvestmentRepository
   List<Asset> get allAssets => _cache.allAssets;
 
   @override
+  void close() {
+    _cache.close();
+    final client = _client;
+    if (client is HttpPortfolioServerClient) client.close();
+  }
+
+  @override
   RepositoryStorageStatus get storageStatus {
     if (_serverAvailable) {
-      return const RepositoryStorageStatus(
-        label: 'Server + local cache',
-        detail: 'The server ledger is the source of truth.',
+      return RepositoryStorageStatus(
+        label: _cacheDurabilityWarning
+            ? 'Server saved; cache needs refresh'
+            : 'Server + local cache',
+        detail: _cacheDurabilityWarning
+            ? 'Server changes are saved. Refresh to repair the local offline cache.'
+            : 'The server ledger is the source of truth.',
         isServerBacked: true,
       );
     }
@@ -328,32 +397,67 @@ class ServerBackedInvestmentRepository
     required int minimumRevision,
   }) async {
     _verifyServerIdentity(_metadata, remote, _client.baseUrl);
-    if (remote.revision < minimumRevision) {
+    if (remote.revision < minimumRevision ||
+        remote.revision < minimumServerRevision) {
       throw const PortfolioServerException(
         'The server returned an out-of-order portfolio revision.',
       );
     }
-    await _cache.replaceLedgerDocument(remote.ledger);
+    try {
+      await _cache.replaceLedgerDocument(remote.ledger);
+    } on IOException {
+      _serverAvailable = false;
+      rethrow;
+    }
     final metadata = _ServerCacheMetadata.fromServer(
       _client.baseUrl,
       remote,
       cachedLedger: _cache.exportLedgerDocument(),
     );
-    await metadata.write(_metadataFile);
+    // A validated server response establishes a committed revision even if
+    // offline metadata cannot be persisted. Never retry with the older revision.
     _metadata = metadata;
     _serverAvailable = true;
+    try {
+      await metadata.write(_metadataFile, checkpoint: metadataWriteCheckpoint);
+      _cacheDurabilityWarning = false;
+    } on IOException {
+      _cacheDurabilityWarning = true;
+    }
   }
 
-  Future<T> _serializeOperation<T>(Future<T> Function() operation) {
-    final completer = Completer<T>();
-    _operationTail = _operationTail.then((_) async {
-      try {
-        completer.complete(await operation());
-      } catch (error, stackTrace) {
-        completer.completeError(error, stackTrace);
+  Future<T> _serializeOperation<T>(Future<T> Function() operation) =>
+      _operations.run(operation);
+
+  static Future<({_ServerCacheMetadata? metadata, _ServerCacheMetadata? guard})>
+  _recoverCachePair(File cacheFile, File metadataFile) async {
+    final metadata = await DurableJsonFile.candidates(
+      metadataFile,
+      _ServerCacheMetadata.fromJson,
+    );
+    final caches = await DurableJsonFile.candidates(
+      cacheFile,
+      LocalJsonInvestmentRepository.canonicalLedgerFromStorageDocument,
+    );
+    if (metadata.isEmpty) return (metadata: null, guard: null);
+    final identity = metadata.first.value;
+    final orderedMetadata =
+        metadata.where((entry) => entry.value.sameIdentity(identity)).toList()
+          ..sort((a, b) => b.value.revision.compareTo(a.value.revision));
+    final guard = orderedMetadata.first.value;
+    for (final entry in orderedMetadata) {
+      for (final cache in caches) {
+        if (!entry.value.matchesLedger(cache.value)) continue;
+        await DurableJsonFile.promote(cacheFile, cache.file);
+        // Never erase newer revision evidence while selecting an older offline
+        // pair. Its metadata remains in place for the next online rollback check.
+        if (entry.value.revision >= guard.revision) {
+          await DurableJsonFile.promote(metadataFile, entry.file);
+        }
+        return (metadata: entry.value, guard: guard);
       }
-    });
-    return completer.future;
+    }
+    return (metadata: null, guard: guard);
   }
 
   static bool _canUseOfflineCache(PortfolioServerException error) {
@@ -450,60 +554,54 @@ class _ServerCacheMetadata {
   final DateTime updatedAt;
   final String ledgerDigest;
 
-  static Future<_ServerCacheMetadata?> read(File file) async {
-    if (!await file.exists()) return null;
-    try {
-      final json =
-          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      final updatedAt = DateTime.tryParse(json['updatedAt']?.toString() ?? '');
-      final revision = json['revision'];
-      if (json['serverUrl'] is! String ||
-          json['serverId'] is! String ||
-          json['portfolioId'] is! String ||
-          json['ledgerDigest'] is! String ||
-          revision is! int ||
-          revision < 1 ||
-          updatedAt == null) {
-        return null;
-      }
-      return _ServerCacheMetadata(
-        serverUrl: json['serverUrl'] as String,
-        serverId: json['serverId'] as String,
-        portfolioId: json['portfolioId'] as String,
-        revision: revision,
-        updatedAt: updatedAt.toUtc(),
-        ledgerDigest: json['ledgerDigest'] as String,
-      );
-    } on FormatException {
-      return null;
-    } on TypeError {
-      return null;
+  factory _ServerCacheMetadata.fromJson(Map<String, dynamic> json) {
+    final updatedAt = DateTime.tryParse(json['updatedAt']?.toString() ?? '');
+    final revision = json['revision'];
+    if ([
+          'serverUrl',
+          'serverId',
+          'portfolioId',
+          'ledgerDigest',
+        ].any((key) => json[key] is! String || (json[key] as String).isEmpty) ||
+        revision is! int ||
+        revision < 1 ||
+        updatedAt == null) {
+      throw const FormatException('Malformed server cache metadata.');
     }
+    return _ServerCacheMetadata(
+      serverUrl: json['serverUrl'] as String,
+      serverId: json['serverId'] as String,
+      portfolioId: json['portfolioId'] as String,
+      revision: revision,
+      updatedAt: updatedAt.toUtc(),
+      ledgerDigest: json['ledgerDigest'] as String,
+    );
   }
 
-  Future<void> write(File file) async {
-    await file.parent.create(recursive: true);
-    final temporaryFile = File('${file.path}.tmp');
-    await temporaryFile.writeAsString(
-      '${const JsonEncoder.withIndent('  ').convert({'serverUrl': serverUrl, 'serverId': serverId, 'portfolioId': portfolioId, 'revision': revision, 'updatedAt': updatedAt.toIso8601String(), 'ledgerDigest': ledgerDigest})}\n',
-      flush: true,
-    );
-    if (await file.exists()) {
-      final previousFile = File('${file.path}.previous');
-      if (await previousFile.exists()) await previousFile.delete();
-      await file.copy(previousFile.path);
-      try {
-        await temporaryFile.rename(file.path);
-        return;
-      } on FileSystemException {
-        await file.delete();
-      }
-    }
-    await temporaryFile.rename(file.path);
-  }
+  bool sameIdentity(_ServerCacheMetadata other) =>
+      serverUrl == other.serverUrl &&
+      serverId == other.serverId &&
+      portfolioId == other.portfolioId;
+
+  bool matchesLedger(Map<String, dynamic> ledger) =>
+      ledgerDigest == _ledgerDigest(ledger) ||
+      ledgerDigest == _legacyLedgerDigest(ledger);
+
+  Future<void> write(File file, {JsonWriteCheckpoint? checkpoint}) =>
+      DurableJsonFile.write(file, {
+        'serverUrl': serverUrl,
+        'serverId': serverId,
+        'portfolioId': portfolioId,
+        'revision': revision,
+        'updatedAt': updatedAt.toIso8601String(),
+        'ledgerDigest': ledgerDigest,
+      }, checkpoint: checkpoint);
 }
 
-String _ledgerDigest(Map<String, dynamic> ledger) {
+String _ledgerDigest(Map<String, dynamic> ledger) => ledgerSha256(ledger);
+
+// Read compatibility for caches produced before SHA-256 metadata.
+String _legacyLedgerDigest(Map<String, dynamic> ledger) {
   var hash = 0x811c9dc5;
   for (final byte in utf8.encode(jsonEncode(ledger))) {
     hash ^= byte;

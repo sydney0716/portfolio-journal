@@ -17,7 +17,9 @@ class MainFlutterWindow: NSWindow {
       width: windowSize.width,
       height: windowSize.height)
 
-    self.minSize = standardMinimumSize
+    self.minSize = NSSize(
+      width: min(standardMinimumSize.width, visibleFrame.width * 0.92),
+      height: min(standardMinimumSize.height, visibleFrame.height * 0.92))
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 

@@ -30,7 +30,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Could not load transactions'), findsOneWidget);
-    expect(find.text('Exception: transaction load failed'), findsOneWidget);
+    expect(find.text('Technical details'), findsOneWidget);
+    expect(find.text('Exception: transaction load failed'), findsNothing);
   });
 
   testWidgets('creates the first asset while recording the first buy', (
@@ -102,6 +103,25 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('No ledger entries yet'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.byKey(const Key('transaction-quantity-field')),
+            )
+            .controller!
+            .text,
+        '1',
+      );
+      expect(
+        tester
+            .widget<TextFormField>(
+              find.byKey(const Key('transaction-price-field')),
+            )
+            .controller!
+            .text,
+        '100',
+      );
     },
   );
 

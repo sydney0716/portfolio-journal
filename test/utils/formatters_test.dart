@@ -2,6 +2,12 @@ import 'package:portfolio_journal/utils/formatters.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('precision-aware number formatting handles signs and rounding', () {
+    expect(formatNumber(-1234567.891, decimals: 2), '-1,234,567.89');
+    expect(formatNumber(0, decimals: 0), '0');
+    expect(formatNumber(999.96, decimals: 1), '1,000.0');
+    expect(formatNumber(double.nan), '—');
+  });
   test('formats KRW without decimal places', () {
     expect(formatCurrency(0), '₩0');
     expect(formatCurrency(1234.56), '₩1,235');

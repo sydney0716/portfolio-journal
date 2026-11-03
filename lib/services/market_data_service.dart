@@ -9,7 +9,8 @@ import '../models/portfolio_snapshot.dart';
 import 'portfolio_server_client.dart';
 
 abstract class MarketDataService {
-  Future<Map<String, MarketQuote>> fetchQuotes(Iterable<String> symbols);
+  const MarketDataService();
+  void close() {}
 
   Future<MarketDataSnapshot> fetchSnapshot(
     Iterable<Asset> assets, {
@@ -30,6 +31,7 @@ class MarketDataSnapshot {
     required this.exchangeRates,
     this.marketIndicators = const [],
     this.source = 'local-cache',
+    this.providerFailures = const [],
     this.exchangeRatesFreshness = const DataFreshness(
       status: DataFreshnessStatus.unavailable,
       message: 'Exchange-rate freshness is unavailable.',
@@ -40,6 +42,7 @@ class MarketDataSnapshot {
   final Map<String, double> exchangeRates;
   final List<MarketIndicator> marketIndicators;
   final String source;
+  final List<String> providerFailures;
   final DataFreshness exchangeRatesFreshness;
 }
 
@@ -61,7 +64,11 @@ class MarketQuote {
   factory MarketQuote.fromUpbitJson(Map<String, dynamic> json) {
     final market = json['market'] as String?;
     final price = _nullableDouble(json['trade_price']);
-    if (market == null || market.isEmpty || price == null) {
+    if (market == null ||
+        market.isEmpty ||
+        price == null ||
+        !price.isFinite ||
+        price <= 0) {
       throw const FormatException('Upbit ticker is missing market or price');
     }
 
@@ -75,7 +82,7 @@ class MarketQuote {
   }
 }
 
-class CompositeMarketDataService implements MarketDataService {
+class CompositeMarketDataService extends MarketDataService {
   CompositeMarketDataService({
     UpbitMarketDataService? upbit,
     this.securitiesAndFx,
@@ -83,18 +90,6 @@ class CompositeMarketDataService implements MarketDataService {
 
   final UpbitMarketDataService _upbit;
   final MarketDataService? securitiesAndFx;
-
-  @override
-  Future<Map<String, MarketQuote>> fetchQuotes(Iterable<String> symbols) async {
-    final cryptoSymbols = <String>[];
-    for (final symbol in symbols) {
-      if (_isUpbitCryptoSymbol(symbol)) {
-        cryptoSymbols.add(symbol);
-      }
-    }
-
-    return _upbit.fetchQuotes(cryptoSymbols);
-  }
 
   @override
   Future<MarketDataSnapshot> fetchSnapshot(
@@ -110,25 +105,37 @@ class CompositeMarketDataService implements MarketDataService {
         .where((asset) => asset.type != AssetType.crypto)
         .toList();
 
-    final cryptoSnapshotFuture = _upbit.fetchSnapshot(
-      cryptoAssets,
-      includeExchangeRates: false,
-    );
     final server = securitiesAndFx;
     final shouldFetchServer =
         server != null &&
         (securityAssets.isNotEmpty || includeExchangeRates || includeIndices);
-    final serverSnapshotFuture = shouldFetchServer
-        ? server.fetchSnapshot(
+    // Attach error handlers immediately; a fast failure must not become an
+    // unhandled asynchronous error while the other provider is still pending.
+    final outcomes = await Future.wait([
+      _providerOutcome(
+        () => _upbit.fetchSnapshot(cryptoAssets, includeExchangeRates: false),
+      ),
+      if (shouldFetchServer)
+        _providerOutcome(
+          () => server.fetchSnapshot(
             securityAssets,
             includeExchangeRates: includeExchangeRates,
             includeIndices: includeIndices,
-          )
-        : null;
-    final cryptoSnapshot = await cryptoSnapshotFuture;
-    final serverSnapshot = serverSnapshotFuture == null
-        ? null
-        : await serverSnapshotFuture;
+          ),
+        ),
+    ]);
+    final cryptoSnapshot =
+        outcomes.first.snapshot ??
+        const MarketDataSnapshot(
+          quotes: {},
+          exchangeRates: {},
+          source: 'upbit',
+        );
+    final serverSnapshot = outcomes.length > 1 ? outcomes[1].snapshot : null;
+    final failures = [
+      for (final outcome in outcomes)
+        if (outcome.error != null) outcome.error!,
+    ];
 
     final quotes = <String, MarketQuote>{
       ...cryptoSnapshot.quotes,
@@ -143,6 +150,7 @@ class CompositeMarketDataService implements MarketDataService {
     if (serverSnapshot != null) {
       return MarketDataSnapshot(
         quotes: quotes,
+        providerFailures: failures,
         exchangeRates: serverSnapshot.exchangeRates,
         marketIndicators: serverSnapshot.marketIndicators,
         source: [
@@ -156,6 +164,7 @@ class CompositeMarketDataService implements MarketDataService {
     final skippedCount = includeExchangeRates ? 1 : 0;
     return MarketDataSnapshot(
       quotes: quotes,
+      providerFailures: failures,
       exchangeRates: const {'KRW': 1},
       source: cryptoAssets.isEmpty ? 'local-cache' : cryptoSnapshot.source,
       exchangeRatesFreshness: DataFreshness(
@@ -169,6 +178,12 @@ class CompositeMarketDataService implements MarketDataService {
         skippedCount: skippedCount,
       ),
     );
+  }
+
+  @override
+  void close() {
+    _upbit.close();
+    securitiesAndFx?.close();
   }
 
   @override
@@ -192,36 +207,10 @@ class CompositeMarketDataService implements MarketDataService {
   }
 }
 
-class ServerMarketDataService implements MarketDataService {
+class ServerMarketDataService extends MarketDataService {
   const ServerMarketDataService(this._api);
 
   final PortfolioServerMarketDataApi _api;
-
-  @override
-  Future<Map<String, MarketQuote>> fetchQuotes(Iterable<String> symbols) async {
-    try {
-      final snapshot = await _api.fetchMarketData(
-        assets: [
-          for (final symbol in symbols)
-            PortfolioServerMarketAsset(
-              ticker: symbol,
-              type: AssetType.stock.name,
-              market: 'US',
-              currency: 'USD',
-            ),
-        ],
-        includeExchangeRates: false,
-        includeIndices: false,
-      );
-      return _quotesFromServer(snapshot);
-    } on PortfolioServerException catch (error) {
-      throw MarketDataException(error.toString());
-    } on FormatException {
-      throw const MarketDataException(
-        'The server returned malformed market data.',
-      );
-    }
-  }
 
   @override
   Future<MarketDataSnapshot> fetchSnapshot(
@@ -269,17 +258,25 @@ class ServerMarketDataService implements MarketDataService {
                 : MarketIndicatorType.equityIndex,
             source: indicator.source,
             asOf: indicator.asOf,
+            status: indicator.asOf == null
+                ? DataFreshnessStatus.stale
+                : DataFreshnessStatus.fresh,
+            message: indicator.asOf == null
+                ? 'Provider observation time is unknown.'
+                : null,
           ),
       ],
       source: response.provider,
       exchangeRatesFreshness: DataFreshness(
         asOf: response.asOf,
         source: response.provider,
-        status: hasRequestedExchangeRate
+        status: hasRequestedExchangeRate && response.asOf != null
             ? DataFreshnessStatus.fresh
             : DataFreshnessStatus.unavailable,
         message: hasRequestedExchangeRate
-            ? null
+            ? (response.asOf == null
+                  ? 'Provider observation time is unknown.'
+                  : null)
             : 'USD/KRW was unavailable from the server market provider.',
         skippedCount: hasRequestedExchangeRate ? 0 : 1,
       ),
@@ -369,16 +366,23 @@ class ServerMarketDataService implements MarketDataService {
   }
 }
 
-class UpbitMarketDataService implements MarketDataService {
+class UpbitMarketDataService extends MarketDataService {
   UpbitMarketDataService({
     HttpClient? httpClient,
     this.timeout = const Duration(seconds: 10),
-  }) : _httpClient = httpClient ?? HttpClient();
+  }) : _httpClient = httpClient ?? HttpClient(),
+       _ownsClient = httpClient == null;
 
   final HttpClient _httpClient;
-  final Duration timeout;
+  final bool _ownsClient;
 
   @override
+  void close() {
+    if (_ownsClient) _httpClient.close(force: true);
+  }
+
+  final Duration timeout;
+
   Future<Map<String, MarketQuote>> fetchQuotes(Iterable<String> symbols) async {
     final markets =
         symbols
@@ -502,7 +506,24 @@ String upbitMarketForSymbol(String symbol) {
   };
 }
 
-bool _isUpbitCryptoSymbol(String symbol) {
-  final market = upbitMarketForSymbol(symbol);
-  return market == 'KRW-BTC' || market == 'KRW-ETH';
+Future<({MarketDataSnapshot? snapshot, String? error})> _providerOutcome(
+  Future<MarketDataSnapshot> Function() operation,
+) async {
+  try {
+    return (snapshot: await operation(), error: null);
+  } on MarketDataException {
+    return (
+      snapshot: null,
+      error: 'A market provider could not complete the refresh.',
+    );
+  } on IOException {
+    return (snapshot: null, error: 'A market provider is unavailable.');
+  } on TimeoutException {
+    return (snapshot: null, error: 'A market provider timed out.');
+  } on FormatException {
+    return (
+      snapshot: null,
+      error: 'A market provider returned malformed data.',
+    );
+  }
 }

@@ -20,21 +20,13 @@ class Asset {
   factory Asset.fromJson(Map<String, dynamic> json) {
     final ticker = json['ticker'] as String;
     final market = json['market'] as String;
-    final normalizedTicker = ticker.toUpperCase();
-    final normalizedMarket = market.toUpperCase();
-    final currency =
-        normalizedMarket == 'KR' ||
-            normalizedTicker.endsWith('.KS') ||
-            normalizedTicker.endsWith('.KQ')
-        ? 'KRW'
-        : json['currency'] as String? ?? 'USD';
     return Asset(
       ticker: ticker,
       name: json['name'] as String,
       type: AssetType.values.byName(json['type'] as String),
       market: market,
       sector: json['sector'] as String,
-      currency: currency,
+      currency: json['currency'] as String? ?? 'USD',
     );
   }
 

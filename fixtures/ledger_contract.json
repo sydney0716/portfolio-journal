@@ -1,0 +1,1399 @@
+{
+  "valid": [
+    {
+      "name": "v1",
+      "ledger": {
+        "ledgerSchemaVersion": 1,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ]
+      }
+    },
+    {
+      "name": "v2",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "stale-display-metadata",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Old name",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unsupported-policy",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "unknown",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "unknown-cash-currency",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0,
+          "EUR": 1
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "duplicate-assets",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          },
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "duplicate-transactions",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          },
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "dangling-journal-link",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "absent",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "wrong-journal-side",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "sell",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "identity-mismatch",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "KRW"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "unknown-asset",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "ABSENT",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "untrimmed-id",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": " t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "timezone-free-date",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "string-amount",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": "1",
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "bool-amount",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": true,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "float-schema",
+      "ledger": {
+        "ledgerSchemaVersion": 2.0,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "missing-collection",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "unsupported-asset-currency",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": true,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "EUR"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    },
+    {
+      "name": "numeric-opening-marker",
+      "ledger": {
+        "ledgerSchemaVersion": 2,
+        "calculationPolicyVersion": "financial-calculation-policy-v3",
+        "baseCurrency": "KRW",
+        "cashBalances": {
+          "KRW": 100,
+          "USD": 0
+        },
+        "cashBalancesAreOpeningBalances": 1,
+        "assets": [
+          {
+            "ticker": "AAPL",
+            "name": "Apple",
+            "type": "stock",
+            "market": "US",
+            "sector": "Technology",
+            "currency": "USD"
+          },
+          {
+            "ticker": "USD",
+            "name": "US Dollar",
+            "type": "cash",
+            "market": "CASH",
+            "sector": "Cash",
+            "currency": "USD"
+          }
+        ],
+        "transactions": [
+          {
+            "id": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "type": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "quantity": 1,
+            "price": 62.1,
+            "fees": 0,
+            "tax": 0,
+            "memo": ""
+          }
+        ],
+        "journalEntries": [
+          {
+            "id": "j1",
+            "transactionId": "t1",
+            "asset": {
+              "ticker": "AAPL",
+              "name": "Apple",
+              "type": "stock",
+              "market": "US",
+              "sector": "Technology",
+              "currency": "USD"
+            },
+            "side": "buy",
+            "date": "2026-01-01T00:00:00Z",
+            "memo": "",
+            "investmentRationale": "",
+            "postTradeEvaluation": "",
+            "tags": [],
+            "rating": "good"
+          }
+        ],
+        "assetProfiles": []
+      }
+    }
+  ]
+}

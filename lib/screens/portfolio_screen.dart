@@ -7,6 +7,7 @@ import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
 import '../widgets/data_state_views.dart';
+import '../widgets/compact_value_field.dart';
 import '../widgets/freshness_status.dart';
 import '../widgets/section_panel.dart';
 import 'asset_detail_screen.dart';
@@ -16,10 +17,12 @@ class PortfolioScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.twoLineCompactRows = true,
+    this.dataRevision = 0,
   });
 
   final InvestmentRepository repository;
   final bool twoLineCompactRows;
+  final int dataRevision;
 
   @override
   State<PortfolioScreen> createState() => _PortfolioScreenState();
@@ -34,6 +37,15 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   void initState() {
     super.initState();
     _snapshotFuture = widget.repository.getSnapshot();
+  }
+
+  @override
+  void didUpdateWidget(PortfolioScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dataRevision != widget.dataRevision ||
+        oldWidget.repository != widget.repository) {
+      _snapshotFuture = widget.repository.getSnapshot();
+    }
   }
 
   void _retry() {
@@ -223,12 +235,6 @@ class _AllocationModeToggle extends StatelessWidget {
       ],
       selected: {value},
       onSelectionChanged: (selected) => onChanged(selected.single),
-      style: ButtonStyle(
-        visualDensity: VisualDensity.compact,
-        textStyle: WidgetStateProperty.all(
-          const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-        ),
-      ),
     );
   }
 }
@@ -261,12 +267,6 @@ class _HoldingsCurrencyToggle extends StatelessWidget {
       ],
       selected: {value},
       onSelectionChanged: (selected) => onChanged(selected.single),
-      style: ButtonStyle(
-        visualDensity: VisualDensity.compact,
-        textStyle: WidgetStateProperty.all(
-          const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-        ),
-      ),
     );
   }
 }
@@ -410,25 +410,8 @@ class _HoldingsTableState extends State<_HoldingsTable> {
     };
   }
 
-  String _formatAmount(double value, Holding holding) {
-    return switch (widget.currencyMode) {
-      _HoldingsCurrencyMode.native => formatCurrency(
-        value,
-        currency: holding.asset.currency,
-      ),
-      _HoldingsCurrencyMode.krw => formatCurrency(
-        value *
-            ExchangeRateHelper.rateFor(
-              holding.asset.currency,
-              widget.exchangeRates,
-            ),
-        currency: 'KRW',
-      ),
-    };
-  }
-
   String _formatGainLoss(Holding holding) {
-    final amount = _formatAmount(holding.gainLoss, holding);
+    final amount = _formatPrice(holding.gainLoss, holding);
     final signedAmount = holding.gainLoss > 0 ? '+$amount' : amount;
     final percent = holding.gainLossPercent > 0
         ? '+${formatPercent(holding.gainLossPercent)}'
@@ -624,7 +607,7 @@ class _CompactHoldingCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 12),
-                    _CompactHoldingField(
+                    CompactValueField(
                       label: 'Qty',
                       value: quantity,
                       textAlign: TextAlign.right,
@@ -677,7 +660,7 @@ class _CompactHoldingPair extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: _CompactHoldingField(
+          child: CompactValueField(
             label: leftLabel,
             value: leftValue,
             valueColor: leftColor,
@@ -685,64 +668,11 @@ class _CompactHoldingPair extends StatelessWidget {
         ),
         const SizedBox(width: 12),
         Expanded(
-          child: _CompactHoldingField(
+          child: CompactValueField(
             label: rightLabel,
             value: rightValue,
             textAlign: TextAlign.right,
             crossAxisAlignment: CrossAxisAlignment.end,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _CompactHoldingField extends StatelessWidget {
-  const _CompactHoldingField({
-    required this.label,
-    required this.value,
-    this.valueColor,
-    this.textAlign = TextAlign.left,
-    this.crossAxisAlignment = CrossAxisAlignment.start,
-  });
-
-  final String label;
-  final String value;
-  final Color? valueColor;
-  final TextAlign textAlign;
-  final CrossAxisAlignment crossAxisAlignment;
-
-  @override
-  Widget build(BuildContext context) {
-    final alignment = textAlign == TextAlign.right
-        ? Alignment.centerRight
-        : Alignment.centerLeft;
-    return Column(
-      crossAxisAlignment: crossAxisAlignment,
-      children: [
-        Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: textAlign,
-          style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
-        ),
-        const SizedBox(height: 3),
-        Align(
-          alignment: alignment,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: alignment,
-            child: Text(
-              value,
-              maxLines: 1,
-              textAlign: textAlign,
-              style: TextStyle(
-                color: valueColor,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
           ),
         ),
       ],

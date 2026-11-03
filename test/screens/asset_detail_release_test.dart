@@ -41,7 +41,8 @@ void main() {
     await _pump(tester, repository);
 
     expect(find.text('Asset details could not be loaded'), findsOneWidget);
-    expect(find.textContaining('First load failed'), findsOneWidget);
+    expect(find.text('Technical details'), findsOneWidget);
+    expect(find.textContaining('First load failed'), findsNothing);
     expect(repository.snapshotReads, 1);
 
     await tester.tap(find.widgetWithText(FilledButton, 'Retry'));

@@ -385,12 +385,7 @@ class _FakePortfolioServerApi implements PortfolioServerApi {
   }
 }
 
-class _NoMarketDataService implements MarketDataService {
-  @override
-  Future<Map<String, MarketQuote>> fetchQuotes(Iterable<String> symbols) async {
-    return const {};
-  }
-
+class _NoMarketDataService extends MarketDataService {
   @override
   Future<MarketDataSnapshot> fetchSnapshot(
     Iterable<Asset> assets, {

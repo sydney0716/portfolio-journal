@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import threading
+from datetime import UTC, datetime
+from typing import Any
+
+from app.store import (
+    IdempotencyConflict,
+    RevisionConflict,
+    StoredMarketCandle,
+    StoredMarketCandleBatch,
+    StoredPortfolio,
+    _request_hash,
+)
+
+
+class InMemoryPortfolioStore:
+    def __init__(self) -> None:
+        self._items: dict[str, StoredPortfolio] = {}
+        self._requests: dict[tuple[str, str], str] = {}
+        self._candle_batches: dict[
+            tuple[str, str, str, bool, str],
+            StoredMarketCandleBatch,
+        ] = {}
+        self._candles: dict[
+            tuple[str, str, str, bool], dict[datetime, StoredMarketCandle]
+        ] = {}
+        self._lock = threading.Lock()
+
+    def open(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    def healthcheck(self) -> None:
+        return None
+
+    def get(self, owner_id: str) -> StoredPortfolio | None:
+        return self._items.get(owner_id)
+
+    def replace(
+        self,
+        *,
+        owner_id: str,
+        expected_revision: int,
+        ledger: dict[str, Any],
+        idempotency_key: str,
+    ) -> StoredPortfolio:
+        request_hash = _request_hash(expected_revision, ledger)
+        request_key = (owner_id, idempotency_key)
+        with self._lock:
+            previous = self._requests.get(request_key)
+            if previous is not None:
+                if previous != request_hash:
+                    raise IdempotencyConflict
+                return self._items[owner_id]
+            current = self._items.get(owner_id)
+            current_revision = 0 if current is None else current.revision
+            if current_revision != expected_revision:
+                raise RevisionConflict(current_revision)
+            stored = StoredPortfolio(
+                revision=current_revision + 1,
+                ledger=ledger,
+                updated_at=datetime.now(UTC),
+            )
+            self._items[owner_id] = stored
+            self._requests[request_key] = request_hash
+            return stored
+
+    def get_market_candles(
+        self,
+        *,
+        provider: str,
+        provider_symbols: tuple[str, ...],
+        interval: str,
+        adjusted: bool,
+        range_name: str,
+        start_time: datetime,
+    ) -> StoredMarketCandleBatch | None:
+        with self._lock:
+            for provider_symbol in provider_symbols:
+                batch = self._candle_batches.get(
+                    (provider, provider_symbol, interval, adjusted, range_name)
+                )
+                if batch is None:
+                    continue
+                records = self._candles.get(
+                    (provider, provider_symbol, interval, adjusted), {}
+                )
+                candles = sorted(
+                    (c for c in records.values() if c.time >= start_time),
+                    key=lambda c: c.time,
+                )
+                if candles:
+                    return StoredMarketCandleBatch(
+                        provider=batch.provider,
+                        provider_symbol=batch.provider_symbol,
+                        interval=batch.interval,
+                        adjusted=batch.adjusted,
+                        range_name=batch.range_name,
+                        currency=batch.currency,
+                        fetched_at=batch.fetched_at,
+                        candles=candles,
+                    )
+        return None
+
+    def upsert_market_candles(
+        self,
+        *,
+        provider: str,
+        provider_symbol: str,
+        interval: str,
+        adjusted: bool,
+        range_name: str,
+        currency: str,
+        candles: list[StoredMarketCandle],
+        fetched_at: datetime,
+    ) -> StoredMarketCandleBatch:
+        key = (provider, provider_symbol, interval, adjusted, range_name)
+        batch = StoredMarketCandleBatch(
+            provider=provider,
+            provider_symbol=provider_symbol,
+            interval=interval,
+            adjusted=adjusted,
+            range_name=range_name,
+            currency=currency,
+            fetched_at=fetched_at,
+            candles=candles,
+        )
+        with self._lock:
+            self._candles.setdefault(key[:4], {}).update({c.time: c for c in candles})
+            self._candle_batches[key] = batch
+        return batch

@@ -87,7 +87,7 @@ class PortfolioServerMarketQuote {
         price == null ||
         currency is! String ||
         currency.isEmpty ||
-        marketTime == null) {
+        (json['marketTime'] != null && marketTime == null)) {
       throw const FormatException('Server market quote is malformed.');
     }
     return PortfolioServerMarketQuote(
@@ -95,7 +95,7 @@ class PortfolioServerMarketQuote {
       price: price,
       currency: currency,
       dayChangePercent: _finiteDouble(json['dayChangePercent']),
-      marketTime: marketTime.toUtc(),
+      marketTime: marketTime?.toUtc(),
     );
   }
 
@@ -103,7 +103,7 @@ class PortfolioServerMarketQuote {
   final double price;
   final String currency;
   final double? dayChangePercent;
-  final DateTime marketTime;
+  final DateTime? marketTime;
 }
 
 class PortfolioServerMarketIndicator {
@@ -115,6 +115,7 @@ class PortfolioServerMarketIndicator {
     required this.type,
     required this.source,
     required this.asOf,
+    this.fetchedAt,
   });
 
   factory PortfolioServerMarketIndicator.fromJson(Map<String, dynamic> json) {
@@ -133,7 +134,7 @@ class PortfolioServerMarketIndicator {
         (type != 'equityIndex' && type != 'exchangeRate') ||
         source is! String ||
         source.isEmpty ||
-        asOf == null) {
+        (json['asOf'] != null && asOf == null)) {
       throw const FormatException('Server market indicator is malformed.');
     }
     return PortfolioServerMarketIndicator(
@@ -143,7 +144,8 @@ class PortfolioServerMarketIndicator {
       dayChangePercent: dayChangePercent,
       type: type as String,
       source: source,
-      asOf: asOf.toUtc(),
+      asOf: asOf?.toUtc(),
+      fetchedAt: _optionalTimestamp(json['fetchedAt']),
     );
   }
 
@@ -153,7 +155,8 @@ class PortfolioServerMarketIndicator {
   final double dayChangePercent;
   final String type;
   final String source;
-  final DateTime asOf;
+  final DateTime? asOf;
+  final DateTime? fetchedAt;
 }
 
 class PortfolioServerMarketSnapshot {
@@ -163,6 +166,7 @@ class PortfolioServerMarketSnapshot {
     required this.exchangeRates,
     required this.indicators,
     required this.asOf,
+    this.fetchedAt,
     required this.failedSymbols,
   });
 
@@ -175,7 +179,7 @@ class PortfolioServerMarketSnapshot {
     final failedSymbolValues = json['failedSymbols'];
     if (provider is! String ||
         provider.isEmpty ||
-        asOf == null ||
+        (json['asOf'] != null && asOf == null) ||
         quoteValues is! List<dynamic> ||
         exchangeRateValues is! Map<String, dynamic> ||
         indicatorValues is! List<dynamic> ||
@@ -201,7 +205,8 @@ class PortfolioServerMarketSnapshot {
         for (final value in indicatorValues)
           PortfolioServerMarketIndicator.fromJson(_jsonMap(value)),
       ],
-      asOf: asOf.toUtc(),
+      asOf: asOf?.toUtc(),
+      fetchedAt: _optionalTimestamp(json['fetchedAt']),
       failedSymbols: [
         for (final value in failedSymbolValues)
           if (value is String) value,
@@ -213,7 +218,8 @@ class PortfolioServerMarketSnapshot {
   final List<PortfolioServerMarketQuote> quotes;
   final Map<String, double> exchangeRates;
   final List<PortfolioServerMarketIndicator> indicators;
-  final DateTime asOf;
+  final DateTime? asOf;
+  final DateTime? fetchedAt;
   final List<String> failedSymbols;
 }
 
@@ -332,7 +338,7 @@ class PortfolioServerMarketHistory {
         currency is! String ||
         currency.isEmpty ||
         adjusted is! bool ||
-        asOf == null ||
+        (json['asOf'] != null && asOf == null) ||
         freshness is! Map<String, dynamic> ||
         candleValues is! List<dynamic> ||
         failedSymbolValues is! List<dynamic>) {
@@ -345,7 +351,7 @@ class PortfolioServerMarketHistory {
       range: range,
       currency: currency,
       adjusted: adjusted,
-      asOf: asOf.toUtc(),
+      asOf: asOf?.toUtc(),
       freshness: PortfolioServerMarketHistoryFreshness.fromJson(freshness),
       candles: [
         for (final value in candleValues)
@@ -364,7 +370,7 @@ class PortfolioServerMarketHistory {
   final String range;
   final String currency;
   final bool adjusted;
-  final DateTime asOf;
+  final DateTime? asOf;
   final PortfolioServerMarketHistoryFreshness freshness;
   final List<PortfolioServerMarketCandle> candles;
   final List<String> failedSymbols;
@@ -438,6 +444,7 @@ class HttpPortfolioServerClient
       baseUrl: baseUrl,
       bearerToken: bearerToken,
       httpClient: httpClient ?? HttpClient(),
+      ownsClient: httpClient == null,
       timeout: timeout,
     );
   }
@@ -447,6 +454,7 @@ class HttpPortfolioServerClient
     required this._bearerToken,
     required this._httpClient,
     required this.timeout,
+    required this.ownsClient,
   });
 
   static const _maximumResponseBytes = 10 * 1024 * 1024;
@@ -456,11 +464,19 @@ class HttpPortfolioServerClient
   final String _bearerToken;
   final HttpClient _httpClient;
   final Duration timeout;
+  final bool ownsClient;
+
+  void close() {
+    if (ownsClient) _httpClient.close(force: true);
+  }
 
   @override
   Future<PortfolioServerState?> fetchState() async {
     final response = await _request('GET', uri: _portfolioUri());
-    if (response.statusCode == HttpStatus.notFound) return null;
+    if (response.statusCode == HttpStatus.notFound) {
+      await _transport(() => response.drain<void>().timeout(timeout));
+      return null;
+    }
     final body = await _decodeSuccess(response);
     return PortfolioServerState.fromJson(body);
   }
@@ -565,6 +581,20 @@ class HttpPortfolioServerClient
     }
   }
 
+  Future<T> _transport<T>(Future<T> Function() operation) async {
+    try {
+      return await operation();
+    } on TimeoutException {
+      throw const PortfolioServerTransportException(
+        'The portfolio server did not respond in time.',
+      );
+    } on IOException {
+      throw const PortfolioServerTransportException(
+        'The portfolio server connection failed.',
+      );
+    }
+  }
+
   Uri _portfolioUri() {
     return _endpointUri('/v1/portfolio');
   }
@@ -588,7 +618,7 @@ class HttpPortfolioServerClient
     HttpClientResponse response,
   ) async {
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      await response.drain<void>().timeout(timeout);
+      await _transport(() => response.drain<void>().timeout(timeout));
       final message = switch (response.statusCode) {
         HttpStatus.unauthorized || HttpStatus.forbidden =>
           'The portfolio server rejected the configured credential.',
@@ -601,7 +631,10 @@ class HttpPortfolioServerClient
     return _decodeBody(response);
   }
 
-  Future<Map<String, dynamic>> _decodeBody(HttpClientResponse response) async {
+  Future<Map<String, dynamic>> _decodeBody(HttpClientResponse response) =>
+      _transport(() => _readBody(response));
+
+  Future<Map<String, dynamic>> _readBody(HttpClientResponse response) async {
     final bytes = <int>[];
     await for (final chunk in response.timeout(timeout)) {
       bytes.addAll(chunk);
@@ -645,4 +678,12 @@ double? _positiveDouble(Object? value) {
 double? _nonNegativeDouble(Object? value) {
   final normalized = _finiteDouble(value);
   return normalized != null && normalized >= 0 ? normalized : null;
+}
+
+DateTime? _optionalTimestamp(Object? value) {
+  if (value == null) return null;
+  if (value is! String || DateTime.tryParse(value) == null) {
+    throw const FormatException('Malformed provider retrieval time.');
+  }
+  return DateTime.parse(value).toUtc();
 }

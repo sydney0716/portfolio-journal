@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import '../models/display_preferences.dart';
+import '../services/display_preferences_store.dart';
 import '../repositories/investment_repository.dart';
 import '../services/market_refresh_preferences_store.dart';
 import '../theme/app_theme.dart';
@@ -18,11 +20,15 @@ class AppShell extends StatefulWidget {
     required this.repository,
     required this.refreshPreferencesStore,
     required this.initialRefreshPreferences,
+    this.initialDisplayPreferences = const DisplayPreferences(),
+    this.displayPreferencesStore,
   });
 
   final InvestmentRepository repository;
   final MarketRefreshPreferencesStore refreshPreferencesStore;
   final MarketRefreshPreferences initialRefreshPreferences;
+  final DisplayPreferences initialDisplayPreferences;
+  final DisplayPreferencesStore? displayPreferencesStore;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -47,7 +53,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       icon: Icons.dashboard_outlined,
       selectedIcon: Icons.dashboard,
       builder: () => DashboardScreen(
-        key: ValueKey('dashboard-$_marketDataRevision'),
+        dataRevision: _marketDataRevision,
         repository: widget.repository,
         onRefreshAttempted: _recordManualRefreshAttempt,
       ),
@@ -58,7 +64,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       icon: Icons.pie_chart_outline,
       selectedIcon: Icons.pie_chart,
       builder: () => PortfolioScreen(
-        key: ValueKey('portfolio-$_marketDataRevision'),
+        dataRevision: _marketDataRevision,
         repository: widget.repository,
         twoLineCompactRows: _twoLineCompactHoldings,
       ),
@@ -68,7 +74,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       tooltip: 'Manual transaction records',
       icon: Icons.receipt_long_outlined,
       selectedIcon: Icons.receipt_long,
-      builder: () => TransactionsScreen(repository: widget.repository),
+      builder: () => TransactionsScreen(
+        repository: widget.repository,
+        dataRevision: _marketDataRevision,
+        onLedgerChanged: () => setState(() => _marketDataRevision += 1),
+      ),
     ),
     _Destination(
       label: 'Settings',
@@ -82,15 +92,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           setState(() {
             _navigationMode = value;
             _navigationRailExpandedOverride = null;
+            _saveDisplayPreferences();
           });
         },
         showStatusChip: _showStatusChip,
         onShowStatusChipChanged: (value) {
           setState(() => _showStatusChip = value);
+          _saveDisplayPreferences();
         },
         twoLineCompactHoldings: _twoLineCompactHoldings,
         onTwoLineCompactHoldingsChanged: (value) {
           setState(() => _twoLineCompactHoldings = value);
+          _saveDisplayPreferences();
         },
         refreshPreferences: _refreshPreferences,
         onRefreshPreferencesChanged: _updateRefreshPreferences,
@@ -103,6 +116,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _refreshPreferences = widget.initialRefreshPreferences;
+    _navigationMode = SettingsNavigationMode.values.byName(
+      widget.initialDisplayPreferences.navigationMode,
+    );
+    _showStatusChip = widget.initialDisplayPreferences.showStatusChip;
+    _twoLineCompactHoldings =
+        widget.initialDisplayPreferences.twoLineCompactHoldings;
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _scheduleNextAutomaticRefresh();
@@ -182,7 +201,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       ),
                   ],
                 ),
-          body: SafeArea(top: false, child: selected.builder()),
+          body: SafeArea(
+            top: false,
+            child: IndexedStack(
+              index: _selectedIndex,
+              children: [
+                for (final destination in _destinations) destination.builder(),
+              ],
+            ),
+          ),
         );
 
         if (!useRail) {
@@ -237,6 +264,32 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
+  void _saveDisplayPreferences() {
+    final store = widget.displayPreferencesStore;
+    if (store == null) return;
+    unawaited(
+      store
+          .save(
+            DisplayPreferences(
+              navigationMode: _navigationMode.name,
+              showStatusChip: _showStatusChip,
+              twoLineCompactHoldings: _twoLineCompactHoldings,
+            ),
+          )
+          .catchError((Object _) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Display preference could not be saved. It will apply for this session.',
+                  ),
+                ),
+              );
+            }
+          }),
+    );
+  }
+
   void _updateRefreshPreferences(MarketRefreshPreferences preferences) {
     if (!mounted) return;
     setState(() => _refreshPreferences = preferences);
@@ -250,7 +303,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       allMarketDataCategories,
       DateTime.now().toUtc(),
     );
-    setState(() => _refreshPreferences = preferences);
+    setState(() {
+      _refreshPreferences = preferences;
+      _marketDataRevision += 1;
+    });
     unawaited(_saveRefreshPreferences(preferences));
     _scheduleNextAutomaticRefresh();
   }

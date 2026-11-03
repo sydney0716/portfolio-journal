@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS portfolio_requests (
     owner_id text NOT NULL,
     idempotency_key text NOT NULL,
     request_hash text NOT NULL,
+    -- Deprecated compatibility field: retries have same-effect semantics and
+    -- return current state, rather than replaying a historical response.
     response_revision bigint NOT NULL CHECK (response_revision > 0),
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (owner_id, idempotency_key)

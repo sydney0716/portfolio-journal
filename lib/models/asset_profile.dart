@@ -1,3 +1,5 @@
+import 'utc_timestamp.dart';
+
 class AssetProfile {
   factory AssetProfile({
     required String id,
@@ -161,12 +163,15 @@ class AssetProfile {
         revision is! int) {
       throw const FormatException('Asset profile fields have invalid types.');
     }
-    final parsedCreatedAt = DateTime.tryParse(createdAt);
-    final parsedUpdatedAt = DateTime.tryParse(updatedAt);
-    if (parsedCreatedAt == null ||
-        parsedUpdatedAt == null ||
-        !_isUtcTimestamp(createdAt) ||
-        !_isUtcTimestamp(updatedAt)) {
+    final parsedCreatedAt = parseOffsetTimestamp(
+      createdAt,
+      field: 'profile createdAt',
+    );
+    final parsedUpdatedAt = parseOffsetTimestamp(
+      updatedAt,
+      field: 'profile updatedAt',
+    );
+    if (!_isUtcTimestamp(createdAt) || !_isUtcTimestamp(updatedAt)) {
       throw const FormatException('Asset profile timestamps are malformed.');
     }
     return AssetProfile(

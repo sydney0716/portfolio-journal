@@ -3,7 +3,7 @@ set -eu
 
 # Local macOS debug builds can be produced with an ad-hoc signature by Flutter/Xcode.
 # On some macOS versions that app is killed before Dart starts. Re-sign Debug/Profile
-# bundles with the first trusted local signing identity when one is available.
+# bundles only when a local identity is explicitly configured.
 
 case "${CONFIGURATION:-}" in
   Debug|Profile)
@@ -32,12 +32,7 @@ fi
 
 identity="${PORTFOLIO_JOURNAL_CODESIGN_IDENTITY:-}"
 if [ -z "$identity" ]; then
-  identity="$(security find-identity -v -p codesigning "$keychain" \
-    | awk -F '"' '/"Apple Development:|Mac Developer:|Developer ID Application:/{ print $2; exit }')"
-fi
-
-if [ -z "$identity" ]; then
-  echo "Portfolio Journal: no local signing identity found; leaving default Xcode signature"
+  echo "Portfolio Journal: no explicit local signing identity configured; leaving Xcode signature"
   exit 0
 fi
 

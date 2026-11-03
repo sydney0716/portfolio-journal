@@ -105,3 +105,7 @@ extension InvestmentRepositoryAssetPriceHistory on InvestmentRepository {
     );
   }
 }
+
+abstract interface class RepositoryResourceOwner {
+  void close();
+}

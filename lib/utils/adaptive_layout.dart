@@ -5,18 +5,13 @@ import '../theme/app_theme.dart';
 enum AppSizeClass { compact, wide, desktop }
 
 class AdaptiveLayout {
-  const AdaptiveLayout._({
-    required this.width,
-    required this.platform,
-    required this.sizeClass,
-  });
+  const AdaptiveLayout._({required this.width, required this.sizeClass});
 
   static const wideMinWidth = 700.0;
   static const desktopMinWidth = 1100.0;
   static const extendedRailMinWidth = 1180.0;
 
   final double width;
-  final TargetPlatform platform;
   final AppSizeClass sizeClass;
 
   static AdaptiveLayout of(BuildContext context, {double? width}) {
@@ -29,20 +24,14 @@ class AdaptiveLayout {
         ? AppSizeClass.wide
         : AppSizeClass.compact;
 
-    return AdaptiveLayout._(
-      width: effectiveWidth,
-      platform: platform,
-      sizeClass: sizeClass,
-    );
+    return AdaptiveLayout._(width: effectiveWidth, sizeClass: sizeClass);
   }
 
   bool get isCompact => sizeClass == AppSizeClass.compact;
   bool get isWide => sizeClass == AppSizeClass.wide;
   bool get isDesktop => sizeClass == AppSizeClass.desktop;
-  bool get isDesktopPlatform => _isDesktopPlatform(platform);
   bool get useNavigationRail => !isCompact;
   bool get useExtendedRail => isDesktop && width >= extendedRailMinWidth;
-  bool get useTwoColumnPanels => isDesktop || width >= 900;
 
   EdgeInsets get screenPadding {
     return switch (sizeClass) {

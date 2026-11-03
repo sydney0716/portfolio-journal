@@ -5,7 +5,6 @@ import math
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
@@ -13,19 +12,21 @@ import yfinance
 from yfinance.exceptions import YFException
 
 from .config import Settings
+from .market_types import (
+    HISTORY_RANGE_DAYS,
+    ProviderCandle,
+    ProviderHistoryQuery,
+    ProviderHistoryResult,
+    ProviderQuote,
+)
 from .models import (
-    DailyMarketCandleResponse,
-    MarketAssetRequest,
     MarketDataHistoryRequest,
-    MarketDataHistoryResponse,
     MarketDataSnapshotRequest,
     MarketDataSnapshotResponse,
-    MarketHistoryAssetRequest,
-    MarketHistoryFreshnessResponse,
     MarketIndicatorResponse,
     MarketQuoteResponse,
 )
-from .store import MarketCandleStore, StoredMarketCandle, StoredMarketCandleBatch
+from .symbols import provider_symbols_for
 
 _INDEX_METADATA = {
     "^GSPC": ("SP500", "S&P 500"),
@@ -34,13 +35,6 @@ _INDEX_METADATA = {
     "^KQ11": ("KOSDAQ", "KOSDAQ"),
 }
 _USD_KRW_SYMBOL = "KRW=X"
-_HISTORY_CACHE_TTL = timedelta(hours=12)
-_HISTORY_RANGE_DAYS = {
-    "1M": 31,
-    "3M": 93,
-    "6M": 186,
-    "1Y": 366,
-}
 _YFINANCE_PERIODS = {
     "1M": "1mo",
     "3M": "3mo",
@@ -54,45 +48,6 @@ _UPBIT_MAX_DAY_CANDLES = 200
 
 class MarketDataUnavailable(Exception):
     pass
-
-
-@dataclass(frozen=True)
-class ProviderQuote:
-    price: float
-    previous_close: float | None
-    currency: str
-    market_time: datetime
-
-
-@dataclass(frozen=True)
-class ProviderCandle:
-    time: datetime
-    open: float
-    high: float
-    low: float
-    close: float
-    volume: float
-
-
-@dataclass(frozen=True)
-class ProviderHistoryQuery:
-    provider: str
-    candidate_symbols: tuple[str, ...]
-    interval: str
-    range_name: str
-    currency: str
-    adjusted: bool
-
-
-@dataclass(frozen=True)
-class ProviderHistoryResult:
-    provider: str
-    provider_symbol: str
-    interval: str
-    range_name: str
-    currency: str
-    adjusted: bool
-    candles: list[ProviderCandle]
 
 
 QuoteLoader = Callable[[Iterable[str]], Mapping[str, ProviderQuote]]
@@ -136,95 +91,6 @@ class DisabledMarketDataProvider:
         raise MarketDataUnavailable("Server market data is disabled.")
 
 
-class MarketHistoryService:
-    def __init__(
-        self,
-        *,
-        provider: MarketDataProvider,
-        store: MarketCandleStore,
-        cache_ttl: timedelta = _HISTORY_CACHE_TTL,
-        now: Callable[[], datetime] | None = None,
-    ) -> None:
-        self._provider = provider
-        self._store = store
-        self._cache_ttl = cache_ttl
-        self._now = now or (lambda: datetime.now(UTC))
-
-    def fetch_history(
-        self,
-        request: MarketDataHistoryRequest,
-    ) -> MarketDataHistoryResponse:
-        query = self._provider.resolve_history_query(request)
-        now = _ensure_utc(self._now())
-        start_time = _history_start(request.range, now)
-        cached = self._store.get_market_candles(
-            provider=query.provider,
-            provider_symbols=query.candidate_symbols,
-            interval=query.interval,
-            adjusted=query.adjusted,
-            range_name=query.range_name,
-            start_time=start_time,
-        )
-        if cached is not None and now - cached.fetched_at <= self._cache_ttl:
-            return _history_response_from_batch(
-                batch=cached,
-                status="cached",
-                message=None,
-                failed_symbols=[],
-            )
-
-        try:
-            result = self._provider.fetch_history(query)
-            provider_candles = _filter_provider_candles(
-                result.candles,
-                start_time=start_time,
-            )
-            if not provider_candles:
-                raise MarketDataUnavailable(
-                    "Provider returned no daily candles for the requested asset."
-                )
-        except MarketDataUnavailable as error:
-            if cached is None:
-                raise
-            return _history_response_from_batch(
-                batch=cached,
-                status="stale",
-                message=(
-                    "Provider refresh failed; returning cached daily candles. "
-                    f"{error}"
-                ),
-                failed_symbols=[request.asset.ticker],
-            )
-
-        stored_candles = [
-            StoredMarketCandle(
-                time=candle.time,
-                open=candle.open,
-                high=candle.high,
-                low=candle.low,
-                close=candle.close,
-                volume=candle.volume,
-            )
-            for candle in provider_candles
-        ]
-        batch = self._store.upsert_market_candles(
-            provider=result.provider,
-            provider_symbol=result.provider_symbol,
-            interval=result.interval,
-            adjusted=result.adjusted,
-            range_name=result.range_name,
-            currency=result.currency,
-            candles=stored_candles,
-            fetched_at=now,
-        )
-        return _history_response_from_batch(
-            batch=batch,
-            status="fresh",
-            message=None,
-            failed_symbols=[],
-        )
-
-
 class YFinanceMarketDataProvider:
     def __init__(
         self,
@@ -237,16 +103,14 @@ class YFinanceMarketDataProvider:
         self._index_symbols = tuple(dict.fromkeys(index_symbols))
         self._quote_loader = quote_loader or _load_yfinance_quotes
         self._history_loader = history_loader or _load_yfinance_daily_candles
-        self._upbit_history_loader = (
-            upbit_history_loader or _load_upbit_daily_candles
-        )
+        self._upbit_history_loader = upbit_history_loader or _load_upbit_daily_candles
 
     def fetch_snapshot(
         self,
         request: MarketDataSnapshotRequest,
     ) -> MarketDataSnapshotResponse:
         asset_candidates = {
-            asset.ticker.upper(): _provider_symbols_for(asset)
+            asset.ticker.upper(): provider_symbols_for(asset.ticker, asset.market)
             for asset in request.assets
         }
         requested_symbols = {
@@ -263,7 +127,8 @@ class YFinanceMarketDataProvider:
                 quotes=[],
                 exchangeRates={"KRW": 1.0},
                 indicators=[],
-                asOf=now,
+                asOf=None,
+                fetchedAt=now,
                 failedSymbols=[],
             )
 
@@ -298,6 +163,7 @@ class YFinanceMarketDataProvider:
                     currency=quote.currency or asset.currency.upper(),
                     dayChangePercent=_day_change(quote),
                     marketTime=quote.market_time,
+                    fetchedAt=quote.fetched_at,
                 )
             )
 
@@ -345,7 +211,8 @@ class YFinanceMarketDataProvider:
             quotes=quotes,
             exchangeRates=exchange_rates,
             indicators=indicators,
-            asOf=max(response_times, default=now),
+            asOf=max(response_times, default=None),
+            fetchedAt=now,
             failedSymbols=list(dict.fromkeys(failed_symbols)),
         )
 
@@ -357,7 +224,7 @@ class YFinanceMarketDataProvider:
         if asset.type in {"stock", "etf"}:
             return ProviderHistoryQuery(
                 provider="yfinance",
-                candidate_symbols=_provider_symbols_for(asset),
+                candidate_symbols=provider_symbols_for(asset.ticker, asset.market),
                 interval=request.interval,
                 range_name=request.range,
                 currency=asset.currency.strip().upper(),
@@ -473,75 +340,6 @@ def create_market_data_provider(settings: Settings) -> MarketDataProvider:
     )
 
 
-def _provider_symbols_for(
-    asset: MarketAssetRequest | MarketHistoryAssetRequest,
-) -> tuple[str, ...]:
-    ticker = asset.ticker.strip().upper()
-    if asset.market.strip().upper() == "KR" and not ticker.endswith((".KS", ".KQ")):
-        return (f"{ticker}.KS", f"{ticker}.KQ")
-    return (ticker,)
-
-
-def _history_response_from_batch(
-    *,
-    batch: StoredMarketCandleBatch,
-    status: str,
-    message: str | None,
-    failed_symbols: list[str],
-) -> MarketDataHistoryResponse:
-    candles = [
-        DailyMarketCandleResponse(
-            time=candle.time,
-            open=candle.open,
-            high=candle.high,
-            low=candle.low,
-            close=candle.close,
-            volume=candle.volume,
-        )
-        for candle in batch.candles
-    ]
-    as_of = max(candle.time for candle in batch.candles)
-    return MarketDataHistoryResponse(
-        provider=batch.provider,
-        providerSymbol=batch.provider_symbol,
-        interval=batch.interval,
-        range=batch.range_name,
-        currency=batch.currency,
-        adjusted=batch.adjusted,
-        asOf=as_of,
-        freshness=MarketHistoryFreshnessResponse(
-            status=status,
-            asOf=batch.fetched_at,
-            message=message,
-        ),
-        candles=candles,
-        failedSymbols=failed_symbols,
-    )
-
-
-def _filter_provider_candles(
-    candles: Iterable[ProviderCandle],
-    *,
-    start_time: datetime,
-) -> list[ProviderCandle]:
-    valid = [
-        candle
-        for candle in candles
-        if candle.time >= start_time
-        and candle.open > 0
-        and candle.high > 0
-        and candle.low > 0
-        and candle.close > 0
-        and candle.volume >= 0
-    ]
-    return sorted(valid, key=lambda candle: candle.time)
-
-
-def _history_start(range_name: str, now: datetime) -> datetime:
-    days = _HISTORY_RANGE_DAYS[range_name]
-    return now - timedelta(days=days)
-
-
 def _ensure_utc(value: datetime) -> datetime:
     if value.utcoffset() is None:
         return value.replace(tzinfo=UTC)
@@ -583,6 +381,7 @@ def _indicator(
         type=indicator_type,
         source="yfinance",
         asOf=quote.market_time,
+        fetchedAt=quote.fetched_at,
     )
 
 
@@ -623,7 +422,8 @@ def _load_yfinance_quotes(
                 price=price,
                 previous_close=previous_close,
                 currency=str(currency or ""),
-                market_time=fetched_at,
+                market_time=_quote_observation_time(ticker),
+                fetched_at=fetched_at,
             )
         except (
             AttributeError,
@@ -635,6 +435,28 @@ def _load_yfinance_quotes(
         ):
             continue
     return quotes
+
+
+def _quote_observation_time(ticker: Any) -> datetime | None:
+    """Do not substitute network retrieval time for a market observation."""
+    try:
+        metadata = ticker.history_metadata
+        raw = (
+            metadata.get("regularMarketTime") if isinstance(metadata, Mapping) else None
+        )
+        if type(raw) in (int, float) and math.isfinite(raw) and raw > 0:
+            return datetime.fromtimestamp(raw, tz=UTC)
+    except (
+        AttributeError,
+        KeyError,
+        OSError,
+        TypeError,
+        ValueError,
+        OverflowError,
+        YFException,
+    ):
+        pass
+    return None
 
 
 def _load_yfinance_daily_candles(
@@ -694,7 +516,7 @@ def _load_upbit_daily_candles(
 ) -> Iterable[ProviderCandle]:
     if interval != "1d":
         return []
-    remaining = _HISTORY_RANGE_DAYS[range_name]
+    remaining = HISTORY_RANGE_DAYS[range_name]
     to_time: datetime | None = None
     candles: dict[datetime, ProviderCandle] = {}
     while remaining > 0:
@@ -793,8 +615,7 @@ def _daily_candle_time(value: Any) -> datetime | None:
         value = value.to_pydatetime()
     if not isinstance(value, datetime):
         return None
-    normalized = _ensure_utc(value)
-    return datetime(normalized.year, normalized.month, normalized.day, tzinfo=UTC)
+    return datetime(value.year, value.month, value.day, tzinfo=UTC)
 
 
 def _mapping_value(mapping: Any, *keys: str) -> Any:
