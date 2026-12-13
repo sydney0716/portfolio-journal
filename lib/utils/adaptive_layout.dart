@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../theme/app_theme.dart';
-
 enum AppSizeClass { compact, wide, desktop }
 
 class AdaptiveLayout {
@@ -65,8 +63,6 @@ class AdaptiveLayout {
         dataRowMaxHeight: 44,
         assetColumnWidth: 132,
         memoColumnWidth: 150,
-        headingFontSize: 11,
-        dataFontSize: 12,
       ),
       AppSizeClass.wide => const AdaptiveTableMetrics._(
         sizeClass: AppSizeClass.wide,
@@ -77,8 +73,6 @@ class AdaptiveLayout {
         dataRowMaxHeight: 54,
         assetColumnWidth: 170,
         memoColumnWidth: 220,
-        headingFontSize: 12,
-        dataFontSize: 13,
       ),
       AppSizeClass.desktop => const AdaptiveTableMetrics._(
         sizeClass: AppSizeClass.desktop,
@@ -89,8 +83,6 @@ class AdaptiveLayout {
         dataRowMaxHeight: 66,
         assetColumnWidth: 210,
         memoColumnWidth: 280,
-        headingFontSize: 12,
-        dataFontSize: 13,
       ),
     };
   }
@@ -117,8 +109,6 @@ class AdaptiveTableMetrics {
     required this.dataRowMaxHeight,
     required this.assetColumnWidth,
     required this.memoColumnWidth,
-    required this.headingFontSize,
-    required this.dataFontSize,
   });
 
   final AppSizeClass sizeClass;
@@ -129,8 +119,6 @@ class AdaptiveTableMetrics {
   final double dataRowMaxHeight;
   final double assetColumnWidth;
   final double memoColumnWidth;
-  final double headingFontSize;
-  final double dataFontSize;
 
   double minWidth({
     required double compact,
@@ -143,12 +131,4 @@ class AdaptiveTableMetrics {
       AppSizeClass.desktop => desktop,
     };
   }
-
-  TextStyle get headingTextStyle => TextStyle(
-    color: AppTheme.textMuted,
-    fontSize: headingFontSize,
-    fontWeight: FontWeight.w700,
-  );
-
-  TextStyle get dataTextStyle => TextStyle(fontSize: dataFontSize);
 }

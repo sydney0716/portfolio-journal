@@ -122,6 +122,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
@@ -139,7 +140,9 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                     Text(
                       _saveError!,
                       key: const Key('transaction-save-error'),
-                      style: const TextStyle(color: AppTheme.negative),
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: AppTheme.negative,
+                      ),
                     ),
                   TextFormField(
                     key: const Key('transaction-date-field'),
@@ -156,7 +159,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                     validator: _validateDate,
                     onTap: _pickDate,
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: AppTheme.space12),
                   DropdownButtonFormField<TransactionType>(
                     key: const Key('transaction-type-field'),
                     initialValue: _type,
@@ -179,7 +182,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                     },
                   ),
                   if (_type == TransactionType.exchange) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: AppTheme.space12),
                     DropdownButtonFormField<String>(
                       key: const Key('transaction-linked-currency-field'),
                       initialValue: _linkedCurrency,
@@ -202,7 +205,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                         }
                       },
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: AppTheme.space12),
                     DropdownButtonFormField<String>(
                       key: const Key('transaction-currency-field'),
                       initialValue: _currency,
@@ -234,7 +237,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                       _type == TransactionType.interest ||
                       _type == TransactionType.tax ||
                       _type == TransactionType.fee) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: AppTheme.space12),
                     DropdownButtonFormField<String>(
                       key: const Key('transaction-currency-field'),
                       initialValue: _currency,
@@ -255,7 +258,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                     ),
                   ] else ...[
                     if (_creatingAsset && _type == TransactionType.buy) ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: AppTheme.space12),
                       TextFormField(
                         key: const Key('transaction-new-asset-ticker-field'),
                         controller: _assetTicker,
@@ -264,7 +267,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                         validator: (value) =>
                             _validateRequiredText(value, 'Ticker'),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: AppTheme.space12),
                       TextFormField(
                         key: const Key('transaction-new-asset-name-field'),
                         controller: _assetName,
@@ -274,7 +277,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                         validator: (value) =>
                             _validateRequiredText(value, 'Asset name'),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: AppTheme.space12),
                       DropdownButtonFormField<AssetType>(
                         key: const Key('transaction-new-asset-type-field'),
                         initialValue: _assetType,
@@ -293,7 +296,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                           if (value != null) setState(() => _assetType = value);
                         },
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: AppTheme.space12),
                       TextFormField(
                         key: const Key('transaction-new-asset-market-field'),
                         controller: _assetMarket,
@@ -302,7 +305,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                         validator: (value) =>
                             _validateRequiredText(value, 'Market'),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: AppTheme.space12),
                       TextFormField(
                         key: const Key('transaction-new-asset-sector-field'),
                         controller: _assetSector,
@@ -310,7 +313,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                         validator: (value) =>
                             _validateRequiredText(value, 'Sector'),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: AppTheme.space12),
                       DropdownButtonFormField<String>(
                         key: const Key('transaction-new-asset-currency-field'),
                         initialValue: _assetCurrency,
@@ -334,16 +337,21 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                         },
                       ),
                     ] else if (widget.assets.isNotEmpty) ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: AppTheme.space12),
                       DropdownButtonFormField<Asset>(
                         key: const Key('transaction-asset-field'),
                         initialValue: _asset,
+                        isExpanded: true,
                         decoration: const InputDecoration(labelText: 'Asset'),
                         items: [
                           for (final asset in widget.assets)
                             DropdownMenuItem(
                               value: asset,
-                              child: Text('${asset.ticker} ${asset.name}'),
+                              child: Text(
+                                '${asset.ticker} ${asset.name}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                         ],
                         onChanged: (value) {
@@ -351,17 +359,17 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                         },
                       ),
                     ] else ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: AppTheme.space12),
                       const Text(
                         'No saved assets are available. Choose Buy to create one.',
                       ),
                     ],
                     if (_type == TransactionType.buy &&
                         widget.assets.isNotEmpty) ...[
-                      const SizedBox(height: 6),
+                      const SizedBox(height: AppTheme.space8),
                       Align(
                         alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
+                        child: TextButton(
                           key: const Key('transaction-toggle-new-asset-button'),
                           onPressed: () {
                             setState(() {
@@ -369,12 +377,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                               _asset ??= widget.assets.first;
                             });
                           },
-                          icon: Icon(
-                            _creatingAsset
-                                ? Icons.list_alt_outlined
-                                : Icons.add_circle_outline,
-                          ),
-                          label: Text(
+                          child: Text(
                             _creatingAsset
                                 ? 'Choose saved asset'
                                 : 'Create new asset',
@@ -384,7 +387,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                     ],
                   ],
                   if (_requiresQuantity) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: AppTheme.space12),
                     TextFormField(
                       key: const Key('transaction-quantity-field'),
                       controller: _quantity,
@@ -395,7 +398,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                       validator: _validateQuantity,
                     ),
                   ],
-                  const SizedBox(height: 10),
+                  const SizedBox(height: AppTheme.space12),
                   TextFormField(
                     key: const Key('transaction-price-field'),
                     controller: _price,
@@ -407,7 +410,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                         _validatePositiveNumber(value, _priceLabel),
                   ),
                   if (_allowsLinkedFeesAndTax) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: AppTheme.space12),
                     TextFormField(
                       key: const Key('transaction-fees-field'),
                       controller: _fees,
@@ -418,7 +421,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                       validator: (value) =>
                           _validateNonNegativeNumber(value, 'Fees'),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: AppTheme.space12),
                     TextFormField(
                       key: const Key('transaction-tax-field'),
                       controller: _tax,
@@ -430,7 +433,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                           _validateNonNegativeNumber(value, 'Tax'),
                     ),
                   ],
-                  const SizedBox(height: 10),
+                  const SizedBox(height: AppTheme.space12),
                   TextField(
                     key: const Key('transaction-memo-field'),
                     controller: _memo,

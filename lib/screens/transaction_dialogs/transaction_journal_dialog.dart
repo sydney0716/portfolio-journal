@@ -75,7 +75,9 @@ class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     final transaction = widget.transaction;
+    final pnl = widget.pnl;
     final amountCurrency =
         transaction.linkedAsset?.currency ?? transaction.asset.currency;
     return PopScope(
@@ -96,16 +98,15 @@ class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
                   Text(
                     _saveError!,
                     key: const Key('journal-save-error'),
-                    style: const TextStyle(color: AppTheme.negative),
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: AppTheme.negative,
+                    ),
                   ),
-                Text(
-                  transaction.asset.name,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 10),
+                Text(transaction.asset.name, style: textTheme.titleMedium),
+                const SizedBox(height: AppTheme.space12),
                 Wrap(
-                  spacing: 16,
-                  runSpacing: 10,
+                  spacing: AppTheme.space16,
+                  runSpacing: AppTheme.space12,
                   children: [
                     _JournalFact(
                       label: 'Date',
@@ -180,19 +181,15 @@ class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
                         label: 'To currency',
                         value: transaction.asset.currency,
                       ),
-                    if (widget.pnl != null)
+                    if (pnl != null)
                       _JournalFact(
                         label: 'P&L',
-                        value: _TransactionsTable.formatPnL(widget.pnl!),
-                        valueColor: widget.pnl!.amount > 0
-                            ? AppTheme.positive
-                            : widget.pnl!.amount < 0
-                            ? AppTheme.negative
-                            : AppTheme.textMuted,
+                        value: _TransactionsTable.formatPnL(pnl),
+                        valueColor: AppTheme.changeColor(pnl.amount),
                       ),
                   ],
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppTheme.space16),
                 TextField(
                   key: const Key('transaction-journal-note-field'),
                   controller: _note,
@@ -200,7 +197,7 @@ class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
                   decoration: const InputDecoration(labelText: 'Note'),
                   maxLines: 5,
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppTheme.space16),
                 TextField(
                   key: const Key('transaction-journal-rationale-field'),
                   controller: _rationale,
@@ -210,7 +207,7 @@ class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
                     labelText: 'Investment rationale',
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppTheme.space16),
                 TextField(
                   key: const Key('transaction-journal-tags-field'),
                   controller: _tags,
@@ -220,9 +217,9 @@ class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
                     helperText: 'Separate tags with commas',
                   ),
                 ),
-                const SizedBox(height: 16),
-                Text('Result', style: Theme.of(context).textTheme.labelMedium),
-                const SizedBox(height: 8),
+                const SizedBox(height: AppTheme.space16),
+                Text('Result', style: textTheme.labelMedium),
+                const SizedBox(height: AppTheme.space8),
                 SegmentedButton<TradeJournalRating>(
                   key: const Key('transaction-journal-rating-control'),
                   showSelectedIcon: false,
@@ -239,17 +236,8 @@ class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
                       : (selected) {
                           setState(() => _rating = selected.single);
                         },
-                  style: ButtonStyle(
-                    visualDensity: VisualDensity.compact,
-                    textStyle: WidgetStateProperty.all(
-                      const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppTheme.space16),
                 TextField(
                   key: const Key('transaction-journal-assessment-field'),
                   controller: _assessment,
@@ -326,19 +314,17 @@ class _JournalFact extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final valueStyle = textTheme.bodyMedium
+        ?.merge(const TextStyle(fontWeight: FontWeight.w600))
+        .copyWith(color: valueColor);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          label,
-          style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          value,
-          style: TextStyle(fontWeight: FontWeight.w700, color: valueColor),
-        ),
+        Text(label, style: textTheme.labelSmall),
+        const SizedBox(height: AppTheme.space4),
+        Text(value, style: valueStyle),
       ],
     );
   }

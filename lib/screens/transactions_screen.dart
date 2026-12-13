@@ -264,14 +264,12 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         return _buildPanel(
           transactions.isEmpty
               ? const _TransactionStateMessage(
-                  icon: Icons.receipt_long_outlined,
                   title: 'No ledger entries yet',
                   message:
                       'Add a settled buy, sell, dividend, cash movement, fee, or tax entry.',
                 )
               : filteredTransactions.isEmpty
               ? const _TransactionStateMessage(
-                  icon: Icons.search_off_outlined,
                   title: 'No matching entries',
                   message: 'Clear filters or change the search.',
                 )
@@ -304,23 +302,20 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             title: '',
             actions: [
               _TransactionSortToggle(value: _sortMode, onChanged: _setSortMode),
-              OutlinedButton.icon(
+              OutlinedButton(
                 key: const Key('transaction-filter-button'),
                 onPressed: _showFilterDialog,
-                icon: const Icon(Icons.filter_list),
-                label: const Text('Filter'),
+                child: const Text('Filter'),
               ),
               if (_filter.isActive)
-                IconButton(
+                TextButton(
                   key: const Key('transaction-clear-filter-button'),
-                  tooltip: 'Clear filters',
                   onPressed: _clearFilters,
-                  icon: const Icon(Icons.filter_list_off),
+                  child: const Text('Clear'),
                 ),
-              FilledButton.icon(
+              FilledButton(
                 onPressed: _showAddDialog,
-                icon: const Icon(Icons.add),
-                label: const Text('Add entry'),
+                child: const Text('Add entry'),
               ),
             ],
             child: child,
@@ -542,7 +537,7 @@ class _TransactionsWindow extends StatelessWidget {
           onPrevious: () => onPageChanged(effectivePageIndex - 1),
           onNext: () => onPageChanged(effectivePageIndex + 1),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: AppTheme.space12),
         if (sortMode == _TransactionSortMode.asset)
           _GroupedTransactionsView(
             transactions: visibleTransactions,
@@ -659,13 +654,14 @@ class _AssetTransactionGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final count = group.transactions.length;
+    final textTheme = Theme.of(context).textTheme;
     return Column(
       children: [
         InkWell(
           key: Key('transaction-asset-group-${group.ticker}'),
           onTap: onToggle,
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
+            padding: const EdgeInsets.symmetric(vertical: AppTheme.space12),
             child: Row(
               children: [
                 Icon(
@@ -674,22 +670,19 @@ class _AssetTransactionGroup extends StatelessWidget {
                       : Icons.keyboard_arrow_right,
                   size: 20,
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: AppTheme.space8),
                 Expanded(
                   child: Text(
                     group.ticker,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+                    style: textTheme.titleSmall,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: AppTheme.space8),
                 Text(
                   '$count ${count == 1 ? 'transaction' : 'transactions'}',
-                  style: const TextStyle(
-                    color: AppTheme.textMuted,
-                    fontSize: 12,
-                  ),
+                  style: textTheme.labelMedium,
                 ),
               ],
             ),
@@ -697,7 +690,10 @@ class _AssetTransactionGroup extends StatelessWidget {
         ),
         if (expanded)
           Padding(
-            padding: const EdgeInsets.only(left: 18, bottom: 8),
+            padding: const EdgeInsets.only(
+              left: AppTheme.space16,
+              bottom: AppTheme.space8,
+            ),
             child: _TransactionsTable(
               transactions: group.transactions,
               journalEntriesByTransactionId: journalEntriesByTransactionId,
@@ -736,9 +732,9 @@ class _TransactionWindowControls extends StatelessWidget {
       children: [
         Text(
           '${startIndex + 1}-$endIndex of $totalCount',
-          style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
+          style: Theme.of(context).textTheme.labelMedium,
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: AppTheme.space8),
         IconButton(
           key: const Key('transaction-window-previous-button'),
           tooltip: 'Previous transaction window',
@@ -771,6 +767,7 @@ class _TransactionsTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bodyStyle = Theme.of(context).textTheme.bodyMedium;
     return LayoutBuilder(
       builder: (context, constraints) {
         final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
@@ -803,8 +800,6 @@ class _TransactionsTable extends StatelessWidget {
               dataRowMaxHeight: metrics.dataRowMaxHeight,
               headingRowHeight: metrics.headingRowHeight,
               horizontalMargin: metrics.horizontalMargin,
-              headingTextStyle: metrics.headingTextStyle,
-              dataTextStyle: metrics.dataTextStyle,
               columns: const [
                 DataColumn(label: Text('Date')),
                 DataColumn(label: Text('Type')),
@@ -827,8 +822,8 @@ class _TransactionsTable extends StatelessWidget {
                       DataCell(
                         Text(
                           transaction.typeLabel,
-                          style: TextStyle(
-                            color: _cashImpactColor(transaction),
+                          style: bodyStyle?.copyWith(
+                            color: AppTheme.changeColor(transaction.cashImpact),
                           ),
                         ),
                       ),
@@ -884,12 +879,6 @@ class _TransactionsTable extends StatelessWidget {
     return '$signedAmount ($signedPercent)';
   }
 
-  static Color _cashImpactColor(TransactionRecord transaction) {
-    if (transaction.cashImpact > 0) return AppTheme.positive;
-    if (transaction.cashImpact < 0) return AppTheme.negative;
-    return AppTheme.textMuted;
-  }
-
   static String noteFor(
     TransactionRecord transaction,
     TradeJournalEntry? entry,
@@ -909,19 +898,14 @@ class _TransactionPnLText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bodyStyle = Theme.of(context).textTheme.bodyMedium;
     final value = pnl;
     if (value == null) {
-      return const Text('-', style: TextStyle(color: AppTheme.textMuted));
+      return Text('-', style: bodyStyle?.copyWith(color: AppTheme.textMuted));
     }
     return Text(
       _TransactionsTable.formatPnL(value),
-      style: TextStyle(
-        color: value.amount > 0
-            ? AppTheme.positive
-            : value.amount < 0
-            ? AppTheme.negative
-            : AppTheme.textMuted,
-      ),
+      style: bodyStyle?.copyWith(color: AppTheme.changeColor(value.amount)),
     );
   }
 }
@@ -975,7 +959,7 @@ class _TransactionNoteCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final note = _TransactionsTable.noteFor(transaction, entry);
-    final isEmpty = note == 'No note';
+    final noteStyle = Theme.of(context).textTheme.bodySmall;
     return SizedBox(
       width: width,
       child: Row(
@@ -985,12 +969,13 @@ class _TransactionNoteCell extends StatelessWidget {
               note,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: isEmpty ? AppTheme.textMuted : null),
+              style: note == 'No note'
+                  ? noteStyle?.copyWith(color: AppTheme.textMuted)
+                  : noteStyle,
             ),
           ),
-          SizedBox(
-            width: 32,
-            height: 32,
+          SizedBox.square(
+            dimension: AppTheme.space32,
             child: IconButton(
               key: Key('transaction-journal-button-${transaction.id}'),
               tooltip: 'Open trade journal',
@@ -1021,15 +1006,15 @@ class _CompactTransactionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final typeColor = _TransactionsTable._cashImpactColor(transaction);
+    final textTheme = Theme.of(context).textTheme;
+    final pnl = this.pnl;
     final note = _TransactionsTable.noteFor(transaction, entry);
-    final isEmptyNote = note == 'No note';
     return Semantics(
       container: true,
       label:
           '${transaction.typeLabel} ${transaction.asset.ticker}, ${formatDate(transaction.date)}, quantity ${_TransactionsTable._formatQuantity(transaction)}, price ${_TransactionsTable._formatPrice(transaction)}',
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: AppTheme.space12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1040,23 +1025,14 @@ class _CompactTransactionRow extends StatelessWidget {
                     transaction.asset.ticker,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                    ),
+                    style: textTheme.titleMedium,
                   ),
                 ),
-                const SizedBox(width: 12),
-                Text(
-                  formatDate(transaction.date),
-                  style: const TextStyle(
-                    color: AppTheme.textMuted,
-                    fontSize: 11,
-                  ),
-                ),
+                const SizedBox(width: AppTheme.space12),
+                Text(formatDate(transaction.date), style: textTheme.labelSmall),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppTheme.space8),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1065,10 +1041,10 @@ class _CompactTransactionRow extends StatelessWidget {
                   child: CompactValueField(
                     label: 'Type',
                     value: transaction.typeLabel,
-                    valueColor: typeColor,
+                    valueColor: AppTheme.changeColor(transaction.cashImpact),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: AppTheme.space8),
                 Expanded(
                   flex: 3,
                   child: CompactValueField(
@@ -1078,7 +1054,7 @@ class _CompactTransactionRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.end,
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: AppTheme.space8),
                 Expanded(
                   flex: 4,
                   child: CompactValueField(
@@ -1091,24 +1067,19 @@ class _CompactTransactionRow extends StatelessWidget {
               ],
             ),
             if (pnl != null) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: AppTheme.space8),
               CompactValueField(
                 label: 'P&L',
-                value: _TransactionsTable.formatPnL(pnl!),
-                valueColor: pnl!.amount > 0
-                    ? AppTheme.positive
-                    : pnl!.amount < 0
-                    ? AppTheme.negative
-                    : AppTheme.textMuted,
+                value: _TransactionsTable.formatPnL(pnl),
+                valueColor: AppTheme.changeColor(pnl.amount),
               ),
             ],
-            const SizedBox(height: 8),
+            const SizedBox(height: AppTheme.space8),
             _CompactTransactionNoteRow(
               transaction: transaction,
               entry: entry,
               pnl: pnl,
               note: note,
-              isEmptyNote: isEmptyNote,
               onEditJournal: onEditJournal,
             ),
           ],
@@ -1124,7 +1095,6 @@ class _CompactTransactionNoteRow extends StatelessWidget {
     required this.entry,
     required this.pnl,
     required this.note,
-    required this.isEmptyNote,
     required this.onEditJournal,
   });
 
@@ -1132,11 +1102,11 @@ class _CompactTransactionNoteRow extends StatelessWidget {
   final TradeJournalEntry? entry;
   final _TransactionPnL? pnl;
   final String note;
-  final bool isEmptyNote;
   final _EditJournalCallback onEditJournal;
 
   @override
   Widget build(BuildContext context) {
+    final noteStyle = Theme.of(context).textTheme.bodySmall;
     return Row(
       children: [
         Expanded(
@@ -1144,10 +1114,9 @@ class _CompactTransactionNoteRow extends StatelessWidget {
             note,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: isEmptyNote ? AppTheme.textMuted : null,
-              fontSize: 12,
-            ),
+            style: note == 'No note'
+                ? noteStyle?.copyWith(color: AppTheme.textMuted)
+                : noteStyle,
           ),
         ),
         IconButton(
@@ -1327,34 +1296,30 @@ class _TransactionFilterDialogState extends State<_TransactionFilterDialog> {
 }
 
 class _TransactionStateMessage extends StatelessWidget {
-  const _TransactionStateMessage({
-    required this.icon,
-    required this.title,
-    required this.message,
-  });
+  const _TransactionStateMessage({required this.title, required this.message});
 
-  final IconData icon;
   final String title;
   final String message;
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 220),
       child: Center(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(AppTheme.space24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, color: AppTheme.textMuted),
-              const SizedBox(height: 12),
-              Text(title, style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 6),
+              Text(title, style: textTheme.titleMedium),
+              const SizedBox(height: AppTheme.space8),
               Text(
                 message,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: AppTheme.textMuted),
+                style: textTheme.bodyMedium?.copyWith(
+                  color: AppTheme.textMuted,
+                ),
               ),
             ],
           ),
