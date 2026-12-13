@@ -74,6 +74,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final storageStatus = widget.repository.effectiveStorageStatus;
+    final bodyStyle = Theme.of(context).textTheme.bodyMedium;
     return LayoutBuilder(
       builder: (context, constraints) {
         final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
@@ -86,38 +87,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: _SettingsList(
                   children: [
                     _SettingsTile(
-                      icon: storageStatus.isServerBacked
-                          ? Icons.cloud_done_outlined
-                          : Icons.storage_outlined,
                       label: 'Portfolio storage',
                       control: Text(
                         storageStatus.label,
                         textAlign: TextAlign.end,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
+                        style: bodyStyle?.copyWith(color: AppTheme.textMuted),
                       ),
                     ),
                     _SettingsTile(
-                      icon: Icons.sync_outlined,
                       label: 'Latest price refresh',
-                      control: FilledButton.icon(
+                      control: FilledButton(
                         key: const Key('settings-refresh-button'),
                         onPressed: _refreshing ? null : _refreshMarketData,
-                        icon: _refreshing
-                            ? const SizedBox.square(
-                                dimension: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
+                        child: _refreshing
+                            ? const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SizedBox.square(
+                                    dimension: AppTheme.space16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                  SizedBox(width: AppTheme.space8),
+                                  Flexible(child: Text('Refreshing')),
+                                ],
                               )
-                            : const Icon(Icons.refresh),
-                        label: Text(
-                          _refreshing ? 'Refreshing' : 'Refresh latest',
-                        ),
+                            : const Text('Refresh latest'),
                       ),
                     ),
                     for (final category in MarketDataCategory.values)
                       _SettingsTile(
-                        icon: _refreshIconFor(category),
                         label: '${category.label} refresh',
                         control: DropdownButton<MarketRefreshInterval>(
                           key: Key(
@@ -146,12 +146,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     if (_refreshOutcome != null && _refreshOutcome!.isProblem)
                       _SettingsTile(
-                        icon: Icons.error_outline,
                         label: 'Refresh state',
                         control: Text(
                           refreshOutcomeMessage(_refreshOutcome),
                           textAlign: TextAlign.end,
-                          style: const TextStyle(color: AppTheme.negative),
+                          style: bodyStyle?.copyWith(color: AppTheme.negative),
                         ),
                       ),
                   ],
@@ -163,13 +162,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: _SettingsList(
                   children: [
                     _SwitchSettingsTile(
-                      icon: Icons.storage_outlined,
                       label: 'Status chip',
                       value: widget.showStatusChip,
                       onChanged: widget.onShowStatusChipChanged,
                     ),
                     _SwitchSettingsTile(
-                      icon: Icons.table_rows_outlined,
                       label: 'Compact holdings rows',
                       value: widget.twoLineCompactHoldings,
                       onChanged: widget.onTwoLineCompactHoldingsChanged,
@@ -183,14 +180,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       },
     );
   }
-}
-
-IconData _refreshIconFor(MarketDataCategory category) {
-  return switch (category) {
-    MarketDataCategory.crypto => Icons.currency_bitcoin,
-    MarketDataCategory.securities => Icons.show_chart,
-    MarketDataCategory.fx => Icons.currency_exchange,
-  };
 }
 
 class _SettingsList extends StatelessWidget {
@@ -212,51 +201,34 @@ class _SettingsList extends StatelessWidget {
 }
 
 class _SettingsTile extends StatelessWidget {
-  const _SettingsTile({
-    required this.icon,
-    required this.label,
-    required this.control,
-    this.onTap,
-  });
+  const _SettingsTile({required this.label, required this.control, this.onTap});
 
-  final IconData icon;
   final String label;
   final Widget control;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    final labelText = Text(
+      label,
+      style: Theme.of(context).textTheme.bodyMedium,
+    );
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 560;
-        final labelRow = Row(
-          children: [
-            ExcludeSemantics(
-              child: Icon(icon, color: AppTheme.textMuted, size: 18),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                label,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
-          ],
-        );
-
         final child = compact
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  labelRow,
-                  const SizedBox(height: 10),
+                  labelText,
+                  const SizedBox(height: AppTheme.space8),
                   Align(alignment: Alignment.centerLeft, child: control),
                 ],
               )
             : Row(
                 children: [
-                  Expanded(child: labelRow),
-                  const SizedBox(width: 16),
+                  Expanded(child: labelText),
+                  const SizedBox(width: AppTheme.space16),
                   Flexible(
                     child: Align(
                       alignment: Alignment.centerRight,
@@ -269,7 +241,7 @@ class _SettingsTile extends StatelessWidget {
         return InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
+            padding: const EdgeInsets.symmetric(vertical: AppTheme.space12),
             child: child,
           ),
         );
@@ -280,13 +252,11 @@ class _SettingsTile extends StatelessWidget {
 
 class _SwitchSettingsTile extends StatelessWidget {
   const _SwitchSettingsTile({
-    required this.icon,
     required this.label,
     required this.value,
     required this.onChanged,
   });
 
-  final IconData icon;
   final String label;
   final bool value;
   final ValueChanged<bool> onChanged;
@@ -294,7 +264,6 @@ class _SwitchSettingsTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _SettingsTile(
-      icon: icon,
       label: label,
       onTap: () => onChanged(!value),
       control: Switch(value: value, onChanged: onChanged),
