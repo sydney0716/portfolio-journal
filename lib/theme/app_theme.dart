@@ -21,6 +21,12 @@ class AppTheme {
   static const negative = Color(0xFFE5625C);
   static const amber = Color(0xFFD9A441);
 
+  static Color changeColor(double value) {
+    if (value > 0) return positive;
+    if (value < 0) return negative;
+    return textMuted;
+  }
+
   /// Category colors for charts. Never gain/loss colors.
   static const chartPalette = [
     Color(0xFF8DA9F4),

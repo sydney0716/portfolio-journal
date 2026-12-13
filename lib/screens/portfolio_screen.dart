@@ -154,18 +154,18 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                         Align(
                           alignment: Alignment.centerLeft,
                           child: Wrap(
-                            spacing: 12,
-                            runSpacing: 12,
+                            spacing: AppTheme.space24,
+                            runSpacing: AppTheme.space8,
                             children: [
-                              _SummaryPill(
+                              _SummaryPair(
                                 label: 'Invested',
                                 value: formatCurrency(data.investedValue),
                               ),
-                              _SummaryPill(
+                              _SummaryPair(
                                 label: 'Cash',
                                 value: formatCurrency(data.cashBalance),
                               ),
-                              _SummaryPill(
+                              _SummaryPair(
                                 label: 'Total',
                                 value: formatCurrency(data.totalValue),
                               ),
@@ -267,24 +267,22 @@ class _HoldingsCurrencyToggle extends StatelessWidget {
   }
 }
 
-class _SummaryPill extends StatelessWidget {
-  const _SummaryPill({required this.label, required this.value});
+class _SummaryPair extends StatelessWidget {
+  const _SummaryPair({required this.label, required this.value});
 
   final String label;
   final String value;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.labelMedium),
-          const SizedBox(height: 4),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
-        ],
-      ),
+    final textTheme = Theme.of(context).textTheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: textTheme.labelMedium),
+        const SizedBox(width: AppTheme.space8),
+        Text(value, style: textTheme.titleSmall),
+      ],
     );
   }
 }
@@ -294,53 +292,30 @@ class _EmptyHoldingsState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return LayoutBuilder(
       builder: (context, constraints) {
         final narrow = constraints.maxWidth < 520;
-        final text = Column(
-          crossAxisAlignment: narrow
-              ? CrossAxisAlignment.center
-              : CrossAxisAlignment.start,
-          children: [
-            Text(
-              'No holdings yet',
-              style: Theme.of(context).textTheme.titleMedium,
-              textAlign: narrow ? TextAlign.center : TextAlign.start,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Record buy transactions in the ledger to build holdings, cost basis, allocation, and concentration.',
-              style: const TextStyle(color: AppTheme.textMuted),
-              textAlign: narrow ? TextAlign.center : TextAlign.start,
-            ),
-          ],
-        );
         return SizedBox(
           width: double.infinity,
           child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: narrow
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.account_balance_wallet_outlined,
-                        size: 32,
-                      ),
-                      const SizedBox(height: 12),
-                      text,
-                    ],
-                  )
-                : Row(
-                    children: [
-                      const Icon(
-                        Icons.account_balance_wallet_outlined,
-                        size: 32,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(child: text),
-                    ],
+            padding: const EdgeInsets.all(AppTheme.space16),
+            child: Column(
+              crossAxisAlignment: narrow
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
+              children: [
+                Text('No holdings yet', style: textTheme.titleMedium),
+                const SizedBox(height: AppTheme.space8),
+                Text(
+                  'Record buy transactions in the ledger to build holdings, cost basis, allocation, and concentration.',
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: AppTheme.textMuted,
                   ),
+                  textAlign: narrow ? TextAlign.center : TextAlign.start,
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -422,7 +397,7 @@ class _HoldingsTableState extends State<_HoldingsTable> {
         alignment: Alignment.centerLeft,
         child: Text(
           holding.asset.name,
-          style: const TextStyle(fontWeight: FontWeight.w800),
+          style: Theme.of(context).textTheme.titleSmall,
           overflow: TextOverflow.ellipsis,
         ),
       ),
@@ -432,10 +407,8 @@ class _HoldingsTableState extends State<_HoldingsTable> {
   Widget _gainLossCell(Holding holding) {
     return Text(
       formatPercent(holding.gainLossPercent),
-      style: TextStyle(
-        color: holding.gainLossPercent >= 0
-            ? AppTheme.positive
-            : AppTheme.negative,
+      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+        color: AppTheme.changeColor(holding.gainLossPercent),
       ),
     );
   }
@@ -444,7 +417,8 @@ class _HoldingsTableState extends State<_HoldingsTable> {
     return Column(
       children: [
         for (var index = 0; index < widget.holdings.length; index++) ...[
-          if (index > 0) const SizedBox(height: 10),
+          if (index > 0)
+            const Divider(height: 1, thickness: 1, color: AppTheme.border),
           _CompactHoldingCard(
             key: ValueKey(
               'compact-holding-${widget.holdings[index].asset.ticker}',
@@ -457,9 +431,9 @@ class _HoldingsTableState extends State<_HoldingsTable> {
               widget.holdings[index],
             ),
             gainLoss: _formatGainLoss(widget.holdings[index]),
-            gainLossColor: widget.holdings[index].gainLoss >= 0
-                ? AppTheme.positive
-                : AppTheme.negative,
+            gainLossColor: AppTheme.changeColor(
+              widget.holdings[index].gainLoss,
+            ),
             currentPrice: _formatPrice(
               widget.holdings[index].latestPrice,
               widget.holdings[index],
@@ -484,8 +458,6 @@ class _HoldingsTableState extends State<_HoldingsTable> {
         dataRowMaxHeight: metrics.dataRowMaxHeight,
         headingRowHeight: metrics.headingRowHeight,
         horizontalMargin: metrics.horizontalMargin,
-        headingTextStyle: metrics.headingTextStyle,
-        dataTextStyle: metrics.dataTextStyle,
         columns: const [
           DataColumn(label: Text('Asset')),
           DataColumn(label: Text('Type')),
@@ -584,9 +556,9 @@ class _CompactHoldingCard extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            padding: const EdgeInsets.all(AppTheme.space8),
             child: Column(
               children: [
                 Row(
@@ -596,13 +568,10 @@ class _CompactHoldingCard extends StatelessWidget {
                         assetLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                        ),
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: AppTheme.space12),
                     CompactValueField(
                       label: 'Qty',
                       value: quantity,
@@ -611,14 +580,14 @@ class _CompactHoldingCard extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppTheme.space12),
                 _CompactHoldingPair(
                   leftLabel: 'Value',
                   leftValue: value,
                   rightLabel: 'Avg value',
                   rightValue: averageValue,
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: AppTheme.space8),
                 _CompactHoldingPair(
                   leftLabel: 'P & L',
                   leftValue: gainLoss,
@@ -662,7 +631,7 @@ class _CompactHoldingPair extends StatelessWidget {
             valueColor: leftColor,
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: AppTheme.space12),
         Expanded(
           child: CompactValueField(
             label: rightLabel,

@@ -19,6 +19,10 @@ class CompactValueField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final valueStyle = textTheme.bodyMedium
+        ?.merge(const TextStyle(fontWeight: FontWeight.w600))
+        .copyWith(color: valueColor);
     final alignment = textAlign == TextAlign.right
         ? Alignment.centerRight
         : Alignment.centerLeft;
@@ -30,9 +34,9 @@ class CompactValueField extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           textAlign: textAlign,
-          style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+          style: textTheme.labelSmall,
         ),
-        const SizedBox(height: 3),
+        const SizedBox(height: AppTheme.space4),
         Align(
           alignment: alignment,
           child: FittedBox(
@@ -42,11 +46,7 @@ class CompactValueField extends StatelessWidget {
               value,
               maxLines: 1,
               textAlign: textAlign,
-              style: TextStyle(
-                color: valueColor,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
+              style: valueStyle,
             ),
           ),
         ),

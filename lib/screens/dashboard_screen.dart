@@ -350,7 +350,7 @@ class _MarketIndicatorItem extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: textTheme.labelMedium?.copyWith(
-              color: _changeColor(indicator.dayChangePercent),
+              color: AppTheme.changeColor(indicator.dayChangePercent),
             ),
           ),
         ],
@@ -395,13 +395,13 @@ class _DashboardValueHeader extends StatelessWidget {
                 Text(
                   '${_formatSignedCurrency(data.snapshot.dayChangeValue)} (${formatSignedPercent(data.snapshot.dayChangePercent)}) Today',
                   style: textTheme.bodyMedium?.copyWith(
-                    color: _changeColor(data.snapshot.dayChangeValue),
+                    color: AppTheme.changeColor(data.snapshot.dayChangeValue),
                   ),
                 ),
                 Text(
                   '${_formatSignedCurrency(data.unrealizedGainLoss)} (${formatSignedPercent(data.snapshot.unrealizedGainLossPercent)}) Total Return',
                   style: textTheme.bodySmall?.copyWith(
-                    color: _changeColor(data.unrealizedGainLoss),
+                    color: AppTheme.changeColor(data.unrealizedGainLoss),
                   ),
                 ),
                 const SizedBox(height: AppTheme.space12),
@@ -633,12 +633,6 @@ class _DashboardData {
   bool get isPortfolioEmpty {
     return snapshot.holdings.isEmpty && snapshot.cashBalance <= 0;
   }
-}
-
-Color _changeColor(double change) {
-  if (change > 0) return AppTheme.positive;
-  if (change < 0) return AppTheme.negative;
-  return AppTheme.textMuted;
 }
 
 String _formatSignedCurrency(double value) {

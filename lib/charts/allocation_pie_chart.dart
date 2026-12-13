@@ -66,7 +66,7 @@ class AllocationPieChart extends StatelessWidget {
         final chartSize = compact
             ? math.max(112.0, math.min(170.0, availableWidth * 0.42))
             : math.min(availableWidth, 220).toDouble();
-        final gap = compact ? 16.0 : 24.0;
+        final gap = compact ? AppTheme.space16 : AppTheme.space24;
         final centerLabelSize = chartSize * 0.48;
         final chart = Semantics(
           button: onAllocationSelected != null && hasSelectableEntries,
@@ -103,8 +103,7 @@ class AllocationPieChart extends StatelessWidget {
                           formatCompactCurrency(total),
                           maxLines: 1,
                           textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.labelLarge
-                              ?.copyWith(fontWeight: FontWeight.w800),
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
                     ),
@@ -152,6 +151,7 @@ class _AllocationLegend extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -168,9 +168,12 @@ class _AllocationLegend extends StatelessWidget {
                     onAllocationSelected == null || !entries[index].selectable
                     ? null
                     : () => onAllocationSelected!(entries[index].id),
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
                 child: Padding(
-                  padding: const EdgeInsets.only(bottom: 10, top: 2),
+                  padding: const EdgeInsets.only(
+                    bottom: AppTheme.space8,
+                    top: AppTheme.space4,
+                  ),
                   child: Row(
                     children: [
                       Container(
@@ -178,19 +181,20 @@ class _AllocationLegend extends StatelessWidget {
                         height: 10,
                         color: colors[index % colors.length],
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: AppTheme.space8),
                       Expanded(
                         child: Text(
                           entries[index].label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodyMedium,
                         ),
                       ),
                       Text(
                         total == 0
                             ? '0.0%'
                             : formatPercent(entries[index].value / total),
-                        style: const TextStyle(color: AppTheme.textMuted),
+                        style: textTheme.bodySmall,
                       ),
                     ],
                   ),
