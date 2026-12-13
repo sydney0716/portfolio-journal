@@ -536,7 +536,7 @@ class _ModeChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Tooltip(
-      message: storageStatus.detail,
+      message: storageStatus.label,
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: compact ? 8 : 10,

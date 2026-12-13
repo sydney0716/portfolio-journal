@@ -277,7 +277,7 @@ void main() {
     expect(find.textContaining('local-cache'), findsNothing);
     expect(
       find.textContaining('The FX rate is stale, missing, or a fallback value'),
-      findsOneWidget,
+      findsNothing,
     );
   });
 }

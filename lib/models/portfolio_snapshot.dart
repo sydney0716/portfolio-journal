@@ -47,6 +47,15 @@ class DataFreshness {
   final int failedCount;
   final int skippedCount;
 
+  /// Daily observations remain current across a normal market weekend. An old
+  /// stored "fresh" flag is insufficient without a recent observation time.
+  bool isFreshAt(DateTime now, {Duration maxAge = const Duration(days: 3)}) {
+    final observedAt = asOf;
+    if (isProblem || observedAt == null) return false;
+    final age = now.toUtc().difference(observedAt.toUtc());
+    return age >= const Duration(minutes: -5) && age <= maxAge;
+  }
+
   bool get isProblem {
     return status.isProblem || failedCount > 0 || skippedCount > 0;
   }

@@ -154,9 +154,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     const LinearProgressIndicator(),
                     SizedBox(height: layout.sectionGap),
                   ],
-                  ValuationFreshnessNotice(snapshot: data.snapshot),
-                  if (hasValuationFreshnessProblem(data.snapshot))
-                    SizedBox(height: layout.sectionGap),
                   if (data.marketIndicators.isNotEmpty) ...[
                     _MarketIndicatorStrip(indicators: data.marketIndicators),
                     SizedBox(height: layout.sectionGap),
@@ -332,11 +329,26 @@ class _MarketIndicatorItem extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            indicator.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelMedium,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  indicator.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              ),
+              if (!DataFreshness(
+                asOf: indicator.asOf,
+                status: indicator.status,
+              ).isFreshAt(DateTime.now()))
+                Text(
+                  'Stale',
+                  key: Key('indicator-freshness-${indicator.id}'),
+                  style: const TextStyle(color: AppTheme.amber, fontSize: 10),
+                ),
+            ],
           ),
           SizedBox(height: compact ? 4 : 2),
           FittedBox(
@@ -348,16 +360,6 @@ class _MarketIndicatorItem extends StatelessWidget {
                 fontSize: compact ? 18 : 15,
                 fontWeight: FontWeight.w800,
               ),
-            ),
-          ),
-          Text(
-            '${indicator.status.label}${indicator.asOf == null ? ' · update time unknown' : ' · ${formatRelativeAge(indicator.asOf!)}'}',
-            key: Key('indicator-freshness-${indicator.id}'),
-            style: TextStyle(
-              color: indicator.status == DataFreshnessStatus.fresh
-                  ? AppTheme.textMuted
-                  : AppTheme.amber,
-              fontSize: 10,
             ),
           ),
           SizedBox(height: compact ? 2 : 1),

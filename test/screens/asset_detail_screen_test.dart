@@ -273,16 +273,8 @@ void main() {
       find.byKey(const Key('asset-price-history-placeholder')),
       findsNothing,
     );
-    expect(
-      tester.widget<Text>(find.byKey(const Key('asset-history-source'))).data,
-      'yfinance · AAPL · adjusted · 6M',
-    );
-    expect(
-      tester
-          .widget<Text>(find.byKey(const Key('asset-history-freshness')))
-          .data,
-      'fresh as of 2026-08-08',
-    );
+    expect(find.byKey(const Key('asset-history-source')), findsNothing);
+    expect(find.byKey(const Key('asset-history-freshness')), findsNothing);
 
     await tester.tap(find.text('1M'));
     await tester.pumpAndSettle();
@@ -326,12 +318,7 @@ void main() {
     expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
     expect(find.byKey(const Key('asset-price-history-error')), findsNothing);
     expect(find.byKey(const Key('asset-history-stale-warning')), findsNothing);
-    expect(
-      tester
-          .widget<Text>(find.byKey(const Key('asset-history-freshness')))
-          .data,
-      'cached as of 2026-08-08',
-    );
+    expect(find.byKey(const Key('asset-history-freshness')), findsNothing);
 
     await tester.tap(find.text('1Y'));
     await tester.pumpAndSettle();
@@ -346,12 +333,7 @@ void main() {
     expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
     expect(find.byKey(const Key('asset-price-history-error')), findsNothing);
     expect(find.byKey(const Key('asset-history-stale-warning')), findsNothing);
-    expect(
-      tester
-          .widget<Text>(find.byKey(const Key('asset-history-freshness')))
-          .data,
-      'cached as of 2026-08-08',
-    );
+    expect(find.byKey(const Key('asset-history-freshness')), findsNothing);
   });
 
   testWidgets('asset page shows stale candle freshness warning', (
@@ -367,16 +349,13 @@ void main() {
     await _pumpAssetDetail(tester, repository);
 
     expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
-    expect(
-      find.byKey(const Key('asset-history-stale-warning')),
-      findsOneWidget,
-    );
-    expect(find.text('History cache is stale.'), findsOneWidget);
+    expect(find.byKey(const Key('asset-history-stale-warning')), findsNothing);
+    expect(find.text('History cache is stale.'), findsNothing);
     expect(
       tester
           .widget<Text>(find.byKey(const Key('asset-history-freshness')))
           .data,
-      'stale as of 2026-08-08',
+      'Stale',
     );
   });
 
@@ -692,7 +671,6 @@ class _ReadOnlyAssetDetailRepository extends _AssetDetailRepository
   @override
   RepositoryStorageStatus get storageStatus => const RepositoryStorageStatus(
     label: 'Server cache',
-    detail: 'Cached data is readable while the server is offline.',
     isServerBacked: true,
     isReadOnlyCache: true,
   );

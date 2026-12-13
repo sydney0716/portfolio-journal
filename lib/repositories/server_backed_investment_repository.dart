@@ -177,16 +177,11 @@ class ServerBackedInvestmentRepository
         label: _cacheDurabilityWarning
             ? 'Server saved; cache needs refresh'
             : 'Server + local cache',
-        detail: _cacheDurabilityWarning
-            ? 'Server changes are saved. Refresh to repair the local offline cache.'
-            : 'The server ledger is the source of truth.',
         isServerBacked: true,
       );
     }
     return const RepositoryStorageStatus(
       label: 'Offline server cache',
-      detail:
-          'Saved server data is readable; new ledger writes need the server.',
       isServerBacked: true,
       isReadOnlyCache: true,
     );

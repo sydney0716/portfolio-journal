@@ -78,13 +78,3 @@ String formatDate(DateTime date) {
   final day = date.day.toString().padLeft(2, '0');
   return '${date.year}-$month-$day';
 }
-
-String formatRelativeAge(DateTime date, {DateTime? now}) {
-  final current = (now ?? DateTime.now()).toUtc();
-  final elapsed = current.difference(date.toUtc());
-  final normalized = elapsed.isNegative ? Duration.zero : elapsed;
-  if (normalized.inMinutes < 1) return 'just now';
-  if (normalized.inHours < 1) return '${normalized.inMinutes}m old';
-  if (normalized.inDays < 1) return '${normalized.inHours}h old';
-  return '${normalized.inDays}d old';
-}

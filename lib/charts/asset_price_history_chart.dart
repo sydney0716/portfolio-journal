@@ -18,8 +18,6 @@ class AssetPriceHistoryChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showWarning =
-        history.freshness.isProblem || history.failedSymbols.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -41,11 +39,10 @@ class AssetPriceHistoryChart extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 10),
-        AssetPriceHistoryMetadata(history: history),
-        if (showWarning) ...[
-          const SizedBox(height: 8),
-          _HistoryFreshnessWarning(history: history),
+        if (history.freshness.isProblem ||
+            history.failedSymbols.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          AssetPriceHistoryMetadata(history: history),
         ],
       ],
     );
@@ -68,67 +65,13 @@ class AssetPriceHistoryMetadata extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sourceParts = [
-      history.provider ?? history.freshness.source,
-      history.providerSymbol,
-      history.adjusted ? 'adjusted' : null,
-      history.range.label,
-    ].whereType<String>().where((value) => value.trim().isNotEmpty).toList();
-    final asOf = history.freshness.asOf ?? history.asOf;
-    final source = sourceParts.isEmpty ? 'No source' : sourceParts.join(' · ');
-    final freshness = [
-      history.freshness.status.label,
-      if (asOf != null) 'as of ${formatDate(asOf)}',
-    ].join(' ');
-
-    return Wrap(
-      spacing: 10,
-      runSpacing: 4,
-      children: [
-        Text(
-          source,
-          key: const Key('asset-history-source'),
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        Text(
-          freshness,
-          key: const Key('asset-history-freshness'),
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
-    );
-  }
-}
-
-class _HistoryFreshnessWarning extends StatelessWidget {
-  const _HistoryFreshnessWarning({required this.history});
-
-  final AssetPriceHistory history;
-
-  @override
-  Widget build(BuildContext context) {
-    final message =
-        history.freshness.message ??
-        (history.failedSymbols.isNotEmpty
-            ? 'Some provider symbols failed: ${history.failedSymbols.join(', ')}.'
-            : 'Price history freshness is ${history.freshness.status.label}.');
-    return Row(
-      key: const Key('asset-history-stale-warning'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Icon(
-          Icons.warning_amber_outlined,
-          color: AppTheme.amber,
-          size: 18,
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            message,
-            style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
-          ),
-        ),
-      ],
+    if (!history.freshness.isProblem && history.failedSymbols.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return const Text(
+      'Stale',
+      key: Key('asset-history-freshness'),
+      style: TextStyle(color: AppTheme.amber, fontSize: 12),
     );
   }
 }

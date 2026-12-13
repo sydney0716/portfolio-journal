@@ -104,26 +104,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ? Icons.cloud_done_outlined
                           : Icons.storage_outlined,
                       label: 'Portfolio storage',
-                      control: Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            storageStatus.label,
-                            textAlign: TextAlign.end,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            storageStatus.detail,
-                            textAlign: TextAlign.end,
-                            style: TextStyle(
-                              color: storageStatus.isReadOnlyCache
-                                  ? AppTheme.negative
-                                  : AppTheme.textMuted,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
+                      control: Text(
+                        storageStatus.label,
+                        textAlign: TextAlign.end,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
                     _SettingsTile(

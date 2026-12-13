@@ -3,19 +3,16 @@ import '../models/models.dart';
 class RepositoryStorageStatus {
   const RepositoryStorageStatus({
     required this.label,
-    required this.detail,
     required this.isServerBacked,
     this.isReadOnlyCache = false,
   });
 
   static const local = RepositoryStorageStatus(
     label: 'Local device',
-    detail: 'This device is the source of truth.',
     isServerBacked: false,
   );
 
   final String label;
-  final String detail;
   final bool isServerBacked;
   final bool isReadOnlyCache;
 }

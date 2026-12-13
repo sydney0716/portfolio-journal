@@ -243,6 +243,14 @@ class ServerMarketDataService extends MarketDataService {
     }
     final hasRequestedExchangeRate =
         !includeExchangeRates || response.exchangeRates.containsKey('USD');
+    final now = DateTime.now().toUtc();
+    final fxIndicators = response.indicators.where(
+      (indicator) => indicator.type == 'exchangeRate',
+    );
+    final fxAsOf = fxIndicators.isEmpty
+        ? response.asOf
+        : fxIndicators.first.asOf;
+    final fxIsCurrent = DataFreshness(asOf: fxAsOf).isFreshAt(now);
     return MarketDataSnapshot(
       quotes: _quotesFromServer(response),
       exchangeRates: response.exchangeRates,
@@ -258,9 +266,9 @@ class ServerMarketDataService extends MarketDataService {
                 : MarketIndicatorType.equityIndex,
             source: indicator.source,
             asOf: indicator.asOf,
-            status: indicator.asOf == null
-                ? DataFreshnessStatus.stale
-                : DataFreshnessStatus.fresh,
+            status: DataFreshness(asOf: indicator.asOf).isFreshAt(now)
+                ? DataFreshnessStatus.fresh
+                : DataFreshnessStatus.stale,
             message: indicator.asOf == null
                 ? 'Provider observation time is unknown.'
                 : null,
@@ -268,15 +276,15 @@ class ServerMarketDataService extends MarketDataService {
       ],
       source: response.provider,
       exchangeRatesFreshness: DataFreshness(
-        asOf: response.asOf,
+        asOf: fxAsOf,
         source: response.provider,
-        status: hasRequestedExchangeRate && response.asOf != null
+        status: !hasRequestedExchangeRate || fxAsOf == null
+            ? DataFreshnessStatus.unavailable
+            : fxIsCurrent
             ? DataFreshnessStatus.fresh
-            : DataFreshnessStatus.unavailable,
+            : DataFreshnessStatus.stale,
         message: hasRequestedExchangeRate
-            ? (response.asOf == null
-                  ? 'Provider observation time is unknown.'
-                  : null)
+            ? (fxAsOf == null ? 'Provider observation time is unknown.' : null)
             : 'USD/KRW was unavailable from the server market provider.',
         skippedCount: hasRequestedExchangeRate ? 0 : 1,
       ),

@@ -20,6 +20,36 @@ const _asset = Asset(
 final _refreshedAt = DateTime(2026, 6, 1, 9, 30);
 
 void main() {
+  for (final age in [Duration.zero, const Duration(days: 85)]) {
+    testWidgets('indicator freshness is concise for age $age', (tester) async {
+      final repository = _DashboardRepository(
+        () async => _snapshot(),
+        marketIndicatorsLoader: () async => [
+          MarketIndicator(
+            id: 'USD_KRW',
+            label: 'USD/KRW',
+            value: 1400,
+            dayChangePercent: 0,
+            type: MarketIndicatorType.exchangeRate,
+            asOf: DateTime.now().toUtc().subtract(age),
+            status: DataFreshnessStatus.fresh,
+          ),
+        ],
+      );
+      await _pumpDashboard(tester, repository);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('indicator-freshness-USD_KRW')),
+        age == Duration.zero ? findsNothing : findsOneWidget,
+      );
+      expect(find.text('fresh'), findsNothing);
+      expect(find.textContaining('old'), findsNothing);
+      expect(
+        find.text('Stale'),
+        age == Duration.zero ? findsNothing : findsOneWidget,
+      );
+    });
+  }
   testWidgets('dashboard shows compact portfolio summary', (tester) async {
     final holding = Holding(
       asset: _asset,
@@ -332,9 +362,7 @@ void main() {
     expect(find.textContaining('Latest price refresh failed'), findsOneWidget);
   });
 
-  testWidgets('dashboard warns about stale quote values without metadata', (
-    tester,
-  ) async {
+  testWidgets('dashboard omits stale quote banners', (tester) async {
     final holding = Holding(
       asset: _asset,
       quantity: 10,
@@ -359,13 +387,11 @@ void main() {
     expect(find.textContaining('server-cache'), findsNothing);
     expect(
       find.textContaining('Some asset prices are stale or missing'),
-      findsOneWidget,
+      findsNothing,
     );
   });
 
-  testWidgets('dashboard warns about stale FX values without metadata', (
-    tester,
-  ) async {
+  testWidgets('dashboard omits repeated FX banners', (tester) async {
     final holding = Holding(
       asset: _asset,
       quantity: 10,
@@ -390,7 +416,7 @@ void main() {
     expect(find.textContaining('local-cache'), findsNothing);
     expect(
       find.textContaining('The FX rate is stale, missing, or a fallback value'),
-      findsOneWidget,
+      findsNothing,
     );
   });
 

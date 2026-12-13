@@ -20,6 +20,32 @@ const _krwAsset = Asset(
 );
 
 void main() {
+  test(
+    'freshness expires despite a saved fresh flag and allows a market weekend',
+    () {
+      final now = DateTime.utc(2026, 11, 3);
+      expect(
+        DataFreshness(
+          asOf: now.subtract(const Duration(days: 85)),
+        ).isFreshAt(now),
+        isFalse,
+      );
+      expect(
+        DataFreshness(
+          asOf: now.subtract(const Duration(days: 2)),
+        ).isFreshAt(now),
+        isTrue,
+      );
+      expect(const DataFreshness().isFreshAt(now), isFalse);
+      expect(
+        DataFreshness(
+          asOf: now,
+          status: DataFreshnessStatus.failed,
+        ).isFreshAt(now),
+        isFalse,
+      );
+    },
+  );
   test('groups allocation by currency in base value', () {
     final snapshot = PortfolioSnapshot(
       holdings: const [

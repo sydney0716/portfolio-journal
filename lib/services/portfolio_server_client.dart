@@ -439,6 +439,7 @@ class HttpPortfolioServerClient
     required String bearerToken,
     HttpClient? httpClient,
     Duration timeout = const Duration(seconds: 15),
+    Duration marketDataTimeout = const Duration(seconds: 60),
   }) {
     return HttpPortfolioServerClient._(
       baseUrl: baseUrl,
@@ -446,6 +447,7 @@ class HttpPortfolioServerClient
       httpClient: httpClient ?? HttpClient(),
       ownsClient: httpClient == null,
       timeout: timeout,
+      marketDataTimeout: marketDataTimeout,
     );
   }
 
@@ -454,6 +456,7 @@ class HttpPortfolioServerClient
     required this._bearerToken,
     required this._httpClient,
     required this.timeout,
+    required this.marketDataTimeout,
     required this.ownsClient,
   });
 
@@ -464,6 +467,7 @@ class HttpPortfolioServerClient
   final String _bearerToken;
   final HttpClient _httpClient;
   final Duration timeout;
+  final Duration marketDataTimeout;
   final bool ownsClient;
 
   void close() {
@@ -513,6 +517,7 @@ class HttpPortfolioServerClient
     final response = await _request(
       'POST',
       uri: _marketDataUri(),
+      requestTimeout: marketDataTimeout,
       body: {
         'assets': [for (final asset in assets) asset.toJson()],
         'includeExchangeRates': includeExchangeRates,
@@ -533,6 +538,7 @@ class HttpPortfolioServerClient
     final response = await _request(
       'POST',
       uri: _marketHistoryUri(),
+      requestTimeout: marketDataTimeout,
       body: {'asset': asset.toJson(), 'range': range, 'interval': interval},
     );
     return PortfolioServerMarketHistory.fromJson(
@@ -545,9 +551,11 @@ class HttpPortfolioServerClient
     required Uri uri,
     Map<String, dynamic>? body,
     String? idempotencyKey,
+    Duration? requestTimeout,
   }) async {
+    final limit = requestTimeout ?? timeout;
     try {
-      final request = await _httpClient.openUrl(method, uri).timeout(timeout);
+      final request = await _httpClient.openUrl(method, uri).timeout(limit);
       request.followRedirects = false;
       request.headers.set(
         HttpHeaders.authorizationHeader,
@@ -561,7 +569,7 @@ class HttpPortfolioServerClient
         request.headers.contentType = ContentType.json;
         request.write(jsonEncode(body));
       }
-      return await request.close().timeout(timeout);
+      return await request.close().timeout(limit);
     } on TimeoutException {
       throw const PortfolioServerTransportException(
         'The portfolio server did not respond in time.',

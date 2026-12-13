@@ -36,18 +36,4 @@ void main() {
     expect(formatQuantity(0.18), '0.18');
     expect(formatQuantity(2.4000), '2.4');
   });
-
-  test('formats relative data age', () {
-    final now = DateTime.utc(2026, 6, 12, 12);
-
-    expect(
-      formatRelativeAge(DateTime.utc(2026, 6, 12, 11, 58), now: now),
-      '2m old',
-    );
-    expect(formatRelativeAge(DateTime.utc(2026, 6, 12, 9), now: now), '3h old');
-    expect(
-      formatRelativeAge(DateTime.utc(2026, 6, 10, 12), now: now),
-      '2d old',
-    );
-  });
 }

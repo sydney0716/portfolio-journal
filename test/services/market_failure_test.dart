@@ -25,6 +25,53 @@ const _crypto = Asset(
 );
 
 void main() {
+  test(
+    'market requests allow provider startup beyond the ledger deadline',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final subscription = server.listen((request) async {
+        await request.drain<void>();
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'provider': 'synthetic',
+            'quotes': [],
+            'exchangeRates': {'KRW': 1},
+            'indicators': [],
+            'asOf': null,
+            'failedSymbols': [],
+          }),
+        );
+        await request.response.close();
+      });
+      final client = HttpPortfolioServerClient(
+        baseUrl: Uri.parse('http://127.0.0.1:${server.port}'),
+        bearerToken: 'synthetic',
+        timeout: const Duration(milliseconds: 40),
+        marketDataTimeout: const Duration(milliseconds: 500),
+      );
+      addTearDown(() async {
+        client.close();
+        await subscription.cancel();
+        await server.close(force: true);
+      });
+      final snapshot = await client.fetchMarketData(
+        assets: [],
+        includeExchangeRates: true,
+        includeIndices: true,
+      );
+      expect(snapshot.provider, 'synthetic');
+    },
+  );
+
+  test('current indices cannot make an old FX observation fresh', () async {
+    final service = ServerMarketDataService(_MixedAgeApi());
+    final snapshot = await service.fetchSnapshot([], includeIndices: true);
+    expect(snapshot.exchangeRatesFreshness.status, DataFreshnessStatus.stale);
+    expect(snapshot.marketIndicators.first.status, DataFreshnessStatus.fresh);
+    expect(snapshot.marketIndicators.last.status, DataFreshnessStatus.stale);
+  });
   for (final method in ['GET', 'PUT']) {
     test(
       '$method body stalls after headers are classified as transport failure',
@@ -138,6 +185,44 @@ void main() {
       throwsA(isA<PortfolioServerTransportException>()),
     );
   });
+}
+
+class _MixedAgeApi implements PortfolioServerMarketDataApi {
+  @override
+  Future<PortfolioServerMarketSnapshot> fetchMarketData({
+    required Iterable<PortfolioServerMarketAsset> assets,
+    required bool includeExchangeRates,
+    required bool includeIndices,
+  }) async {
+    final now = DateTime.now().toUtc();
+    return PortfolioServerMarketSnapshot(
+      provider: 'synthetic',
+      quotes: [],
+      exchangeRates: const {'KRW': 1, 'USD': 1400},
+      indicators: [
+        PortfolioServerMarketIndicator(
+          id: 'SP500',
+          label: 'S&P 500',
+          value: 5000,
+          dayChangePercent: 0,
+          type: 'equityIndex',
+          source: 'synthetic',
+          asOf: now,
+        ),
+        PortfolioServerMarketIndicator(
+          id: 'USD_KRW',
+          label: 'USD/KRW',
+          value: 1400,
+          dayChangePercent: 0,
+          type: 'exchangeRate',
+          source: 'synthetic',
+          asOf: now.subtract(const Duration(days: 85)),
+        ),
+      ],
+      asOf: now,
+      failedSymbols: [],
+    );
+  }
 }
 
 class _Upbit extends UpbitMarketDataService {

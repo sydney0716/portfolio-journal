@@ -8,7 +8,6 @@ import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
 import '../widgets/data_state_views.dart';
 import '../widgets/compact_value_field.dart';
-import '../widgets/freshness_status.dart';
 import '../widgets/section_panel.dart';
 import 'asset_detail_screen.dart';
 
@@ -116,9 +115,6 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
               padding: layout.screenPadding,
               child: Column(
                 children: [
-                  ValuationFreshnessNotice(snapshot: data),
-                  if (hasValuationFreshnessProblem(data))
-                    SizedBox(height: layout.sectionGap),
                   SectionPanel(
                     title: '',
                     actions: [

@@ -407,7 +407,6 @@ class _OfflineRepository extends MockInvestmentRepository
   @override
   RepositoryStorageStatus get storageStatus => const RepositoryStorageStatus(
     label: 'Offline',
-    detail: 'Read only',
     isReadOnlyCache: true,
     isServerBacked: true,
   );

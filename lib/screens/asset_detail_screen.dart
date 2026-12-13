@@ -7,7 +7,6 @@ import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
 import '../widgets/data_state_views.dart';
-import '../widgets/freshness_status.dart';
 import '../widgets/section_panel.dart';
 import 'transactions_screen.dart';
 
@@ -251,11 +250,6 @@ class _AssetDetailContent extends StatelessWidget {
                   ),
                   if (data.position != null)
                     SizedBox(height: layout.sectionGap),
-                  if (data.position != null) ...[
-                    ValuationFreshnessNotice(snapshot: data.snapshot),
-                    if (hasValuationFreshnessProblem(data.snapshot))
-                      SizedBox(height: layout.sectionGap),
-                  ],
                   SectionPanel(
                     title: 'Recent transactions',
                     actions: [
