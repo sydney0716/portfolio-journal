@@ -55,14 +55,7 @@ class AllocationPieChart extends StatelessWidget {
           });
     final total = entries.fold<double>(0, (sum, entry) => sum + entry.value);
     final hasSelectableEntries = entries.any((entry) => entry.selectable);
-    final colors = [
-      AppTheme.accent,
-      AppTheme.positive,
-      AppTheme.amber,
-      const Color(0xFFFF8D4D),
-      const Color(0xFFB484FF),
-      const Color(0xFF6DD3CE),
-    ];
+    const colors = AppTheme.chartPalette;
 
     return LayoutBuilder(
       builder: (context, constraints) {

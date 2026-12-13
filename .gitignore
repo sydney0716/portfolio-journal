@@ -108,3 +108,6 @@ migrate_working_dir/
 # Flutter symbolication and obfuscation output
 app.*.symbols
 app.*.map.json
+
+# Codex handoff specs and reports
+specs/

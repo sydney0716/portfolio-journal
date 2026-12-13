@@ -238,41 +238,36 @@ class _MarketIndicatorStrip extends StatelessWidget {
       builder: (context, constraints) {
         final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
         final compact = layout.isCompact;
-        final content = compact
-            ? _CompactMarketIndicatorGrid(indicators: indicators)
-            : Row(
-                children: [
-                  for (var index = 0; index < indicators.length; index++) ...[
-                    Expanded(
-                      child: _MarketIndicatorItem(
-                        indicator: indicators[index],
-                        compact: false,
-                      ),
-                    ),
-                    if (index < indicators.length - 1)
-                      Container(
-                        width: 1,
-                        height: 34,
-                        margin: const EdgeInsets.symmetric(horizontal: 10),
-                        color: AppTheme.border.withValues(alpha: 0.8),
-                      ),
-                  ],
-                ],
-              );
-
-        return DecoratedBox(
+        return Padding(
           key: const Key('market-indicator-strip'),
-          decoration: BoxDecoration(
-            color: AppTheme.surface.withValues(alpha: 0.74),
-            border: Border.all(color: AppTheme.border),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Padding(
-            padding: compact
-                ? const EdgeInsets.all(12)
-                : const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: content,
-          ),
+          padding: compact
+              ? const EdgeInsets.all(AppTheme.space12)
+              : const EdgeInsets.symmetric(
+                  horizontal: AppTheme.space12,
+                  vertical: AppTheme.space8,
+                ),
+          child: compact
+              ? _CompactMarketIndicatorGrid(indicators: indicators)
+              : Row(
+                  children: [
+                    for (var index = 0; index < indicators.length; index++) ...[
+                      Expanded(
+                        child: _MarketIndicatorItem(
+                          indicator: indicators[index],
+                        ),
+                      ),
+                      if (index < indicators.length - 1)
+                        Container(
+                          width: 1,
+                          height: 34,
+                          margin: const EdgeInsets.symmetric(
+                            horizontal: AppTheme.space8,
+                          ),
+                          color: AppTheme.border,
+                        ),
+                    ],
+                  ],
+                ),
         );
       },
     );
@@ -288,19 +283,15 @@ class _CompactMarketIndicatorGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        const spacing = 12.0;
-        final width = (constraints.maxWidth - spacing) / 2;
+        final width = (constraints.maxWidth - AppTheme.space12) / 2;
         return Wrap(
-          spacing: spacing,
-          runSpacing: 12,
+          spacing: AppTheme.space12,
+          runSpacing: AppTheme.space12,
           children: [
             for (final indicator in indicators)
               SizedBox(
                 width: width,
-                child: _MarketIndicatorItem(
-                  indicator: indicator,
-                  compact: true,
-                ),
+                child: _MarketIndicatorItem(indicator: indicator),
               ),
           ],
         );
@@ -310,18 +301,13 @@ class _CompactMarketIndicatorGrid extends StatelessWidget {
 }
 
 class _MarketIndicatorItem extends StatelessWidget {
-  const _MarketIndicatorItem({required this.indicator, required this.compact});
+  const _MarketIndicatorItem({required this.indicator});
 
   final MarketIndicator indicator;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final changeColor = indicator.dayChangePercent > 0
-        ? AppTheme.positive
-        : indicator.dayChangePercent < 0
-        ? AppTheme.negative
-        : AppTheme.textMuted;
+    final textTheme = Theme.of(context).textTheme;
     return Semantics(
       container: true,
       label:
@@ -336,7 +322,7 @@ class _MarketIndicatorItem extends StatelessWidget {
                   indicator.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelMedium,
+                  style: textTheme.labelMedium,
                 ),
               ),
               if (!DataFreshness(
@@ -346,31 +332,26 @@ class _MarketIndicatorItem extends StatelessWidget {
                 Text(
                   'Stale',
                   key: Key('indicator-freshness-${indicator.id}'),
-                  style: const TextStyle(color: AppTheme.amber, fontSize: 10),
+                  style: textTheme.labelSmall?.copyWith(color: AppTheme.amber),
                 ),
             ],
           ),
-          SizedBox(height: compact ? 4 : 2),
+          const SizedBox(height: AppTheme.space4),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
               _formatMarketIndicatorValue(indicator),
-              style: TextStyle(
-                fontSize: compact ? 18 : 15,
-                fontWeight: FontWeight.w800,
-              ),
+              style: textTheme.titleMedium,
             ),
           ),
-          SizedBox(height: compact ? 2 : 1),
+          const SizedBox(height: AppTheme.space4),
           Text(
             _formatMarketIndicatorPercentChange(indicator),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: changeColor,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
+            style: textTheme.labelMedium?.copyWith(
+              color: _changeColor(indicator.dayChangePercent),
             ),
           ),
         ],
@@ -392,11 +373,7 @@ class _DashboardValueHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final changeColor = data.unrealizedGainLoss > 0
-        ? AppTheme.positive
-        : data.unrealizedGainLoss < 0
-        ? AppTheme.negative
-        : AppTheme.accent;
+    final textTheme = Theme.of(context).textTheme;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -413,33 +390,28 @@ class _DashboardValueHeader extends StatelessWidget {
                   alignment: Alignment.centerLeft,
                   child: Text(
                     formatCurrency(data.snapshot.totalValue),
-                    style: Theme.of(context).textTheme.headlineMedium,
+                    style: textTheme.headlineMedium,
                   ),
                 ),
                 Text(
                   '${_formatSignedCurrency(data.snapshot.dayChangeValue)} (${formatSignedPercent(data.snapshot.dayChangePercent)}) Today',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: data.snapshot.dayChangeValue > 0
-                        ? AppTheme.positive
-                        : data.snapshot.dayChangeValue < 0
-                        ? AppTheme.negative
-                        : AppTheme.accent,
-                    fontWeight: FontWeight.bold,
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: _changeColor(data.snapshot.dayChangeValue),
                   ),
                 ),
                 Text(
                   '${_formatSignedCurrency(data.unrealizedGainLoss)} (${formatSignedPercent(data.snapshot.unrealizedGainLossPercent)}) Total Return',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: changeColor),
+                  style: textTheme.bodySmall?.copyWith(
+                    color: _changeColor(data.unrealizedGainLoss),
+                  ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppTheme.space12),
                 _DashboardValueBreakdown(snapshot: data.snapshot),
               ],
             ),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: AppTheme.space8),
         Tooltip(
           message: isRefreshing
               ? 'Refreshing latest prices'
@@ -448,7 +420,7 @@ class _DashboardValueHeader extends StatelessWidget {
             onPressed: isRefreshing ? null : onRefresh,
             icon: isRefreshing
                 ? const SizedBox.square(
-                    dimension: 18,
+                    dimension: AppTheme.space16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.refresh),
@@ -472,18 +444,18 @@ class _DashboardValueBreakdown extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Wrap(
-      spacing: 14,
-      runSpacing: 8,
+      spacing: AppTheme.space24,
+      runSpacing: AppTheme.space8,
       children: [
-        _DashboardSummaryPill(
+        _DashboardSummaryPair(
           label: 'Invested',
           value: formatCurrency(snapshot.investedValue),
         ),
-        _DashboardSummaryPill(
+        _DashboardSummaryPair(
           label: 'Cash',
           value: formatCurrency(snapshot.cashBalance),
         ),
-        _DashboardSummaryPill(
+        _DashboardSummaryPair(
           label: 'Total',
           value: formatCurrency(snapshot.totalValue),
         ),
@@ -492,39 +464,24 @@ class _DashboardValueBreakdown extends StatelessWidget {
   }
 }
 
-class _DashboardSummaryPill extends StatelessWidget {
-  const _DashboardSummaryPill({required this.label, required this.value});
+class _DashboardSummaryPair extends StatelessWidget {
+  const _DashboardSummaryPair({required this.label, required this.value});
 
   final String label;
   final String value;
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return Semantics(
       label: '$label $value',
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: AppTheme.surfaceAlt.withValues(alpha: 0.58),
-          border: Border.all(color: AppTheme.border),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(label, style: Theme.of(context).textTheme.labelMedium),
-              const SizedBox(width: 8),
-              Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: textTheme.labelMedium),
+          const SizedBox(width: AppTheme.space8),
+          Text(value, style: textTheme.titleSmall),
+        ],
       ),
     );
   }
@@ -541,7 +498,7 @@ class _EmptyPortfolioState extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Icon(Icons.inventory_2_outlined, color: AppTheme.textMuted),
-          const SizedBox(width: 12),
+          const SizedBox(width: AppTheme.space12),
           Expanded(
             child: Text(
               'Record buy transactions to populate the dashboard.',
@@ -559,6 +516,7 @@ class _DashboardLoadingState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return LayoutBuilder(
       builder: (context, constraints) {
         final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
@@ -567,14 +525,11 @@ class _DashboardLoadingState extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text('Loading portfolio', style: textTheme.titleLarge),
+              const SizedBox(height: AppTheme.space8),
               Text(
-                'Loading portfolio',
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
-              const SizedBox(height: 8),
-              const Text(
                 'Reading local portfolio records.',
-                style: TextStyle(color: AppTheme.textMuted),
+                style: textTheme.bodySmall,
               ),
               SizedBox(height: layout.sectionGap),
               const LinearProgressIndicator(),
@@ -629,26 +584,21 @@ class _PanelEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: AppTheme.space8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, color: AppTheme.textMuted),
-          const SizedBox(width: 12),
+          const SizedBox(width: AppTheme.space12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  message,
-                  style: const TextStyle(color: AppTheme.textMuted),
-                ),
+                Text(title, style: textTheme.titleMedium),
+                const SizedBox(height: AppTheme.space4),
+                Text(message, style: textTheme.bodySmall),
               ],
             ),
           ),
@@ -665,14 +615,14 @@ class _MetricSkeleton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(AppTheme.space16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: const [
             _SkeletonBox(width: 136, height: 14),
-            SizedBox(height: 18),
+            SizedBox(height: AppTheme.space16),
             _SkeletonBox(width: 168, height: 24),
-            SizedBox(height: 12),
+            SizedBox(height: AppTheme.space12),
             _SkeletonBox(width: 112, height: 12),
           ],
         ),
@@ -707,6 +657,12 @@ class _DashboardData {
   bool get isPortfolioEmpty {
     return snapshot.holdings.isEmpty && snapshot.cashBalance <= 0;
   }
+}
+
+Color _changeColor(double change) {
+  if (change > 0) return AppTheme.positive;
+  if (change < 0) return AppTheme.negative;
+  return AppTheme.textMuted;
 }
 
 String _formatSignedCurrency(double value) {

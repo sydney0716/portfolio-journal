@@ -123,9 +123,7 @@ class _SectorHeatmapGroup extends StatelessWidget {
       label: '${group.sector} sector',
       child: Container(
         foregroundDecoration: BoxDecoration(
-          border: Border.all(
-            color: AppTheme.borderStrong.withValues(alpha: 0.7),
-          ),
+          border: Border.all(color: AppTheme.borderStrong),
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -149,20 +147,18 @@ class _SectorHeatmapGroup extends StatelessWidget {
                     right: 0,
                     height: headerHeight,
                     child: ColoredBox(
-                      color: AppTheme.surface.withValues(alpha: 0.94),
+                      color: AppTheme.surface,
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppTheme.space8,
+                        ),
                         child: Align(
                           alignment: Alignment.centerLeft,
                           child: Text(
                             group.sector,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: AppTheme.textMuted,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                            ),
+                            style: Theme.of(context).textTheme.labelMedium,
                           ),
                         ),
                       ),
@@ -203,8 +199,7 @@ class _HeatmapTile extends StatelessWidget {
     final metricNumber = metricValue != null && metricValue.isFinite
         ? metricValue
         : null;
-    final isPositive = metricNumber != null && metricNumber > 0;
-    final isNegative = metricNumber != null && metricNumber < 0;
+    final textTheme = Theme.of(context).textTheme;
     final tone = heatmapToneForSignedValue(metricNumber ?? 0);
     final assetLabel = holding.asset.name.trim().isNotEmpty
         ? holding.asset.name.trim()
@@ -232,35 +227,21 @@ class _HeatmapTile extends StatelessWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(border: Border.all(color: tone.border)),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
+              padding: const EdgeInsets.fromLTRB(
+                AppTheme.space8,
+                AppTheme.space8,
+                AppTheme.space4,
+                AppTheme.space8,
+              ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final tiny =
                       constraints.maxWidth < 72 || constraints.maxHeight < 64;
                   final compact =
                       constraints.maxWidth < 124 || constraints.maxHeight < 92;
-                  final percentStyle = TextStyle(
-                    color: isPositive
-                        ? AppTheme.positive
-                        : isNegative
-                        ? AppTheme.negative
-                        : AppTheme.textMuted,
-                    fontWeight: FontWeight.w800,
-                  );
-                  const detailStyle = TextStyle(
-                    color: AppTheme.textMuted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  );
-                  const priceStyle = TextStyle(
-                    color: AppTheme.textMuted,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                  );
-                  const valueStyle = TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                  );
+                  final percentStyle =
+                      (compact ? textTheme.labelMedium : textTheme.bodyLarge)
+                          ?.copyWith(color: tone.color);
 
                   if (tiny) {
                     return Center(
@@ -273,9 +254,7 @@ class _HeatmapTile extends StatelessWidget {
                               assetLabel,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                              ),
+                              style: textTheme.titleMedium,
                             ),
                             Text(percentText, maxLines: 1, style: percentStyle),
                           ],
@@ -296,12 +275,10 @@ class _HeatmapTile extends StatelessWidget {
                                 assetLabel,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                ),
+                                style: textTheme.titleMedium,
                               ),
                             ),
-                            const SizedBox(width: 6),
+                            const SizedBox(width: AppTheme.space8),
                             Flexible(
                               child: FittedBox(
                                 fit: BoxFit.scaleDown,
@@ -310,13 +287,13 @@ class _HeatmapTile extends StatelessWidget {
                                   currentPriceText,
                                   maxLines: 1,
                                   textAlign: TextAlign.right,
-                                  style: detailStyle,
+                                  style: textTheme.bodySmall,
                                 ),
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: AppTheme.space4),
                         Text(
                           percentText,
                           maxLines: 1,
@@ -329,7 +306,10 @@ class _HeatmapTile extends StatelessWidget {
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.centerLeft,
-                            child: Text(holdingValueText),
+                            child: Text(
+                              holdingValueText,
+                              style: textTheme.bodyMedium,
+                            ),
                           ),
                         ),
                       ],
@@ -346,12 +326,10 @@ class _HeatmapTile extends StatelessWidget {
                               assetLabel,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                              ),
+                              style: textTheme.titleMedium,
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: AppTheme.space8),
                           Flexible(
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
@@ -360,18 +338,20 @@ class _HeatmapTile extends StatelessWidget {
                                 currentPriceText,
                                 maxLines: 1,
                                 textAlign: TextAlign.right,
-                                style: priceStyle,
+                                style: textTheme.bodyMedium?.copyWith(
+                                  color: AppTheme.textMuted,
+                                ),
                               ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: AppTheme.space4),
                       Text(
                         percentText,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: percentStyle.copyWith(fontSize: 20),
+                        style: percentStyle,
                       ),
                       const Spacer(),
                       SizedBox(
@@ -379,7 +359,10 @@ class _HeatmapTile extends StatelessWidget {
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
-                          child: Text(holdingValueText, style: valueStyle),
+                          child: Text(
+                            holdingValueText,
+                            style: textTheme.titleMedium,
+                          ),
                         ),
                       ),
                     ],
