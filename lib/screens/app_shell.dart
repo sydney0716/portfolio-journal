@@ -36,8 +36,6 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   var _selectedIndex = 0;
-  var _navigationMode = SettingsNavigationMode.auto;
-  bool? _navigationRailExpandedOverride;
   var _showStatusChip = true;
   var _twoLineCompactHoldings = true;
   late MarketRefreshPreferences _refreshPreferences;
@@ -49,9 +47,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final List<_Destination> _destinations = [
     _Destination(
       label: 'Dashboard',
-      tooltip: 'Dashboard overview',
-      icon: Icons.dashboard_outlined,
-      selectedIcon: Icons.dashboard,
       builder: () => DashboardScreen(
         dataRevision: _marketDataRevision,
         repository: widget.repository,
@@ -60,9 +55,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     ),
     _Destination(
       label: 'Portfolio',
-      tooltip: 'Portfolio holdings',
-      icon: Icons.pie_chart_outline,
-      selectedIcon: Icons.pie_chart,
       builder: () => PortfolioScreen(
         dataRevision: _marketDataRevision,
         repository: widget.repository,
@@ -71,9 +63,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     ),
     _Destination(
       label: 'Transactions',
-      tooltip: 'Manual transaction records',
-      icon: Icons.receipt_long_outlined,
-      selectedIcon: Icons.receipt_long,
       builder: () => TransactionsScreen(
         repository: widget.repository,
         dataRevision: _marketDataRevision,
@@ -82,19 +71,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     ),
     _Destination(
       label: 'Settings',
-      tooltip: 'App settings and status',
-      icon: Icons.settings_outlined,
-      selectedIcon: Icons.settings,
       builder: () => SettingsScreen(
         repository: widget.repository,
-        navigationMode: _navigationMode,
-        onNavigationModeChanged: (value) {
-          setState(() {
-            _navigationMode = value;
-            _navigationRailExpandedOverride = null;
-            _saveDisplayPreferences();
-          });
-        },
         showStatusChip: _showStatusChip,
         onShowStatusChipChanged: (value) {
           setState(() => _showStatusChip = value);
@@ -116,9 +94,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _refreshPreferences = widget.initialRefreshPreferences;
-    _navigationMode = SettingsNavigationMode.values.byName(
-      widget.initialDisplayPreferences.navigationMode,
-    );
     _showStatusChip = widget.initialDisplayPreferences.showStatusChip;
     _twoLineCompactHoldings =
         widget.initialDisplayPreferences.twoLineCompactHoldings;
@@ -151,17 +126,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return LayoutBuilder(
       builder: (context, constraints) {
         final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
-        final useRail = layout.useNavigationRail;
-        final defaultExtendedRail = _extendedRailFor(layout);
-        final extendedRail =
-            layout.width >= 900 &&
-            (_navigationRailExpandedOverride ?? defaultExtendedRail);
-        final railLabelType = _railLabelTypeFor(
-          extendedRail: extendedRail,
-          railExpandedOverride: _navigationRailExpandedOverride,
-        );
-        final railExpanded =
-            extendedRail || _navigationRailExpandedOverride == true;
+        final navigation = [
+          const _NavigationHeader(),
+          for (final (index, destination) in _destinations.indexed)
+            _NavigationItem(
+              key: Key('nav-${destination.label.toLowerCase()}'),
+              label: destination.label,
+              selected: index == _selectedIndex,
+              onPressed: () {
+                if (layout.isCompact) Navigator.of(context).maybePop();
+                setState(() => _selectedIndex = index);
+              },
+            ),
+        ];
         final content = Scaffold(
           appBar: AppBar(
             toolbarHeight: layout.appBarHeight,
@@ -169,38 +146,27 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             actions: _showStatusChip
                 ? [
                     Padding(
-                      padding: const EdgeInsets.only(right: 16),
+                      padding: const EdgeInsets.only(right: AppTheme.space16),
                       child: _ModeChip(
-                        compact: layout.isCompact,
                         storageStatus: widget.repository.effectiveStorageStatus,
                       ),
                     ),
                   ]
                 : null,
           ),
-          drawer: useRail
-              ? null
-              : NavigationDrawer(
-                  selectedIndex: _selectedIndex,
-                  onDestinationSelected: (index) {
-                    Navigator.of(context).maybePop();
-                    setState(() => _selectedIndex = index);
-                  },
+          drawer: layout.isCompact
+              ? NavigationDrawer(
                   children: [
-                    const _DrawerHeader(),
-                    const Divider(height: 1),
-                    const SizedBox(height: 8),
-                    for (final destination in _destinations)
-                      NavigationDrawerDestination(
-                        icon: Icon(destination.icon, semanticLabel: null),
-                        selectedIcon: Icon(
-                          destination.selectedIcon,
-                          semanticLabel: null,
-                        ),
-                        label: Text(destination.label),
+                    Padding(
+                      padding: const EdgeInsets.all(AppTheme.space8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: navigation,
                       ),
+                    ),
                   ],
-                ),
+                )
+              : null,
           body: SafeArea(
             top: false,
             child: IndexedStack(
@@ -212,50 +178,31 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ),
         );
 
-        if (!useRail) {
+        if (layout.isCompact) {
           return content;
         }
 
         return Scaffold(
           body: Row(
             children: [
-              NavigationRail(
-                selectedIndex: _selectedIndex,
-                onDestinationSelected: (index) {
-                  setState(() => _selectedIndex = index);
-                },
-                extended: extendedRail,
-                labelType: extendedRail
-                    ? NavigationRailLabelType.none
-                    : railLabelType,
-                groupAlignment: -1,
-                scrollable: true,
-                leading: _RailHeader(
-                  extended: extendedRail,
-                  expanded: railExpanded,
-                  onToggleExpanded: () {
-                    setState(() {
-                      _navigationRailExpandedOverride = !railExpanded;
-                    });
-                  },
-                ),
-                destinations: [
-                  for (final destination in _destinations)
-                    NavigationRailDestination(
-                      icon: _RailIcon(
-                        icon: destination.icon,
-                        tooltip: destination.tooltip,
-                      ),
-                      selectedIcon: _RailIcon(
-                        icon: destination.selectedIcon,
-                        tooltip: destination.tooltip,
-                        selected: true,
-                      ),
-                      label: Text(destination.label),
+              SizedBox(
+                width: 200,
+                child: ColoredBox(
+                  color: AppTheme.background,
+                  child: SafeArea(
+                    right: false,
+                    child: ListView(
+                      padding: const EdgeInsets.all(AppTheme.space8),
+                      children: navigation,
                     ),
-                ],
+                  ),
+                ),
               ),
-              const VerticalDivider(width: 1),
+              const VerticalDivider(
+                width: 1,
+                thickness: 1,
+                color: AppTheme.border,
+              ),
               Expanded(child: content),
             ],
           ),
@@ -271,7 +218,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       store
           .save(
             DisplayPreferences(
-              navigationMode: _navigationMode.name,
               showStatusChip: _showStatusChip,
               twoLineCompactHoldings: _twoLineCompactHoldings,
             ),
@@ -380,191 +326,92 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (mounted) _scheduleNextAutomaticRefresh();
     }
   }
-
-  bool _extendedRailFor(AdaptiveLayout layout) {
-    return switch (_navigationMode) {
-      SettingsNavigationMode.auto => layout.useExtendedRail,
-      SettingsNavigationMode.icons => false,
-      SettingsNavigationMode.labels => layout.width >= 900,
-    };
-  }
-
-  NavigationRailLabelType _railLabelTypeFor({
-    required bool extendedRail,
-    required bool? railExpandedOverride,
-  }) {
-    if (extendedRail || railExpandedOverride == false) {
-      return NavigationRailLabelType.none;
-    }
-    if (railExpandedOverride == true) return NavigationRailLabelType.all;
-    return switch (_navigationMode) {
-      SettingsNavigationMode.auto => NavigationRailLabelType.selected,
-      SettingsNavigationMode.icons => NavigationRailLabelType.none,
-      SettingsNavigationMode.labels => NavigationRailLabelType.all,
-    };
-  }
 }
 
-class _DrawerHeader extends StatelessWidget {
-  const _DrawerHeader();
+class _NavigationHeader extends StatelessWidget {
+  const _NavigationHeader();
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(24, 22, 20, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.insights, color: AppTheme.accent),
-          SizedBox(height: 12),
-          Text(
-            'Portfolio Journal',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-          ),
-          SizedBox(height: 4),
-          Text(
-            'Portfolio workspace',
-            style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
-          ),
-        ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTheme.space12,
+        vertical: AppTheme.space16,
+      ),
+      child: Text(
+        'Portfolio Journal',
+        style: Theme.of(context).textTheme.titleSmall,
       ),
     );
   }
 }
 
-class _RailHeader extends StatelessWidget {
-  const _RailHeader({
-    required this.extended,
-    required this.expanded,
-    required this.onToggleExpanded,
+class _NavigationItem extends StatelessWidget {
+  const _NavigationItem({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onPressed,
   });
 
-  final bool extended;
-  final bool expanded;
-  final VoidCallback onToggleExpanded;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!extended) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(0, 18, 0, 18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.insights, color: AppTheme.accent),
-            const SizedBox(height: 10),
-            _RailFoldButton(expanded: expanded, onPressed: onToggleExpanded),
-          ],
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 18, 6, 18),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.insights, color: AppTheme.accent),
-          const SizedBox(width: 12),
-          const SizedBox(
-            width: 102,
-            child: Text(
-              'Portfolio Journal',
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontWeight: FontWeight.w800),
-            ),
-          ),
-          const SizedBox(width: 4),
-          _RailFoldButton(expanded: expanded, onPressed: onToggleExpanded),
-        ],
-      ),
-    );
-  }
-}
-
-class _RailFoldButton extends StatelessWidget {
-  const _RailFoldButton({required this.expanded, required this.onPressed});
-
-  final bool expanded;
+  final String label;
+  final bool selected;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      tooltip: expanded ? 'Fold navigation menu' : 'Unfold navigation menu',
-      icon: Icon(
-        expanded
-            ? Icons.keyboard_double_arrow_left
-            : Icons.keyboard_double_arrow_right,
-        size: 18,
-      ),
-      onPressed: onPressed,
+    const borderRadius = BorderRadius.all(
+      Radius.circular(AppTheme.radiusSmall),
     );
-  }
-}
-
-class _RailIcon extends StatelessWidget {
-  const _RailIcon({
-    required this.icon,
-    required this.tooltip,
-    this.selected = false,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Icon(
-        icon,
-        color: selected ? AppTheme.accent : null,
-        semanticLabel: tooltip,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? AppTheme.surfaceAlt : Colors.transparent,
+        borderRadius: borderRadius,
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: borderRadius,
+          hoverColor: selected ? Colors.transparent : AppTheme.surfaceHover,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTheme.space12,
+              vertical: AppTheme.space16,
+            ),
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                color: selected ? AppTheme.text : AppTheme.textMuted,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
 class _ModeChip extends StatelessWidget {
-  const _ModeChip({required this.compact, required this.storageStatus});
+  const _ModeChip({required this.storageStatus});
 
-  final bool compact;
   final RepositoryStorageStatus storageStatus;
 
   @override
   Widget build(BuildContext context) {
     return Tooltip(
       message: storageStatus.label,
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: compact ? 8 : 10,
-          vertical: 6,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              storageStatus.isReadOnlyCache
-                  ? Icons.cloud_off_outlined
-                  : storageStatus.isServerBacked
-                  ? Icons.cloud_done_outlined
-                  : Icons.storage_outlined,
-              size: 14,
-            ),
-            if (!compact) ...[
-              const SizedBox(width: 6),
-              Text(
-                storageStatus.isReadOnlyCache
-                    ? 'Offline cache'
-                    : storageStatus.isServerBacked
-                    ? 'Server'
-                    : 'Local',
-                style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
-              ),
-            ],
-          ],
+      child: Center(
+        widthFactor: 1,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppTheme.space8),
+          child: Text(
+            storageStatus.isReadOnlyCache
+                ? 'Offline cache'
+                : storageStatus.isServerBacked
+                ? 'Server'
+                : 'Local',
+            style: Theme.of(context).textTheme.labelMedium,
+          ),
         ),
       ),
     );
@@ -572,17 +419,8 @@ class _ModeChip extends StatelessWidget {
 }
 
 class _Destination {
-  const _Destination({
-    required this.label,
-    required this.tooltip,
-    required this.icon,
-    required this.selectedIcon,
-    required this.builder,
-  });
+  const _Destination({required this.label, required this.builder});
 
   final String label;
-  final String tooltip;
-  final IconData icon;
-  final IconData selectedIcon;
   final Widget Function() builder;
 }

@@ -9,7 +9,6 @@ class AdaptiveLayout {
 
   static const wideMinWidth = 700.0;
   static const desktopMinWidth = 1100.0;
-  static const extendedRailMinWidth = 1180.0;
 
   final double width;
   final AppSizeClass sizeClass;
@@ -30,8 +29,6 @@ class AdaptiveLayout {
   bool get isCompact => sizeClass == AppSizeClass.compact;
   bool get isWide => sizeClass == AppSizeClass.wide;
   bool get isDesktop => sizeClass == AppSizeClass.desktop;
-  bool get useNavigationRail => !isCompact;
-  bool get useExtendedRail => isDesktop && width >= extendedRailMinWidth;
 
   EdgeInsets get screenPadding {
     return switch (sizeClass) {

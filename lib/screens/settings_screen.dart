@@ -7,22 +7,10 @@ import '../utils/adaptive_layout.dart';
 import '../widgets/freshness_status.dart';
 import '../widgets/section_panel.dart';
 
-enum SettingsNavigationMode {
-  auto('Auto'),
-  icons('Icons'),
-  labels('Labels');
-
-  const SettingsNavigationMode(this.label);
-
-  final String label;
-}
-
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     required this.repository,
-    required this.navigationMode,
-    required this.onNavigationModeChanged,
     required this.showStatusChip,
     required this.onShowStatusChipChanged,
     required this.twoLineCompactHoldings,
@@ -33,8 +21,6 @@ class SettingsScreen extends StatefulWidget {
   });
 
   final InvestmentRepository repository;
-  final SettingsNavigationMode navigationMode;
-  final ValueChanged<SettingsNavigationMode> onNavigationModeChanged;
   final bool showStatusChip;
   final ValueChanged<bool> onShowStatusChipChanged;
   final bool twoLineCompactHoldings;
@@ -176,24 +162,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: 'Display',
                 child: _SettingsList(
                   children: [
-                    _SettingsTile(
-                      icon: Icons.view_sidebar_outlined,
-                      label: 'Navigation labels',
-                      control: SegmentedButton<SettingsNavigationMode>(
-                        showSelectedIcon: false,
-                        segments: [
-                          for (final mode in SettingsNavigationMode.values)
-                            ButtonSegment<SettingsNavigationMode>(
-                              value: mode,
-                              label: Text(mode.label),
-                            ),
-                        ],
-                        selected: {widget.navigationMode},
-                        onSelectionChanged: (selected) {
-                          widget.onNavigationModeChanged(selected.single);
-                        },
-                      ),
-                    ),
                     _SwitchSettingsTile(
                       icon: Icons.storage_outlined,
                       label: 'Status chip',

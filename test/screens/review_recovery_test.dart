@@ -40,9 +40,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('P/L'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Portfolio holdings'));
+      await tester.tap(find.byKey(const Key('nav-portfolio')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Dashboard overview'));
+      await tester.tap(find.byKey(const Key('nav-dashboard')));
       await tester.pumpAndSettle();
       expect(
         tester
@@ -284,7 +284,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(shell(const ValueKey(1)));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('App settings and status'));
+    await tester.tap(find.byKey(const Key('nav-settings')));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(Switch).first);
     await tester.pumpAndSettle();

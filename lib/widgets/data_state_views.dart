@@ -26,28 +26,13 @@ class DataLoadErrorView extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.error_outline, color: AppTheme.negative),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Your saved data has not been changed. Check the connection or storage and try again.',
-                            style: const TextStyle(color: AppTheme.textMuted),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                Text(title, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: AppTheme.space8),
+                Text(
+                  'Your saved data has not been changed. Check the connection or storage and try again.',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(color: AppTheme.textMuted),
                 ),
                 if (error != null)
                   ExpansionTile(
@@ -55,11 +40,7 @@ class DataLoadErrorView extends StatelessWidget {
                     children: [SelectableText(error.toString())],
                   ),
                 const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Retry'),
-                ),
+                FilledButton(onPressed: onRetry, child: const Text('Retry')),
               ],
             ),
           ),

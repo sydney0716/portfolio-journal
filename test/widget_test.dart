@@ -11,42 +11,24 @@ void main() {
   testWidgets('investment app opens dashboard', (WidgetTester tester) async {
     await _pumpInvestmentApp(tester);
 
-    expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.text('Dashboard'), findsWidgets);
     expect(find.text('Local'), findsOneWidget);
 
-    final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
-    expect(
-      rail.destinations
-          .map((destination) => (destination.label as Text).data)
-          .toList(),
-      ['Dashboard', 'Portfolio', 'Transactions', 'Settings'],
-    );
-  });
-
-  testWidgets('desktop shell can fold and unfold the navigation rail', (
-    WidgetTester tester,
-  ) async {
-    await _pumpInvestmentApp(tester);
-
-    var rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
-    expect(rail.extended, isFalse);
-    expect(find.byTooltip('Unfold navigation menu'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Unfold navigation menu'));
-    await tester.pumpAndSettle();
-
-    rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
-    expect(rail.extended, isTrue);
-    expect(find.byTooltip('Fold navigation menu'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Fold navigation menu'));
-    await tester.pumpAndSettle();
-
-    rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
-    expect(rail.extended, isFalse);
-    expect(rail.labelType, NavigationRailLabelType.none);
-    expect(find.byTooltip('Unfold navigation menu'), findsOneWidget);
+    expect(find.text('Portfolio Journal'), findsOneWidget);
+    for (final label in [
+      'Dashboard',
+      'Portfolio',
+      'Transactions',
+      'Settings',
+    ]) {
+      expect(
+        find.descendant(
+          of: find.byKey(Key('nav-${label.toLowerCase()}')),
+          matching: find.text(label),
+        ),
+        findsOneWidget,
+      );
+    }
   });
 
   testWidgets('compact shell opens settings from the drawer', (
@@ -54,14 +36,14 @@ void main() {
   ) async {
     await _pumpInvestmentApp(tester, size: const Size(390, 820));
 
-    expect(find.byType(NavigationRail), findsNothing);
+    expect(find.byKey(const Key('nav-dashboard')), findsNothing);
 
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Portfolio workspace'), findsOneWidget);
+    expect(find.text('Portfolio Journal'), findsOneWidget);
 
-    await tester.tap(find.text('Settings').last);
+    await tester.tap(find.byKey(const Key('nav-settings')));
     await tester.pumpAndSettle();
 
     expect(find.text('Settings'), findsWidgets);
@@ -71,20 +53,19 @@ void main() {
     expect(find.text('Crypto refresh'), findsOneWidget);
     expect(find.text('Stocks & ETFs refresh'), findsOneWidget);
     expect(find.text('FX refresh'), findsOneWidget);
-    expect(find.text('Navigation labels'), findsOneWidget);
+    expect(find.text('Navigation labels'), findsNothing);
     expect(find.text('Status chip'), findsOneWidget);
     expect(find.text('Compact holdings rows'), findsOneWidget);
   });
 
-  testWidgets('medium shell exposes rail tooltips and navigation', (
+  testWidgets('medium shell opens portfolio from the sidebar', (
     WidgetTester tester,
   ) async {
     await _pumpInvestmentApp(tester, size: const Size(900, 820));
 
-    expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.byTooltip('Portfolio holdings'), findsOneWidget);
+    expect(find.byKey(const Key('nav-portfolio')), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Portfolio holdings'));
+    await tester.tap(find.byKey(const Key('nav-portfolio')));
     await tester.pumpAndSettle();
 
     expect(find.text('Portfolio'), findsWidgets);
@@ -97,10 +78,10 @@ void main() {
   ) async {
     await _pumpInvestmentApp(tester, size: const Size(1100, 820));
 
-    expect(find.byTooltip('Dashboard overview'), findsOneWidget);
-    expect(find.byTooltip('Portfolio holdings'), findsOneWidget);
-    expect(find.byTooltip('Manual transaction records'), findsOneWidget);
-    expect(find.byTooltip('App settings and status'), findsOneWidget);
+    expect(find.byKey(const Key('nav-dashboard')), findsOneWidget);
+    expect(find.byKey(const Key('nav-portfolio')), findsOneWidget);
+    expect(find.byKey(const Key('nav-transactions')), findsOneWidget);
+    expect(find.byKey(const Key('nav-settings')), findsOneWidget);
   });
 
   testWidgets('automatic refresh requests only due market categories', (

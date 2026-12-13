@@ -89,8 +89,14 @@ Rules:
 
 ## Components
 
-- **Navigation rail:** same color as the background, separated by a hairline.
-  Selected item uses a `surfaceAlt` indicator and `text` color, not accent.
+- **Icons:** only for icon-only controls whose meaning is conventional
+  (refresh, close, paging and expand chevrons, date picker, note). No
+  decorative icons: none beside titles, labels, settings rows, empty states,
+  status chips, or inside text buttons. No logo glyph.
+- **Navigation (macOS):** a text-only sidebar, always expanded, on the
+  background color and separated by a hairline. The selected item uses a
+  `surfaceAlt` indicator and `text` color, not accent. Compact layouts
+  use a drawer with the same text items.
 - **Sections:** a title row plus content. Add a panel surface only when the
   content must read as one object (a chart, a form).
 - **Tables:** muted `labelMedium` headers, `bodyMedium` values, numbers

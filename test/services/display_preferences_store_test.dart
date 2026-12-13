@@ -14,19 +14,24 @@ void main() {
       final file = File('${directory.path}/display.json');
       final store = JsonDisplayPreferencesStore(file);
       expect((await store.load()).showStatusChip, isTrue);
+      await file.writeAsString(
+        '{"navigationMode":"labels","showStatusChip":false,"twoLineCompactHoldings":false}',
+      );
+      final legacy = await store.load();
+      expect(legacy.showStatusChip, isFalse);
+      expect(legacy.twoLineCompactHoldings, isFalse);
       await store.save(
         const DisplayPreferences(
-          navigationMode: 'labels',
           showStatusChip: false,
           twoLineCompactHoldings: false,
         ),
       );
       final restored = await JsonDisplayPreferencesStore(file).load();
-      expect(restored.navigationMode, 'labels');
       expect(restored.showStatusChip, isFalse);
       expect(restored.twoLineCompactHoldings, isFalse);
+      expect(await file.readAsString(), isNot(contains('"navigationMode"')));
       await file.writeAsString('{damaged');
-      expect((await store.load()).navigationMode, 'auto');
+      expect((await store.load()).showStatusChip, isTrue);
     },
   );
 }

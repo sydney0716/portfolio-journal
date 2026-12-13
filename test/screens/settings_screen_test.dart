@@ -18,8 +18,6 @@ void main() {
         home: Scaffold(
           body: SettingsScreen(
             repository: repository,
-            navigationMode: SettingsNavigationMode.auto,
-            onNavigationModeChanged: (_) {},
             showStatusChip: true,
             onShowStatusChipChanged: (_) {},
             twoLineCompactHoldings: true,
@@ -54,8 +52,6 @@ void main() {
         home: Scaffold(
           body: SettingsScreen(
             repository: MockInvestmentRepository.seeded(),
-            navigationMode: SettingsNavigationMode.auto,
-            onNavigationModeChanged: (_) {},
             showStatusChip: true,
             onShowStatusChipChanged: (_) {},
             twoLineCompactHoldings: true,

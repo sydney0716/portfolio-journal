@@ -182,7 +182,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ],
                     child: data.snapshot.holdings.isEmpty
                         ? const _PanelEmptyState(
-                            icon: Icons.grid_view_outlined,
                             title: 'No positions to map',
                             message:
                                 'Record buy transactions to compare position sizes.',
@@ -494,18 +493,9 @@ class _EmptyPortfolioState extends StatelessWidget {
   Widget build(BuildContext context) {
     return SectionPanel(
       title: 'No portfolio data yet',
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.inventory_2_outlined, color: AppTheme.textMuted),
-          const SizedBox(width: AppTheme.space12),
-          Expanded(
-            child: Text(
-              'Record buy transactions to populate the dashboard.',
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-          ),
-        ],
+      child: Text(
+        'Record buy transactions to populate the dashboard.',
+        style: Theme.of(context).textTheme.bodyMedium,
       ),
     );
   }
@@ -572,13 +562,8 @@ class _DashboardLoadingState extends StatelessWidget {
 }
 
 class _PanelEmptyState extends StatelessWidget {
-  const _PanelEmptyState({
-    required this.icon,
-    required this.title,
-    required this.message,
-  });
+  const _PanelEmptyState({required this.title, required this.message});
 
-  final IconData icon;
   final String title;
   final String message;
 
@@ -587,21 +572,12 @@ class _PanelEmptyState extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppTheme.space8),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: AppTheme.textMuted),
-          const SizedBox(width: AppTheme.space12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: textTheme.titleMedium),
-                const SizedBox(height: AppTheme.space4),
-                Text(message, style: textTheme.bodySmall),
-              ],
-            ),
-          ),
+          Text(title, style: textTheme.titleMedium),
+          const SizedBox(height: AppTheme.space4),
+          Text(message, style: textTheme.bodySmall),
         ],
       ),
     );
