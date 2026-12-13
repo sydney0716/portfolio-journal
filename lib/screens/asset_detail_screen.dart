@@ -248,12 +248,11 @@ class _AssetDetailContent extends StatelessWidget {
                     data: data,
                     gap: layout.sectionGap,
                   ),
-                  if (data.position != null)
-                    SizedBox(height: layout.sectionGap),
+                  SizedBox(height: layout.sectionGap),
                   SectionPanel(
                     title: 'Recent transactions',
                     actions: [
-                      TextButton.icon(
+                      TextButton(
                         key: const Key('asset-view-all-transactions'),
                         onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
@@ -270,8 +269,7 @@ class _AssetDetailContent extends StatelessWidget {
                             ),
                           ),
                         ),
-                        icon: const Icon(Icons.receipt_long_outlined),
-                        label: const Text('View all transactions'),
+                        child: const Text('View all transactions'),
                       ),
                     ],
                     child: data.transactions.isEmpty
@@ -301,6 +299,7 @@ class _AssetHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     final titleBlock = Semantics(
       header: true,
       child: Column(
@@ -309,25 +308,20 @@ class _AssetHeader extends StatelessWidget {
           Text(
             name,
             key: const Key('asset-detail-header-name'),
-            style: Theme.of(context).textTheme.headlineMedium,
+            style: textTheme.headlineMedium,
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: AppTheme.space4),
           Text(
             asset.ticker,
-            style: const TextStyle(
-              color: AppTheme.textMuted,
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-            ),
+            style: textTheme.bodyLarge?.copyWith(color: AppTheme.textMuted),
           ),
         ],
       ),
     );
-    final settingsButton = OutlinedButton.icon(
+    final settingsButton = OutlinedButton(
       key: const Key('asset-edit-profile'),
       onPressed: onOpenSettings,
-      icon: const Icon(Icons.tune_outlined),
-      label: const Text('Asset settings'),
+      child: const Text('Asset settings'),
     );
 
     return LayoutBuilder(
@@ -335,14 +329,18 @@ class _AssetHeader extends StatelessWidget {
         if (constraints.maxWidth < 560) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [titleBlock, const SizedBox(height: 14), settingsButton],
+            children: [
+              titleBlock,
+              const SizedBox(height: AppTheme.space16),
+              settingsButton,
+            ],
           );
         }
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(child: titleBlock),
-            const SizedBox(width: 16),
+            const SizedBox(width: AppTheme.space16),
             settingsButton,
           ],
         );
@@ -387,7 +385,7 @@ class _AssetOverviewRow extends StatelessWidget {
               children: [
                 Expanded(flex: 3, child: chart),
                 SizedBox(width: gap),
-                SizedBox(width: 320, child: position),
+                Expanded(flex: 2, child: position),
               ],
             ),
           );
@@ -473,7 +471,7 @@ class _AssetPriceHistoryPanelState extends State<_AssetPriceHistoryPanel> {
               range: _range,
               onSelectionChanged: _selectRange,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppTheme.space12),
             FutureBuilder<AssetPriceHistory>(
               future: _future,
               builder: (context, snapshot) {
@@ -482,7 +480,6 @@ class _AssetPriceHistoryPanelState extends State<_AssetPriceHistoryPanel> {
                     key: const Key('asset-price-history-error'),
                     asset: widget.asset,
                     height: height,
-                    icon: Icons.error_outline,
                     title: 'Price history could not be loaded',
                     message:
                         'Check the connection and try loading this range again.',
@@ -499,7 +496,6 @@ class _AssetPriceHistoryPanelState extends State<_AssetPriceHistoryPanel> {
                     key: const Key('asset-price-history-loading'),
                     asset: widget.asset,
                     height: height,
-                    icon: Icons.show_chart_outlined,
                     title: 'Loading price history',
                     message:
                         'Fetching daily candles from the market data server.',
@@ -514,7 +510,6 @@ class _AssetPriceHistoryPanelState extends State<_AssetPriceHistoryPanel> {
                     key: const Key('asset-price-history-placeholder'),
                     asset: widget.asset,
                     height: height,
-                    icon: Icons.show_chart_outlined,
                     title: 'Price history unavailable',
                     message:
                         history.freshness.message ??
@@ -527,7 +522,6 @@ class _AssetPriceHistoryPanelState extends State<_AssetPriceHistoryPanel> {
                     key: const Key('asset-price-history-placeholder'),
                     asset: widget.asset,
                     height: height,
-                    icon: Icons.show_chart_outlined,
                     title: 'No candle data returned',
                     message:
                         history.freshness.message ??
@@ -571,12 +565,6 @@ class _HistoryRangeSelector extends StatelessWidget {
       selected: {range},
       onSelectionChanged: onSelectionChanged,
       showSelectedIcon: false,
-      style: ButtonStyle(
-        visualDensity: VisualDensity.compact,
-        textStyle: WidgetStateProperty.all(
-          const TextStyle(fontWeight: FontWeight.w800),
-        ),
-      ),
     );
   }
 }
@@ -586,7 +574,6 @@ class _HistoryMessagePanel extends StatelessWidget {
     super.key,
     required this.asset,
     required this.height,
-    required this.icon,
     required this.title,
     required this.message,
     this.progress = false,
@@ -596,7 +583,6 @@ class _HistoryMessagePanel extends StatelessWidget {
 
   final Asset asset;
   final double height;
-  final IconData icon;
   final String title;
   final String message;
   final bool progress;
@@ -605,69 +591,70 @@ class _HistoryMessagePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return Semantics(
       label: '$title for ${asset.ticker}. $message',
       child: Container(
-        height: height,
+        constraints: BoxConstraints(minHeight: height),
         width: double.infinity,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           color: AppTheme.surface,
           border: Border.all(color: AppTheme.border),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppTheme.radius),
         ),
         child: Stack(
+          fit: StackFit.passthrough,
           children: [
             const Positioned.fill(child: AssetPriceHistoryPlaceholderGrid()),
-            Positioned(
-              left: 16,
-              top: 14,
-              child: Text(
-                '${asset.ticker} price history',
-                style: const TextStyle(
-                  color: AppTheme.textMuted,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
+            Padding(
+              padding: const EdgeInsets.all(AppTheme.space16),
+              child: IntrinsicHeight(
                 child: Column(
-                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (progress)
-                      const SizedBox(
-                        width: 28,
-                        height: 28,
-                        child: CircularProgressIndicator(strokeWidth: 2.4),
-                      )
-                    else
-                      Icon(icon, color: AppTheme.textMuted, size: 34),
-                    const SizedBox(height: 12),
                     Text(
-                      title,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
+                      '${asset.ticker} price history',
+                      style: textTheme.labelMedium,
+                    ),
+                    const SizedBox(height: AppTheme.space16),
+                    Expanded(
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (progress) ...[
+                              const SizedBox.square(
+                                dimension: AppTheme.space24,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.4,
+                                ),
+                              ),
+                              const SizedBox(height: AppTheme.space12),
+                            ],
+                            Text(
+                              title,
+                              textAlign: TextAlign.center,
+                              style: textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: AppTheme.space8),
+                            Text(
+                              message,
+                              textAlign: TextAlign.center,
+                              style: textTheme.labelMedium,
+                            ),
+                            if (action != null) ...[
+                              const SizedBox(height: AppTheme.space12),
+                              action!,
+                            ],
+                            if (footer != null) ...[
+                              const SizedBox(height: AppTheme.space12),
+                              footer!,
+                            ],
+                          ],
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      message,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    if (action != null) ...[
-                      const SizedBox(height: 14),
-                      action!,
-                    ],
-                    if (footer != null) ...[
-                      const SizedBox(height: 14),
-                      footer!,
-                    ],
                   ],
                 ),
               ),
@@ -686,52 +673,39 @@ class _PositionSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gainLossColor = holding.gainLoss >= 0
-        ? AppTheme.positive
-        : AppTheme.negative;
+    final gainLossPercent = holding.gainLossPercent;
     final gainLoss = formatCurrency(
       holding.gainLoss,
       currency: holding.asset.currency,
     );
     final signedGainLoss = holding.gainLoss > 0 ? '+$gainLoss' : gainLoss;
 
-    return DecoratedBox(
+    return Wrap(
       key: const Key('asset-current-position-summary'),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        border: Border.all(color: AppTheme.border),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _PositionSummaryValue(
-              label: 'Market value',
-              value: formatCurrency(
-                holding.marketValue,
-                currency: holding.asset.currency,
-              ),
-              valueKey: const Key('asset-position-market-value'),
-            ),
-            const Divider(height: 28, color: AppTheme.border),
-            _PositionSummaryValue(
-              label: 'Unrealized P&L',
-              value: signedGainLoss,
-              valueColor: gainLossColor,
-              valueKey: const Key('asset-position-unrealized-pnl'),
-            ),
-            const Divider(height: 28, color: AppTheme.border),
-            _PositionSummaryValue(
-              label: 'Unrealized P&L %',
-              value: formatSignedPercent(holding.gainLossPercent),
-              valueColor: gainLossColor,
-              valueKey: const Key('asset-position-unrealized-pnl-percent'),
-            ),
-          ],
+      spacing: AppTheme.space32,
+      runSpacing: AppTheme.space16,
+      children: [
+        _PositionSummaryValue(
+          label: 'Market value',
+          value: formatCurrency(
+            holding.marketValue,
+            currency: holding.asset.currency,
+          ),
+          valueKey: const Key('asset-position-market-value'),
         ),
-      ),
+        _PositionSummaryValue(
+          label: 'Unrealized P&L',
+          value: signedGainLoss,
+          valueColor: AppTheme.changeColor(holding.gainLoss),
+          valueKey: const Key('asset-position-unrealized-pnl'),
+        ),
+        _PositionSummaryValue(
+          label: 'Unrealized P&L %',
+          value: formatSignedPercent(gainLossPercent),
+          valueColor: AppTheme.changeColor(gainLossPercent),
+          valueKey: const Key('asset-position-unrealized-pnl-percent'),
+        ),
+      ],
     );
   }
 }
@@ -751,22 +725,19 @@ class _PositionSummaryValue extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(height: 8),
+        Text(label, style: textTheme.labelMedium),
+        const SizedBox(height: AppTheme.space8),
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
           child: Text(
             value,
             key: valueKey,
-            style: TextStyle(
-              color: valueColor,
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-            ),
+            style: textTheme.titleLarge?.copyWith(color: valueColor),
           ),
         ),
       ],
@@ -780,7 +751,6 @@ class _NoCurrentPosition extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const _DetailEmptyState(
-      icon: Icons.inventory_2_outlined,
       title: 'No current position',
       message:
           'This asset is not currently held. Its recorded transaction history remains available below.',
@@ -794,7 +764,6 @@ class _NoRecentTransactions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const _DetailEmptyState(
-      icon: Icons.receipt_long_outlined,
       title: 'No transactions for this asset',
       message: 'Ledger entries for this ticker will appear here.',
     );
@@ -802,49 +771,24 @@ class _NoRecentTransactions extends StatelessWidget {
 }
 
 class _DetailEmptyState extends StatelessWidget {
-  const _DetailEmptyState({
-    required this.icon,
-    required this.title,
-    required this.message,
-  });
+  const _DetailEmptyState({required this.title, required this.message});
 
-  final IconData icon;
   final String title;
   final String message;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        border: Border.all(color: AppTheme.border),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: AppTheme.textMuted),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  message,
-                  style: const TextStyle(color: AppTheme.textMuted),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: textTheme.titleMedium),
+        const SizedBox(height: AppTheme.space4),
+        Text(
+          message,
+          style: textTheme.bodyMedium?.copyWith(color: AppTheme.textMuted),
+        ),
+      ],
     );
   }
 }
@@ -856,20 +800,14 @@ class _RecentTransactions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(color: AppTheme.border),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        children: [
-          for (var index = 0; index < transactions.length; index++) ...[
-            _RecentTransactionRow(transaction: transactions[index]),
-            if (index < transactions.length - 1)
-              const Divider(height: 1, color: AppTheme.border),
-          ],
+    return Column(
+      children: [
+        for (var index = 0; index < transactions.length; index++) ...[
+          _RecentTransactionRow(transaction: transactions[index]),
+          if (index < transactions.length - 1)
+            const Divider(height: 1, thickness: 1, color: AppTheme.border),
         ],
-      ),
+      ],
     );
   }
 }
@@ -881,6 +819,7 @@ class _RecentTransactionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     final amount = formatCurrency(
       transaction.grossAmount,
       currency: transaction.asset.currency,
@@ -896,50 +835,31 @@ class _RecentTransactionRow extends StatelessWidget {
           '${transaction.typeLabel}, ${formatDate(transaction.date)}, $details',
       child: Padding(
         key: Key('asset-transaction-${transaction.id}'),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.symmetric(vertical: AppTheme.space12),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: AppTheme.surfaceAlt,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                transaction.typeLabel,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
+            Text(transaction.typeLabel, style: textTheme.labelMedium),
+            const SizedBox(width: AppTheme.space12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    details,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
+                  Text(details, style: textTheme.bodyMedium),
                   if (memo.isNotEmpty) ...[
-                    const SizedBox(height: 4),
+                    const SizedBox(height: AppTheme.space4),
                     Text(
                       memo,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: AppTheme.textMuted),
+                      style: textTheme.bodySmall,
                     ),
                   ],
                 ],
               ),
             ),
-            const SizedBox(width: 12),
-            Text(
-              formatDate(transaction.date),
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
-            ),
+            const SizedBox(width: AppTheme.space12),
+            Text(formatDate(transaction.date), style: textTheme.labelMedium),
           ],
         ),
       ),

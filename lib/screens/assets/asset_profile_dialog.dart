@@ -15,23 +15,21 @@ class _ProfileValue extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     return SizedBox(
       width: 240,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: Theme.of(context).textTheme.labelMedium),
-          const SizedBox(height: 5),
+          Text(label, style: textTheme.labelMedium),
+          const SizedBox(height: AppTheme.space4),
           Text(
             value.trim().isEmpty ? '—' : value,
             key: valueKey,
-            style: const TextStyle(fontWeight: FontWeight.w700),
+            style: textTheme.titleSmall,
           ),
           if (usesCatalog)
-            const Text(
-              'From asset catalog',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
-            ),
+            Text('From asset catalog', style: textTheme.labelSmall),
         ],
       ),
     );
@@ -139,6 +137,7 @@ class _AssetProfileDialogState extends State<_AssetProfileDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
     final dialogWidth = MediaQuery.sizeOf(context).width < 560
         ? double.maxFinite
         : 520.0;
@@ -160,26 +159,23 @@ class _AssetProfileDialogState extends State<_AssetProfileDialog> {
                     Text(
                       _saveError!,
                       key: const Key('profile-save-error'),
-                      style: const TextStyle(color: AppTheme.negative),
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: AppTheme.negative,
+                      ),
                     ),
-                  Container(
+                  SizedBox(
                     width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppTheme.surfaceAlt,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
                     child: Text(
                       '${widget.asset.ticker} · ${widget.asset.displayType} · '
                       '${widget.asset.market} · ${widget.asset.currency}\n'
                       'Ticker, type, market, currency, and accounting data are read-only.',
-                      style: const TextStyle(color: AppTheme.textMuted),
+                      style: textTheme.bodySmall,
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: AppTheme.space16),
                   Wrap(
-                    spacing: 20,
-                    runSpacing: 12,
+                    spacing: AppTheme.space16,
+                    runSpacing: AppTheme.space12,
                     children: [
                       _ProfileValue(
                         label: 'Display name',
@@ -196,24 +192,13 @@ class _AssetProfileDialogState extends State<_AssetProfileDialog> {
                     ],
                   ),
                   if (widget.isReadOnly) ...[
-                    const SizedBox(height: 16),
-                    const Row(
-                      children: [
-                        Icon(
-                          Icons.cloud_off_outlined,
-                          color: AppTheme.textMuted,
-                        ),
-                        SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Connect to the portfolio server before editing this asset profile.',
-                            style: TextStyle(color: AppTheme.textMuted),
-                          ),
-                        ),
-                      ],
+                    const SizedBox(height: AppTheme.space16),
+                    Text(
+                      'Connect to the portfolio server before editing this asset profile.',
+                      style: textTheme.bodySmall,
                     ),
                   ],
-                  const SizedBox(height: 16),
+                  const SizedBox(height: AppTheme.space16),
                   TextFormField(
                     key: const Key('asset-name-override'),
                     controller: _nameController,
@@ -227,7 +212,7 @@ class _AssetProfileDialogState extends State<_AssetProfileDialog> {
                     validator: (value) =>
                         _validateOverride(value, AssetProfile.maxNameLength),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: AppTheme.space8),
                   TextFormField(
                     key: const Key('asset-sector-override'),
                     controller: _sectorController,
@@ -241,7 +226,7 @@ class _AssetProfileDialogState extends State<_AssetProfileDialog> {
                     validator: (value) =>
                         _validateOverride(value, AssetProfile.maxSectorLength),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: AppTheme.space8),
                   TextFormField(
                     key: const Key('asset-profile-memo'),
                     controller: _memoController,
@@ -263,7 +248,7 @@ class _AssetProfileDialogState extends State<_AssetProfileDialog> {
                   ),
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
+                    child: TextButton(
                       key: const Key('asset-profile-reset-overrides'),
                       onPressed: widget.isReadOnly
                           ? null
@@ -271,8 +256,7 @@ class _AssetProfileDialogState extends State<_AssetProfileDialog> {
                               _nameController.clear();
                               _sectorController.clear();
                             },
-                      icon: const Icon(Icons.restart_alt),
-                      label: const Text('Reset overrides to catalog'),
+                      child: const Text('Reset overrides to catalog'),
                     ),
                   ),
                 ],

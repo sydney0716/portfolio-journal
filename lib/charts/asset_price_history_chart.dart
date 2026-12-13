@@ -32,7 +32,7 @@ class AssetPriceHistoryChart extends StatelessWidget {
             decoration: BoxDecoration(
               color: AppTheme.surface,
               border: Border.all(color: AppTheme.border),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(AppTheme.radius),
             ),
             child: CustomPaint(
               painter: _CandlestickChartPainter(history: history),
@@ -41,7 +41,7 @@ class AssetPriceHistoryChart extends StatelessWidget {
         ),
         if (history.freshness.isProblem ||
             history.failedSymbols.isNotEmpty) ...[
-          const SizedBox(height: 10),
+          const SizedBox(height: AppTheme.space8),
           AssetPriceHistoryMetadata(history: history),
         ],
       ],
@@ -68,10 +68,12 @@ class AssetPriceHistoryMetadata extends StatelessWidget {
     if (!history.freshness.isProblem && history.failedSymbols.isEmpty) {
       return const SizedBox.shrink();
     }
-    return const Text(
+    return Text(
       'Stale',
-      key: Key('asset-history-freshness'),
-      style: TextStyle(color: AppTheme.amber, fontSize: 12),
+      key: const Key('asset-history-freshness'),
+      style: Theme.of(
+        context,
+      ).textTheme.labelSmall?.copyWith(color: AppTheme.amber),
     );
   }
 }
@@ -86,10 +88,13 @@ class _CandlestickChartPainter extends CustomPainter {
     const axisWidth = 70.0;
     const bottomAxisHeight = 30.0;
     final chart = Rect.fromLTWH(
-      12,
-      12,
-      math.max(40, size.width - axisWidth - 18),
-      math.max(40, size.height - bottomAxisHeight - 20),
+      AppTheme.space12,
+      AppTheme.space12,
+      math.max(40, size.width - axisWidth - AppTheme.space16),
+      math.max(
+        40,
+        size.height - bottomAxisHeight - AppTheme.space12 - AppTheme.space8,
+      ),
     );
     final gridPaint = Paint()
       ..color = AppTheme.border.withValues(alpha: 0.45)
@@ -129,9 +134,7 @@ class _CandlestickChartPainter extends CustomPainter {
       _paintChartText(
         canvas,
         formatCurrency(price, currency: history.currency),
-        Offset(chart.right + 8, y - 8),
-        AppTheme.textMuted,
-        11,
+        Offset(chart.right + AppTheme.space8, y - AppTheme.space8),
       );
     }
 
@@ -182,10 +185,8 @@ class _CandlestickChartPainter extends CustomPainter {
         _shortDate(candle.time),
         Offset(
           (x - 28).clamp(chart.left, chart.right - 56).toDouble(),
-          chart.bottom + 9,
+          chart.bottom + AppTheme.space8,
         ),
-        AppTheme.textMuted,
-        11,
       );
     }
   }
@@ -205,7 +206,7 @@ class _HistoryGrid extends CustomPainter {
       ..color = AppTheme.border.withValues(alpha: 0.45)
       ..strokeWidth = 1;
     final guidePaint = Paint()
-      ..color = AppTheme.accent.withValues(alpha: 0.28)
+      ..color = AppTheme.borderStrong
       ..strokeWidth = 1.2;
 
     for (var column = 1; column < 5; column++) {
@@ -230,18 +231,9 @@ class _HistoryGrid extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-void _paintChartText(
-  Canvas canvas,
-  String text,
-  Offset offset,
-  Color color,
-  double size,
-) {
+void _paintChartText(Canvas canvas, String text, Offset offset) {
   final painter = TextPainter(
-    text: TextSpan(
-      text: text,
-      style: TextStyle(color: color, fontSize: size),
-    ),
+    text: TextSpan(text: text, style: AppTheme.textTheme.labelSmall),
     maxLines: 1,
     textDirection: TextDirection.ltr,
   )..layout();
