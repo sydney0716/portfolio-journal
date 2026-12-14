@@ -2,11 +2,10 @@ import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
 
 class MockInvestmentRepository extends InvestmentRepository {
-  MockInvestmentRepository.seeded()
+  MockInvestmentRepository.seeded({this._marketIndicators = const []})
     : _assets = _seedAssets(),
       _cashBalances = const {'KRW': 50000000, 'USD': 80000},
       _exchangeRates = const {'KRW': 1, 'USD': 1375},
-      _marketIndicators = const [],
       _lastRefresh = DateTime.now().subtract(const Duration(hours: 6)) {
     _holdings = [
       Holding(
