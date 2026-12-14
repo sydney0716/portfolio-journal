@@ -23,6 +23,15 @@ abstract class MarketDataService {
     MarketHistoryRange range = MarketHistoryRange.sixMonths,
     MarketHistoryInterval interval = MarketHistoryInterval.oneDay,
   });
+
+  Future<AssetPriceHistory> fetchIndicatorHistory(
+    MarketIndicator indicator, {
+    required MarketHistoryRange range,
+  }) async => AssetPriceHistory.unavailable(
+    asset: indicator.historyAsset,
+    range: range,
+    source: 'local-cache',
+  );
 }
 
 class MarketDataSnapshot {
@@ -204,6 +213,14 @@ class CompositeMarketDataService extends MarketDataService {
     }
     return server.fetchHistory(asset, range: range, interval: interval);
   }
+
+  @override
+  Future<AssetPriceHistory> fetchIndicatorHistory(
+    MarketIndicator indicator, {
+    required MarketHistoryRange range,
+  }) =>
+      securitiesAndFx?.fetchIndicatorHistory(indicator, range: range) ??
+      super.fetchIndicatorHistory(indicator, range: range);
 }
 
 class ServerMarketDataService extends MarketDataService {
@@ -310,13 +327,36 @@ class ServerMarketDataService extends MarketDataService {
     Asset asset, {
     MarketHistoryRange range = MarketHistoryRange.sixMonths,
     MarketHistoryInterval interval = MarketHistoryInterval.oneDay,
+  }) => _fetchHistory(
+    asset,
+    type: asset.type.name,
+    range: range,
+    interval: interval,
+  );
+
+  @override
+  Future<AssetPriceHistory> fetchIndicatorHistory(
+    MarketIndicator indicator, {
+    required MarketHistoryRange range,
+  }) => _fetchHistory(
+    indicator.historyAsset,
+    type: 'indicator',
+    range: range,
+    interval: MarketHistoryInterval.oneDay,
+  );
+
+  Future<AssetPriceHistory> _fetchHistory(
+    Asset asset, {
+    required String type,
+    required MarketHistoryRange range,
+    required MarketHistoryInterval interval,
   }) async {
     final PortfolioServerMarketHistory response;
     try {
       response = await _api.fetchMarketHistory(
         asset: PortfolioServerMarketAsset(
           ticker: asset.ticker,
-          type: asset.type.name,
+          type: type,
           market: asset.market,
           currency: asset.currency,
         ),

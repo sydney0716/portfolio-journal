@@ -32,6 +32,15 @@ abstract class InvestmentRepository {
     MarketHistoryRange range = MarketHistoryRange.sixMonths,
     MarketHistoryInterval interval = MarketHistoryInterval.oneDay,
   });
+  Future<AssetPriceHistory> fetchIndicatorHistory(
+    MarketIndicator indicator, {
+    MarketHistoryRange range = MarketHistoryRange.sixMonths,
+  }) async => AssetPriceHistory.unavailable(
+    asset: indicator.historyAsset,
+    range: range,
+    source: 'local-cache',
+  );
+
   Future<List<MarketIndicator>> getMarketIndicators();
   Future<List<TransactionRecord>> getTransactions();
   Future<void> addTransaction(TransactionRecord transaction);

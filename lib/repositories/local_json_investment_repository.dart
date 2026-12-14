@@ -174,6 +174,12 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
     );
   }
 
+  @override
+  Future<AssetPriceHistory> fetchIndicatorHistory(
+    MarketIndicator indicator, {
+    MarketHistoryRange range = MarketHistoryRange.sixMonths,
+  }) => _marketDataService.fetchIndicatorHistory(indicator, range: range);
+
   Future<PortfolioSnapshot> _refreshMarketDataNow({
     required Set<MarketDataCategory> categories,
   }) async {

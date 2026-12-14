@@ -1,4 +1,25 @@
+import '../models/market_indicator.dart';
 import '../models/transaction_record.dart';
+
+String formatMarketIndicatorValue(MarketIndicator indicator, double value) {
+  if (indicator.type == MarketIndicatorType.exchangeRate) {
+    return '₩${formatNumber(value, decimals: 2)}';
+  }
+  return formatNumber(value, decimals: _marketIndicatorDecimals(indicator));
+}
+
+String formatMarketIndicatorPercentChange(MarketIndicator indicator) {
+  final value = indicator.dayChangePercent;
+  if (!value.isFinite) return '-';
+  return formatSignedPercent(
+    value,
+    decimals: _marketIndicatorDecimals(indicator),
+  );
+}
+
+int _marketIndicatorDecimals(MarketIndicator indicator) {
+  return {'SPX', 'SP500'}.contains(indicator.id.toUpperCase()) ? 1 : 2;
+}
 
 String formatCurrency(double value, {String currency = 'KRW', String? symbol}) {
   final prefix = symbol ?? currencyPrefix(currency);

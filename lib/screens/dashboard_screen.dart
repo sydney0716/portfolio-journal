@@ -12,6 +12,7 @@ import '../utils/formatters.dart';
 import '../widgets/freshness_status.dart';
 import '../widgets/section_panel.dart';
 import 'asset_detail_screen.dart';
+import 'indicator_detail_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
@@ -131,6 +132,17 @@ class DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  void _openIndicator(MarketIndicator indicator) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => IndicatorDetailScreen(
+          repository: widget.repository,
+          indicator: indicator,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<_DashboardData>(
@@ -159,7 +171,10 @@ class DashboardScreenState extends State<DashboardScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (data.marketIndicators.isNotEmpty) ...[
-                    _MarketIndicatorStrip(indicators: data.marketIndicators),
+                    _MarketIndicatorStrip(
+                      indicators: data.marketIndicators,
+                      onSelected: _openIndicator,
+                    ),
                     SizedBox(height: layout.sectionGap),
                   ],
                   _DashboardValueHeader(
@@ -232,9 +247,13 @@ class _HeatmapMetricToggle extends StatelessWidget {
 }
 
 class _MarketIndicatorStrip extends StatelessWidget {
-  const _MarketIndicatorStrip({required this.indicators});
+  const _MarketIndicatorStrip({
+    required this.indicators,
+    required this.onSelected,
+  });
 
   final List<MarketIndicator> indicators;
+  final ValueChanged<MarketIndicator> onSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -248,13 +267,17 @@ class _MarketIndicatorStrip extends StatelessWidget {
             vertical: compact ? AppTheme.space12 : AppTheme.space8,
           ),
           child: compact
-              ? _CompactMarketIndicatorGrid(indicators: indicators)
+              ? _CompactMarketIndicatorGrid(
+                  indicators: indicators,
+                  onSelected: onSelected,
+                )
               : Row(
                   children: [
                     for (var index = 0; index < indicators.length; index++) ...[
                       Expanded(
                         child: _MarketIndicatorItem(
                           indicator: indicators[index],
+                          onSelected: onSelected,
                         ),
                       ),
                       if (index < indicators.length - 1)
@@ -276,9 +299,13 @@ class _MarketIndicatorStrip extends StatelessWidget {
 }
 
 class _CompactMarketIndicatorGrid extends StatelessWidget {
-  const _CompactMarketIndicatorGrid({required this.indicators});
+  const _CompactMarketIndicatorGrid({
+    required this.indicators,
+    required this.onSelected,
+  });
 
   final List<MarketIndicator> indicators;
+  final ValueChanged<MarketIndicator> onSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -292,7 +319,10 @@ class _CompactMarketIndicatorGrid extends StatelessWidget {
             for (final indicator in indicators)
               SizedBox(
                 width: width,
-                child: _MarketIndicatorItem(indicator: indicator),
+                child: _MarketIndicatorItem(
+                  indicator: indicator,
+                  onSelected: onSelected,
+                ),
               ),
           ],
         );
@@ -302,58 +332,64 @@ class _CompactMarketIndicatorGrid extends StatelessWidget {
 }
 
 class _MarketIndicatorItem extends StatelessWidget {
-  const _MarketIndicatorItem({required this.indicator});
+  const _MarketIndicatorItem({
+    required this.indicator,
+    required this.onSelected,
+  });
 
   final MarketIndicator indicator;
+  final ValueChanged<MarketIndicator> onSelected;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     return Semantics(
       container: true,
+      button: true,
       label:
-          '${indicator.label}, ${_formatMarketIndicatorValue(indicator)}, ${_formatMarketIndicatorPercentChange(indicator)}',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  indicator.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.labelMedium,
+          '${indicator.label}, ${formatMarketIndicatorValue(indicator, indicator.value)}, ${formatMarketIndicatorPercentChange(indicator)}',
+      child: InkWell(
+        key: Key('indicator-${indicator.id}'),
+        onTap: () => onSelected(indicator),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    indicator.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelMedium,
+                  ),
                 ),
+                if (!indicator.isFreshAt(DateTime.now()))
+                  StaleMarker(
+                    textKey: Key('indicator-freshness-${indicator.id}'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: AppTheme.space4),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                formatMarketIndicatorValue(indicator, indicator.value),
+                style: textTheme.titleMedium,
               ),
-              if (!DataFreshness(
-                asOf: indicator.asOf,
-                status: indicator.status,
-              ).isFreshAt(DateTime.now()))
-                StaleMarker(
-                  textKey: Key('indicator-freshness-${indicator.id}'),
-                ),
-            ],
-          ),
-          const SizedBox(height: AppTheme.space4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              _formatMarketIndicatorValue(indicator),
-              style: textTheme.titleMedium,
             ),
-          ),
-          const SizedBox(height: AppTheme.space4),
-          Text(
-            _formatMarketIndicatorPercentChange(indicator),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: textTheme.labelMedium?.copyWith(
-              color: AppTheme.changeColor(indicator.dayChangePercent),
+            const SizedBox(height: AppTheme.space4),
+            Text(
+              formatMarketIndicatorPercentChange(indicator),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.labelMedium?.copyWith(
+                color: AppTheme.changeColor(indicator.dayChangePercent),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -640,27 +676,4 @@ class _DashboardData {
   bool get hasHeatmapData =>
       snapshot.holdings.isNotEmpty ||
       snapshot.cashBalances.values.any((balance) => balance != 0);
-}
-
-String _formatMarketIndicatorValue(MarketIndicator indicator) {
-  if (indicator.type == MarketIndicatorType.exchangeRate) {
-    return '₩${formatNumber(indicator.value, decimals: 2)}';
-  }
-  return formatNumber(
-    indicator.value,
-    decimals: _marketIndicatorDecimals(indicator),
-  );
-}
-
-String _formatMarketIndicatorPercentChange(MarketIndicator indicator) {
-  final value = indicator.dayChangePercent;
-  if (!value.isFinite) return '-';
-  return formatSignedPercent(
-    value,
-    decimals: _marketIndicatorDecimals(indicator),
-  );
-}
-
-int _marketIndicatorDecimals(MarketIndicator indicator) {
-  return {'SPX', 'SP500'}.contains(indicator.id.toUpperCase()) ? 1 : 2;
 }

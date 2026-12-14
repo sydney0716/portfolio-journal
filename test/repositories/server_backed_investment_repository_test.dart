@@ -52,6 +52,45 @@ void main() {
   });
 
   test(
+    'requests daily indicator history with the snapshot ID and currency',
+    () async {
+      final api = _IndicatorHistoryApi(initialLedger);
+      final repository = await ServerBackedInvestmentRepository.open(
+        client: api,
+        cacheFile: cacheFile,
+        metadataFile: metadataFile,
+        marketDataService: CompositeMarketDataService(
+          securitiesAndFx: ServerMarketDataService(api),
+        ),
+      );
+      addTearDown(repository.close);
+
+      for (final (id, currency) in [
+        ('SP500', 'USD'),
+        ('NASDAQ', 'USD'),
+        ('KOSPI', 'KRW'),
+        ('KOSDAQ', 'KRW'),
+        ('USD_KRW', 'KRW'),
+      ]) {
+        final history = await repository.fetchIndicatorHistory(
+          MarketIndicator(id: id, label: id, value: 110, dayChangePercent: 0),
+          range: MarketHistoryRange.threeMonths,
+        );
+        final request = api.lastHistoryRequest!;
+        expect(request.asset.toJson(), containsPair('type', 'indicator'));
+        expect(request.asset.ticker, id);
+        expect(request.asset.currency, currency);
+        expect(request.range, '3M');
+        expect(request.interval, '1d');
+        expect(history.range, MarketHistoryRange.threeMonths);
+        expect(history.currency, currency);
+        expect(history.candles.single.close, 110);
+        expect(history.freshness.status, DataFreshnessStatus.stale);
+      }
+    },
+  );
+
+  test(
     'automatic market refresh does not synchronize the server ledger',
     () async {
       final api = _FakePortfolioServerApi(initialLedger);
@@ -102,18 +141,34 @@ void main() {
         metadataFile: metadataFile,
         marketDataService: _NoMarketDataService(),
       );
-      final offlineApi = _FakePortfolioServerApi(initialLedger)
+      final offlineApi = _IndicatorHistoryApi(initialLedger)
         ..fetchError = const PortfolioServerTransportException('Offline.');
 
       final repository = await ServerBackedInvestmentRepository.open(
         client: offlineApi,
         cacheFile: cacheFile,
         metadataFile: metadataFile,
-        marketDataService: _NoMarketDataService(),
+        marketDataService: CompositeMarketDataService(
+          securitiesAndFx: ServerMarketDataService(offlineApi),
+        ),
       );
+      addTearDown(repository.close);
 
       expect((await repository.getTransactions()).single.id, 'remote-buy');
       expect(repository.storageStatus.isReadOnlyCache, isTrue);
+      final history = await repository.fetchIndicatorHistory(
+        const MarketIndicator(
+          id: 'SP500',
+          label: 'S&P 500',
+          value: 110,
+          dayChangePercent: 0,
+        ),
+        range: MarketHistoryRange.oneYear,
+      );
+      expect(history.range, MarketHistoryRange.oneYear);
+      expect(history.freshness.status, DataFreshnessStatus.unavailable);
+      expect(history.hasCandles, isFalse);
+      expect(offlineApi.lastHistoryRequest, isNull);
       offlineApi.writeError = const PortfolioServerException('Offline.');
       await expectLater(
         repository.addTransaction(_buy(id: 'offline-buy')),
@@ -511,6 +566,54 @@ class _FakePortfolioServerApi implements PortfolioServerApi {
       );
     }
     return state!;
+  }
+}
+
+class _IndicatorHistoryApi extends _FakePortfolioServerApi
+    implements PortfolioServerMarketDataApi {
+  _IndicatorHistoryApi(super.ledger);
+
+  ({PortfolioServerMarketAsset asset, String range, String interval})?
+  lastHistoryRequest;
+
+  @override
+  Future<PortfolioServerMarketSnapshot> fetchMarketData({
+    required Iterable<PortfolioServerMarketAsset> assets,
+    required bool includeExchangeRates,
+    required bool includeIndices,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<PortfolioServerMarketHistory> fetchMarketHistory({
+    required PortfolioServerMarketAsset asset,
+    required String range,
+    required String interval,
+  }) async {
+    lastHistoryRequest = (asset: asset, range: range, interval: interval);
+    final time = DateTime.utc(2026, 6, 1);
+    return PortfolioServerMarketHistory(
+      provider: 'yfinance',
+      providerSymbol: 'test-symbol',
+      range: range,
+      interval: interval,
+      currency: asset.currency,
+      adjusted: false,
+      asOf: time,
+      freshness: PortfolioServerMarketHistoryFreshness(
+        status: 'stale',
+        asOf: time,
+      ),
+      candles: [
+        PortfolioServerMarketCandle(
+          time: time,
+          open: 100,
+          high: 115,
+          low: 95,
+          close: 110,
+        ),
+      ],
+      failedSymbols: const [],
+    );
   }
 }
 

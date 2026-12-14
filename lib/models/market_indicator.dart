@@ -1,3 +1,4 @@
+import 'asset.dart';
 import 'portfolio_snapshot.dart';
 
 enum MarketIndicatorType { equityIndex, exchangeRate }
@@ -24,6 +25,22 @@ class MarketIndicator {
   final DateTime? asOf;
   final DataFreshnessStatus status;
   final String? message;
+
+  bool isFreshAt(DateTime now) =>
+      DataFreshness(asOf: asOf, status: status).isFreshAt(now);
+
+  /// Display metadata for the shared price history model.
+  Asset get historyAsset => Asset(
+    ticker: id,
+    name: label,
+    type: AssetType.other,
+    market: 'INDICATOR',
+    sector: '',
+    currency: switch (id.toUpperCase()) {
+      'SP500' || 'NASDAQ' => 'USD',
+      _ => 'KRW',
+    },
+  );
 
   factory MarketIndicator.fromJson(Map<String, dynamic> json) {
     final typeName = json['type'] as String?;

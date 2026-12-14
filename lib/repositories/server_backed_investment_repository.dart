@@ -291,6 +291,22 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
   }
 
   @override
+  Future<AssetPriceHistory> fetchIndicatorHistory(
+    MarketIndicator indicator, {
+    MarketHistoryRange range = MarketHistoryRange.sixMonths,
+  }) async {
+    if (!_serverAvailable) {
+      return AssetPriceHistory.unavailable(
+        asset: indicator.historyAsset,
+        range: range,
+        source: 'offline-cache',
+        message: 'Connect to the portfolio server to load price history.',
+      );
+    }
+    return _cache.fetchIndicatorHistory(indicator, range: range);
+  }
+
+  @override
   Future<void> addTransaction(TransactionRecord transaction) {
     return _serializeOperation(() async {
       final candidate = _cache.buildLedgerWithTransaction(transaction);
