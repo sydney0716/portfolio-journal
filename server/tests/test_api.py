@@ -11,6 +11,7 @@ from app.market_data import (
     ProviderCandle,
     ProviderHistoryQuery,
     ProviderHistoryResult,
+    YFinanceMarketDataProvider,
 )
 from app.models import (
     MarketDataHistoryRequest,
@@ -360,6 +361,68 @@ def test_market_history_provider_failure_without_cache_returns_unavailable() -> 
 
     assert response.status_code == 503
     assert response.json()["detail"] == "test provider unavailable."
+
+
+def test_market_indicator_history_reuses_cache_and_returns_stale_on_failure() -> None:
+    calls: list[tuple[str, str, str, bool]] = []
+
+    def load(symbol: str, range_name: str, interval: str, adjusted: bool):
+        calls.append((symbol, range_name, interval, adjusted))
+        if len(calls) > 1:
+            raise OSError("test provider unavailable")
+        return [candle()]
+
+    provider = YFinanceMarketDataProvider(index_symbols=[], history_loader=load)
+    store = InMemoryPortfolioStore()
+    endpoint = "/v1/market-data/history"
+    krw_request = history_request(
+        ticker="USD_KRW", asset_type="indicator", currency="KRW"
+    )
+    usd_request = history_request(
+        ticker="USD_KRW", asset_type="indicator", currency="USD"
+    )
+    with client(provider, store=store) as api:
+        fresh = api.post(endpoint, headers=AUTHORIZATION, json=krw_request)
+        cached = api.post(endpoint, headers=AUTHORIZATION, json=usd_request)
+
+    assert calls == [("KRW=X", "6M", "1d", False)]
+    with client(
+        provider, store=store, market_history_now=NOW + timedelta(days=1)
+    ) as api:
+        stale = api.post(endpoint, headers=AUTHORIZATION, json=usd_request)
+
+    for response, status, currency in [
+        (fresh, "fresh", "KRW"),
+        (cached, "cached", "USD"),
+        (stale, "stale", "USD"),
+    ]:
+        assert response.status_code == 200
+        body = response.json()
+        assert body["freshness"]["status"] == status
+        assert body["providerSymbol"] == "KRW=X"
+        assert body["adjusted"] is False
+        assert body["currency"] == currency
+        assert body["candles"][0]["close"] == 184
+        assert body["candles"] == fresh.json()["candles"]
+    assert stale.json()["failedSymbols"] == ["USD_KRW"]
+    assert calls == [("KRW=X", "6M", "1d", False)] * 2
+    assert store.get("primary") is None
+
+
+def test_market_indicator_history_unknown_id_returns_unavailable() -> None:
+    def load(*_):
+        raise AssertionError("Unknown indicator should never call the provider")
+
+    provider = YFinanceMarketDataProvider(index_symbols=[], history_loader=load)
+    with client(provider) as api:
+        response = api.post(
+            "/v1/market-data/history",
+            headers=AUTHORIZATION,
+            json=history_request(ticker="UNKNOWN", asset_type="indicator"),
+        )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Market indicator history is unavailable."
 
 
 def test_initializes_and_reads_portfolio() -> None:

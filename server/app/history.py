@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from .market_data import MarketDataProvider, MarketDataUnavailable
@@ -45,6 +46,9 @@ class MarketHistoryService:
             range_name=query.range_name,
             start_time=start_time,
         )
+        if cached is not None and request.asset.type == "indicator":
+            # Indicator requests share native candles and supply their own currency label.
+            cached = replace(cached, currency=query.currency)
         if cached is not None and now - cached.fetched_at <= self._cache_ttl:
             return _history_response_from_batch(
                 batch=cached,

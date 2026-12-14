@@ -7,6 +7,7 @@ import pytest
 from app.market_data import (
     YFinanceMarketDataProvider,
     _daily_candle_time,
+    _load_yfinance_daily_candles,
     _load_yfinance_quotes,
 )
 from app.models import MarketDataSnapshotRequest
@@ -17,6 +18,26 @@ from app.symbols import provider_symbols_for
 def test_daily_candles_encode_exchange_session_date(zone):
     result = _daily_candle_time(datetime(2026, 8, 7, tzinfo=ZoneInfo(zone)))
     assert result == datetime(2026, 8, 7, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("symbol,adjusted", [("^GSPC", False), ("AAPL", True)])
+def test_yfinance_history_uses_requested_adjustment(monkeypatch, symbol, adjusted):
+    def ticker(requested_symbol):
+        assert requested_symbol == symbol
+
+        def history(**kwargs):
+            assert kwargs == {
+                "period": "3mo",
+                "interval": "1d",
+                "auto_adjust": adjusted,
+                "actions": False,
+            }
+            return SimpleNamespace(empty=True)
+
+        return SimpleNamespace(history=history)
+
+    monkeypatch.setattr("app.market_data.yfinance.Ticker", ticker)
+    assert list(_load_yfinance_daily_candles(symbol, "3M", "1d", adjusted)) == []
 
 
 @pytest.mark.parametrize(

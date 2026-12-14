@@ -36,6 +36,10 @@ _INDEX_METADATA = {
     "^KQ11": ("KOSDAQ", "KOSDAQ"),
 }
 _USD_KRW_SYMBOL = "KRW=X"
+_USD_KRW_ID = "USD_KRW"
+_INDICATOR_SYMBOLS_BY_ID = {
+    identifier: symbol for symbol, (identifier, _) in _INDEX_METADATA.items()
+} | {_USD_KRW_ID: _USD_KRW_SYMBOL}
 _YFINANCE_PERIODS = {
     "1M": "1mo",
     "3M": "3mo",
@@ -61,6 +65,7 @@ class MarketDataUnavailable(Exception):
 
 QuoteLoader = Callable[[Iterable[str]], Mapping[str, ProviderQuote]]
 HistoryLoader = Callable[[str, str, str], Iterable[ProviderCandle]]
+YFinanceHistoryLoader = Callable[[str, str, str, bool], Iterable[ProviderCandle]]
 
 
 class MarketDataProvider(Protocol):
@@ -106,7 +111,7 @@ class YFinanceMarketDataProvider:
         *,
         index_symbols: Iterable[str],
         quote_loader: QuoteLoader | None = None,
-        history_loader: HistoryLoader | None = None,
+        history_loader: YFinanceHistoryLoader | None = None,
         upbit_history_loader: HistoryLoader | None = None,
     ) -> None:
         self._index_symbols = tuple(dict.fromkeys(index_symbols))
@@ -186,7 +191,7 @@ class YFinanceMarketDataProvider:
                 exchange_rates["USD"] = fx_quote.price
                 indicators.append(
                     _indicator(
-                        identifier="USD_KRW",
+                        identifier=_USD_KRW_ID,
                         label="USD/KRW",
                         indicator_type="exchangeRate",
                         quote=fx_quote,
@@ -239,6 +244,18 @@ class YFinanceMarketDataProvider:
                 currency=asset.currency.strip().upper(),
                 adjusted=True,
             )
+        if asset.type == "indicator":
+            symbol = _INDICATOR_SYMBOLS_BY_ID.get(asset.ticker.strip().upper())
+            if symbol is None:
+                raise MarketDataUnavailable("Market indicator history is unavailable.")
+            return ProviderHistoryQuery(
+                provider="yfinance",
+                candidate_symbols=(symbol,),
+                interval=request.interval,
+                range_name=request.range,
+                currency=asset.currency.strip().upper(),
+                adjusted=False,
+            )
         if asset.type == "crypto":
             if asset.currency.strip().upper() != "KRW":
                 raise MarketDataUnavailable(
@@ -277,7 +294,9 @@ class YFinanceMarketDataProvider:
         for symbol in query.candidate_symbols:
             try:
                 candles = list(
-                    self._history_loader(symbol, query.range_name, query.interval)
+                    self._history_loader(
+                        symbol, query.range_name, query.interval, query.adjusted
+                    )
                 )
             except _YFINANCE_ERRORS as error:
                 last_error = error
@@ -442,11 +461,12 @@ def _load_yfinance_daily_candles(
     symbol: str,
     range_name: str,
     interval: str,
+    adjusted: bool,
 ) -> Iterable[ProviderCandle]:
     history = yfinance.Ticker(symbol).history(
         period=_YFINANCE_PERIODS[range_name],
         interval=interval,
-        auto_adjust=True,
+        auto_adjust=adjusted,
         actions=False,
     )
     if getattr(history, "empty", True):

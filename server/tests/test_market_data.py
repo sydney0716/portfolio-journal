@@ -131,10 +131,10 @@ def test_reports_missing_symbols_without_rejecting_available_quotes() -> None:
 
 
 def test_history_tries_korean_yfinance_suffix_candidates() -> None:
-    requested_symbols: list[str] = []
+    calls: list[tuple[str, str, str, bool]] = []
 
-    def load(symbol: str, range_name: str, interval: str):
-        requested_symbols.append(symbol)
+    def load(symbol: str, range_name: str, interval: str, adjusted: bool):
+        calls.append((symbol, range_name, interval, adjusted))
         if symbol == "005930.KQ":
             return [candle(close=82000)]
         return []
@@ -160,11 +160,59 @@ def test_history_tries_korean_yfinance_suffix_candidates() -> None:
     result = provider.fetch_history(query)
 
     assert query.candidate_symbols == ("005930.KS", "005930.KQ")
-    assert requested_symbols == ["005930.KS", "005930.KQ"]
+    assert calls == [
+        ("005930.KS", "3M", "1d", True),
+        ("005930.KQ", "3M", "1d", True),
+    ]
     assert result.provider == "yfinance"
     assert result.provider_symbol == "005930.KQ"
     assert result.adjusted is True
     assert result.candles[0].close == 82000
+
+
+@pytest.mark.parametrize(
+    "identifier,symbol,currency",
+    [
+        ("SP500", "^GSPC", "USD"),
+        ("NASDAQ", "^IXIC", "USD"),
+        ("KOSPI", "^KS11", "KRW"),
+        ("KOSDAQ", "^KQ11", "KRW"),
+        ("USD_KRW", "KRW=X", "KRW"),
+    ],
+)
+def test_indicator_history_maps_dashboard_id_to_unadjusted_yfinance_symbol(
+    identifier: str, symbol: str, currency: str
+) -> None:
+    calls: list[tuple[str, str, str, bool]] = []
+
+    def load(symbol: str, range_name: str, interval: str, adjusted: bool):
+        calls.append((symbol, range_name, interval, adjusted))
+        return [candle()]
+
+    provider = YFinanceMarketDataProvider(index_symbols=[], history_loader=load)
+    request = MarketDataHistoryRequest.model_validate(
+        {
+            "asset": {
+                "ticker": identifier,
+                "type": "indicator",
+                "market": "Upbit",
+                "currency": currency,
+            },
+            "range": "1Y",
+            "interval": "1d",
+        }
+    )
+
+    query = provider.resolve_history_query(request)
+    result = provider.fetch_history(query)
+
+    assert query.candidate_symbols == (symbol,)
+    assert calls == [(symbol, "1Y", "1d", False)]
+    assert result.provider == "yfinance"
+    assert result.provider_symbol == symbol
+    assert result.currency == currency
+    assert result.adjusted is False
+    assert result.candles == [candle()]
 
 
 def test_history_maps_supported_crypto_to_upbit_and_parses_payload() -> None:
