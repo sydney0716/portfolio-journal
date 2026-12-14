@@ -90,6 +90,13 @@ class ApplicationStore(PortfolioStore, MarketCandleStore, Protocol):
     """Storage required by the application composition."""
 
 
+def _stored_portfolio_from_row(
+    row: tuple[int, dict[str, Any], datetime],
+) -> StoredPortfolio:
+    revision, ledger, updated_at = row
+    return StoredPortfolio(revision=revision, ledger=ledger, updated_at=updated_at)
+
+
 def _request_hash(expected_revision: int, ledger: dict[str, Any]) -> str:
     canonical = json.dumps(
         {"expectedRevision": expected_revision, "ledger": ledger},
@@ -142,11 +149,7 @@ class PostgresPortfolioStore:
             ).fetchone()
         if row is None:
             return None
-        return StoredPortfolio(
-            revision=row[0],
-            ledger=row[1],
-            updated_at=row[2],
-        )
+        return _stored_portfolio_from_row(row)
 
     def replace(
         self,
@@ -184,11 +187,7 @@ class PostgresPortfolioStore:
                     (owner_id,),
                 ).fetchone()
                 assert current is not None
-                return StoredPortfolio(
-                    revision=current[0],
-                    ledger=current[1],
-                    updated_at=current[2],
-                )
+                return _stored_portfolio_from_row(current)
 
             current = connection.execute(
                 """
@@ -227,11 +226,7 @@ class PostgresPortfolioStore:
                     (Jsonb(ledger), owner_id),
                 ).fetchone()
             assert row is not None
-            stored = StoredPortfolio(
-                revision=row[0],
-                ledger=row[1],
-                updated_at=row[2],
-            )
+            stored = _stored_portfolio_from_row(row)
             connection.execute(
                 """
                     INSERT INTO portfolio_requests (
@@ -335,8 +330,8 @@ class PostgresPortfolioStore:
         fetched_at: datetime,
     ) -> StoredMarketCandleBatch:
         with self._pool.connection() as connection, connection.transaction():
-            for candle in candles:
-                connection.execute(
+            with connection.cursor() as cursor:
+                cursor.executemany(
                     """
                     INSERT INTO market_candles (
                         provider,
@@ -370,18 +365,21 @@ class PostgresPortfolioStore:
                         fetched_at = EXCLUDED.fetched_at
                     """,
                     (
-                        provider,
-                        provider_symbol,
-                        interval,
-                        adjusted,
-                        candle.time,
-                        candle.open,
-                        candle.high,
-                        candle.low,
-                        candle.close,
-                        candle.volume,
-                        currency,
-                        fetched_at,
+                        (
+                            provider,
+                            provider_symbol,
+                            interval,
+                            adjusted,
+                            candle.time,
+                            candle.open,
+                            candle.high,
+                            candle.low,
+                            candle.close,
+                            candle.volume,
+                            currency,
+                            fetched_at,
+                        )
+                        for candle in candles
                     ),
                 )
             connection.execute(

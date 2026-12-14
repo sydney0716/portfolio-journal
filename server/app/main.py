@@ -44,8 +44,11 @@ def create_app(
     market_data_provider: MarketDataProvider | None = None,
     market_history_now: Callable[[], datetime] | None = None,
 ) -> FastAPI:
-    resolved_settings = settings or Settings.from_environment()
-    resolved_settings.validate()
+    if settings is None:
+        resolved_settings = Settings.from_environment()
+    else:
+        settings.validate()
+        resolved_settings = settings
     resolved_store = store or PostgresPortfolioStore(resolved_settings.database_url)
     resolved_market_data_provider = market_data_provider or create_market_data_provider(
         resolved_settings

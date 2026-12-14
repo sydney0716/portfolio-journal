@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 
 from .market_data import MarketDataProvider, MarketDataUnavailable
-from .market_types import HISTORY_RANGE_DAYS, ProviderCandle
+from .market_types import HISTORY_RANGE_DAYS, ProviderCandle, _ensure_utc
 from .models import (
     DailyMarketCandleResponse,
     MarketDataHistoryRequest,
@@ -14,14 +14,6 @@ from .models import (
 from .store import MarketCandleStore, StoredMarketCandleBatch
 
 _HISTORY_CACHE_TTL = timedelta(hours=12)
-
-
-def _ensure_utc(value: datetime) -> datetime:
-    return (
-        value.replace(tzinfo=UTC)
-        if value.utcoffset() is None
-        else value.astimezone(UTC)
-    )
 
 
 class MarketHistoryService:
@@ -83,7 +75,6 @@ class MarketHistoryService:
                 failed_symbols=[request.asset.ticker],
             )
 
-        stored_candles = provider_candles
         batch = self._store.upsert_market_candles(
             provider=result.provider,
             provider_symbol=result.provider_symbol,
@@ -91,7 +82,7 @@ class MarketHistoryService:
             adjusted=result.adjusted,
             range_name=result.range_name,
             currency=result.currency,
-            candles=stored_candles,
+            candles=provider_candles,
             fetched_at=now,
         )
         return _history_response_from_batch(
@@ -144,17 +135,7 @@ def _filter_provider_candles(
     *,
     start_time: datetime,
 ) -> list[ProviderCandle]:
-    valid = [
-        candle
-        for candle in candles
-        if candle.time >= start_time
-        and candle.open > 0
-        and candle.high > 0
-        and candle.low > 0
-        and candle.close > 0
-        and candle.volume >= 0
-    ]
-    return sorted(valid, key=lambda candle: candle.time)
+    return [candle for candle in candles if candle.time >= start_time]
 
 
 def _history_start(range_name: str, now: datetime) -> datetime:

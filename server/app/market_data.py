@@ -18,6 +18,7 @@ from .market_types import (
     ProviderHistoryQuery,
     ProviderHistoryResult,
     ProviderQuote,
+    _ensure_utc,
 )
 from .models import (
     MarketDataHistoryRequest,
@@ -41,6 +42,14 @@ _YFINANCE_PERIODS = {
     "6M": "6mo",
     "1Y": "1y",
 }
+_YFINANCE_ERRORS = (
+    AttributeError,
+    KeyError,
+    OSError,
+    TypeError,
+    ValueError,
+    YFException,
+)
 _UPBIT_SUPPORTED_MARKETS = {"KRW-BTC", "KRW-ETH"}
 _UPBIT_DAYS_URL = "https://api.upbit.com/v1/candles/days"
 _UPBIT_MAX_DAY_CANDLES = 200
@@ -270,14 +279,7 @@ class YFinanceMarketDataProvider:
                 candles = list(
                     self._history_loader(symbol, query.range_name, query.interval)
                 )
-            except (
-                AttributeError,
-                KeyError,
-                OSError,
-                TypeError,
-                ValueError,
-                YFException,
-            ) as error:
+            except _YFINANCE_ERRORS as error:
                 last_error = error
                 continue
             if candles:
@@ -340,12 +342,6 @@ def create_market_data_provider(settings: Settings) -> MarketDataProvider:
     )
 
 
-def _ensure_utc(value: datetime) -> datetime:
-    if value.utcoffset() is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
-
-
 def _upbit_market_for_symbol(symbol: str) -> str:
     normalized = symbol.strip().upper()
     if "-" in normalized:
@@ -405,12 +401,10 @@ def _load_yfinance_quotes(
             continue
         try:
             fast_info = ticker.fast_info
-            price = _finite_positive(
-                _mapping_value(fast_info, "last_price", "lastPrice")
-            )
+            price = _finite_number(_mapping_value(fast_info, "last_price", "lastPrice"))
             if price is None:
                 continue
-            previous_close = _finite_positive(
+            previous_close = _finite_number(
                 _mapping_value(
                     fast_info,
                     "previous_close",
@@ -425,14 +419,7 @@ def _load_yfinance_quotes(
                 market_time=_quote_observation_time(ticker),
                 fetched_at=fetched_at,
             )
-        except (
-            AttributeError,
-            KeyError,
-            OSError,
-            TypeError,
-            ValueError,
-            YFException,
-        ):
+        except _YFINANCE_ERRORS:
             continue
     return quotes
 
@@ -446,15 +433,7 @@ def _quote_observation_time(ticker: Any) -> datetime | None:
         )
         if type(raw) in (int, float) and math.isfinite(raw) and raw > 0:
             return datetime.fromtimestamp(raw, tz=UTC)
-    except (
-        AttributeError,
-        KeyError,
-        OSError,
-        TypeError,
-        ValueError,
-        OverflowError,
-        YFException,
-    ):
+    except (*_YFINANCE_ERRORS, OverflowError):
         pass
     return None
 
@@ -484,19 +463,36 @@ def _provider_candle_from_yfinance_row(
     index: Any,
     row: Any,
 ) -> ProviderCandle | None:
-    open_price = _finite_positive(_mapping_value(row, "Open", "open"))
-    high_price = _finite_positive(_mapping_value(row, "High", "high"))
-    low_price = _finite_positive(_mapping_value(row, "Low", "low"))
-    close_price = _finite_positive(_mapping_value(row, "Close", "close"))
-    volume = _finite_non_negative(_mapping_value(row, "Volume", "volume"))
-    time = _daily_candle_time(index)
+    return _build_provider_candle(
+        _daily_candle_time(index),
+        _mapping_value(row, "Open", "open"),
+        _mapping_value(row, "High", "high"),
+        _mapping_value(row, "Low", "low"),
+        _mapping_value(row, "Close", "close"),
+        _mapping_value(row, "Volume", "volume"),
+    )
+
+
+def _build_provider_candle(
+    time: datetime | None,
+    open_price: Any,
+    high_price: Any,
+    low_price: Any,
+    close_price: Any,
+    volume: Any,
+) -> ProviderCandle | None:
+    open_price = _finite_number(open_price)
+    high_price = _finite_number(high_price)
+    low_price = _finite_number(low_price)
+    close_price = _finite_number(close_price)
+    volume = _finite_number(volume, allow_zero=True)
     if (
-        open_price is None
+        time is None
+        or open_price is None
         or high_price is None
         or low_price is None
         or close_price is None
         or volume is None
-        or time is None
     ):
         return None
     return ProviderCandle(
@@ -568,31 +564,16 @@ def _parse_upbit_daily_candles(payload: Any) -> list[ProviderCandle]:
     for item in payload:
         if not isinstance(item, dict):
             continue
-        time = _parse_upbit_candle_time(item.get("candle_date_time_utc"))
-        open_price = _finite_positive(item.get("opening_price"))
-        high_price = _finite_positive(item.get("high_price"))
-        low_price = _finite_positive(item.get("low_price"))
-        close_price = _finite_positive(item.get("trade_price"))
-        volume = _finite_non_negative(item.get("candle_acc_trade_volume"))
-        if (
-            time is None
-            or open_price is None
-            or high_price is None
-            or low_price is None
-            or close_price is None
-            or volume is None
-        ):
-            continue
-        candles.append(
-            ProviderCandle(
-                time=time,
-                open=open_price,
-                high=high_price,
-                low=low_price,
-                close=close_price,
-                volume=volume,
-            )
+        candle = _build_provider_candle(
+            _parse_upbit_candle_time(item.get("candle_date_time_utc")),
+            item.get("opening_price"),
+            item.get("high_price"),
+            item.get("low_price"),
+            item.get("trade_price"),
+            item.get("candle_acc_trade_volume"),
         )
+        if candle is not None:
+            candles.append(candle)
     return sorted(candles, key=lambda candle: candle.time)
 
 
@@ -629,19 +610,14 @@ def _mapping_value(mapping: Any, *keys: str) -> Any:
     return None
 
 
-def _finite_positive(value: Any) -> float | None:
+def _finite_number(value: Any, *, allow_zero: bool = False) -> float | None:
     if not isinstance(value, (int, float)):
         return None
     normalized = float(value)
-    if not math.isfinite(normalized) or normalized <= 0:
-        return None
-    return normalized
-
-
-def _finite_non_negative(value: Any) -> float | None:
-    if not isinstance(value, (int, float)):
-        return None
-    normalized = float(value)
-    if not math.isfinite(normalized) or normalized < 0:
+    if (
+        not math.isfinite(normalized)
+        or normalized < 0
+        or (not allow_zero and normalized == 0)
+    ):
         return None
     return normalized
