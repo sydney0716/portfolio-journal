@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 
-import '../charts/allocation_pie_chart.dart';
+import '../charts/allocation_bar.dart';
 import '../models/models.dart';
 import '../repositories/investment_repository.dart';
 import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
+import '../utils/transaction_pnl.dart';
 import '../widgets/data_state_views.dart';
-import '../widgets/compact_value_field.dart';
 import '../widgets/freshness_status.dart';
 import '../widgets/section_panel.dart';
 import 'asset_detail_screen.dart';
@@ -29,14 +29,13 @@ class PortfolioScreen extends StatefulWidget {
 }
 
 class _PortfolioScreenState extends State<PortfolioScreen> {
-  late Future<PortfolioSnapshot> _snapshotFuture;
+  late Future<_PortfolioData> _portfolioFuture;
   var _holdingsCurrencyMode = _HoldingsCurrencyMode.native;
-  var _allocationMode = _AllocationMode.type;
 
   @override
   void initState() {
     super.initState();
-    _snapshotFuture = widget.repository.getSnapshot();
+    _portfolioFuture = _loadPortfolio();
   }
 
   @override
@@ -44,56 +43,43 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.dataRevision != widget.dataRevision ||
         oldWidget.repository != widget.repository) {
-      _snapshotFuture = widget.repository.getSnapshot();
+      _portfolioFuture = _loadPortfolio();
     }
   }
 
   void _retry() {
     setState(() {
-      _snapshotFuture = widget.repository.getSnapshot();
+      _portfolioFuture = _loadPortfolio();
     });
   }
 
-  void _openAsset(Asset asset) {
-    Navigator.of(context).push(
+  Future<void> _openAsset(Asset asset) async {
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (context) =>
             AssetDetailScreen(repository: widget.repository, asset: asset),
       ),
     );
+    if (mounted) _retry();
   }
 
-  void _openAllocationAsset(String ticker, PortfolioSnapshot snapshot) {
-    for (final holding in snapshot.holdings) {
-      if (holding.asset.ticker.toUpperCase() == ticker.toUpperCase()) {
-        _openAsset(holding.asset);
-        return;
-      }
-    }
-  }
-
-  List<AllocationPieItem> _assetAllocationItems(PortfolioSnapshot snapshot) {
-    return [
-      for (final holding in snapshot.holdings)
-        AllocationPieItem(
-          id: holding.asset.ticker,
-          label: holding.asset.chartLabel,
-          value: holding.marketValueInBase(snapshot.exchangeRates),
-        ),
-      if (snapshot.cashBalance > 0)
-        AllocationPieItem(
-          id: 'portfolio-cash',
-          label: 'Cash',
-          value: snapshot.cashBalance,
-          selectable: false,
-        ),
-    ];
+  Future<_PortfolioData> _loadPortfolio() async {
+    final repository = widget.repository;
+    final snapshot = await repository.getSnapshot();
+    final (transactions, profiles) = await (
+      repository.getTransactions(),
+      Future.wait([
+        for (final holding in snapshot.holdings)
+          repository.getAssetProfile(holding.asset.ticker),
+      ]),
+    ).wait;
+    return _PortfolioData(snapshot, transactions, profiles);
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<PortfolioSnapshot>(
-      future: _snapshotFuture,
+    return FutureBuilder<_PortfolioData>(
+      future: _portfolioFuture,
       builder: (context, snapshot) {
         if (snapshot.hasError && !snapshot.hasData) {
           return DataLoadErrorView(
@@ -116,28 +102,26 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
               padding: layout.screenPadding,
               child: Column(
                 children: [
-                  SectionPanel(
-                    title: '',
-                    actions: [
-                      _AllocationModeToggle(
-                        value: _allocationMode,
-                        onChanged: (value) {
-                          setState(() => _allocationMode = value);
-                        },
-                      ),
+                  Column(
+                    spacing: layout.sectionGap,
+                    children: [
+                      for (final mode in _AllocationMode.values)
+                        AllocationBar(
+                          key: ValueKey('allocation-${mode.name}'),
+                          label: mode.label,
+                          values: mode.allocationsFor(data),
+                          total: data.total,
+                          currency: data.snapshot.baseCurrency,
+                          cashLabels: mode == _AllocationMode.currency
+                              ? data.cashInBase.keys.toSet().difference({
+                                  for (final holding in data.snapshot.holdings)
+                                    if (holding.asset.type != AssetType.cash &&
+                                        holding.marketValue != 0)
+                                      holding.asset.currency.toUpperCase(),
+                                })
+                              : const {'Cash'},
+                        ),
                     ],
-                    child: AllocationPieChart(
-                      allocations: _allocationMode == _AllocationMode.assets
-                          ? const {}
-                          : _allocationMode.allocationsFor(data),
-                      items: _allocationMode == _AllocationMode.assets
-                          ? _assetAllocationItems(data)
-                          : const [],
-                      onAllocationSelected:
-                          _allocationMode == _AllocationMode.assets
-                          ? (ticker) => _openAllocationAsset(ticker, data)
-                          : null,
-                    ),
                   ),
                   SizedBox(height: layout.sectionGap),
                   SectionPanel(
@@ -145,7 +129,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                     actions: [
                       Row(
                         children: [
-                          if (data.hasStaleValuation)
+                          if (data.snapshot.hasStaleValuation)
                             const StaleMarker(
                               key: Key('valuation-stale-marker'),
                             ),
@@ -159,11 +143,12 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                         ],
                       ),
                     ],
-                    child: data.holdings.isEmpty
+                    child:
+                        data.snapshot.holdings.isEmpty &&
+                            data.cashInBase.isEmpty
                         ? const _EmptyHoldingsState()
                         : _HoldingsTable(
-                            holdings: data.holdings,
-                            exchangeRates: data.exchangeRates,
+                            data: data,
                             currencyMode: _holdingsCurrencyMode,
                             twoLineCompactRows: widget.twoLineCompactRows,
                             onHoldingSelected: (holding) =>
@@ -180,41 +165,107 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   }
 }
 
+class _PortfolioData {
+  _PortfolioData(
+    this.snapshot,
+    List<TransactionRecord> transactions,
+    List<AssetProfile?> profiles,
+  ) : sectorOverrides = {
+        for (final profile in profiles.nonNulls)
+          profile.assetTicker.toUpperCase(): ?profile.sectorOverride,
+      } {
+    final exchangeRates = snapshot.exchangeRates;
+    for (final entry in snapshot.cashBalances.entries) {
+      if (entry.value == 0) continue;
+      final currency = entry.key.toUpperCase();
+      final amount = entry.value * rateFor(currency);
+      cashInBase.update(
+        currency,
+        (value) => value + amount,
+        ifAbsent: () => amount,
+      );
+    }
+    for (final pnl in TransactionPnL.byTransactionId(
+      transactions,
+      exchangeRates,
+    ).values) {
+      final ticker = pnl.asset.ticker.toUpperCase();
+      realizedByTicker.update(
+        ticker,
+        (amount) => amount + pnl.amount,
+        ifAbsent: () => pnl.amount,
+      );
+    }
+  }
+
+  final PortfolioSnapshot snapshot;
+  final Map<String, String> sectorOverrides;
+  final cashInBase = <String, double>{};
+  final realizedByTicker = <String, double>{};
+  late final double total = snapshot.totalValue;
+
+  double rateFor(String currency) =>
+      ExchangeRateHelper.rateFor(currency, snapshot.exchangeRates);
+
+  double valueOf(Holding holding) =>
+      holding.marketValueInBase(snapshot.exchangeRates);
+
+  double realizedOf(Holding holding) =>
+      realizedByTicker[holding.asset.ticker.toUpperCase()] ?? 0;
+
+  double? weightOf(double amount) => total == 0 ? null : amount / total;
+
+  String weight(double amount) {
+    final share = weightOf(amount);
+    return share == null ? '–' : formatPercent(share);
+  }
+}
+
+String _marketFor(Asset asset) {
+  if (asset.type == AssetType.crypto) return 'Crypto';
+  return asset.isKoreanListing ? 'KR' : asset.market.trim().toUpperCase();
+}
+
+String _nameFor(Asset asset) =>
+    asset.name.trim().isEmpty ? asset.ticker : asset.name;
+
 enum _AllocationMode {
   type('Type'),
-  currency('Currency'),
-  assets('Assets');
+  market('Market'),
+  sector('Sector'),
+  currency('Currency');
 
   const _AllocationMode(this.label);
 
   final String label;
 
-  Map<String, double> allocationsFor(PortfolioSnapshot snapshot) {
+  String _labelFor(Asset asset, Map<String, String> sectorOverrides) {
     return switch (this) {
-      _AllocationMode.type => snapshot.allocationByAssetType(),
-      _AllocationMode.currency => snapshot.allocationByCurrency(),
-      _AllocationMode.assets => snapshot.allocationByAsset(),
+      type => asset.displayType,
+      market => asset.type == AssetType.cash ? 'Cash' : _marketFor(asset),
+      sector =>
+        asset.type == AssetType.cash
+            ? 'Cash'
+            : switch ((sectorOverrides[asset.ticker.toUpperCase()] ??
+                      asset.sector)
+                  .trim()) {
+                '' => 'Unknown',
+                final sector => sector,
+              },
+      currency => asset.currency.toUpperCase(),
     };
   }
-}
 
-class _AllocationModeToggle extends StatelessWidget {
-  const _AllocationModeToggle({required this.value, required this.onChanged});
-
-  final _AllocationMode value;
-  final ValueChanged<_AllocationMode> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return SegmentedButton<_AllocationMode>(
-      showSelectedIcon: false,
-      segments: [
-        for (final mode in _AllocationMode.values)
-          ButtonSegment<_AllocationMode>(value: mode, label: Text(mode.label)),
-      ],
-      selected: {value},
-      onSelectionChanged: (selected) => onChanged(selected.single),
-    );
+  Map<String, double> allocationsFor(_PortfolioData data) {
+    final values = this == currency
+        ? Map<String, double>.of(data.cashInBase)
+        : {'Cash': data.snapshot.cashBalance};
+    for (final holding in data.snapshot.holdings) {
+      final label = _labelFor(holding.asset, data.sectorOverrides);
+      final amount = data.valueOf(holding);
+      values.update(label, (value) => value + amount, ifAbsent: () => amount);
+    }
+    return values;
   }
 }
 
@@ -286,17 +337,43 @@ class _EmptyHoldingsState extends StatelessWidget {
   }
 }
 
+enum _HoldingColumn {
+  asset('Asset'),
+  quantity('Qty'),
+  averageCost('Avg cost'),
+  price('Price'),
+  value('Value'),
+  weight('Weight'),
+  day('Day %'),
+  unrealized('Unrealized P&L'),
+  realized('Realized P&L');
+
+  const _HoldingColumn(this.label);
+
+  final String label;
+
+  double? amount(Holding holding, _PortfolioData data) => switch (this) {
+    asset => null,
+    quantity => holding.quantity,
+    averageCost => holding.averagePrice * data.rateFor(holding.asset.currency),
+    price => holding.latestPrice * data.rateFor(holding.asset.currency),
+    value => data.valueOf(holding),
+    weight => data.weightOf(data.valueOf(holding)),
+    day => holding.dayChangePercent,
+    unrealized => holding.gainLoss * data.rateFor(holding.asset.currency),
+    realized => data.realizedOf(holding) * data.rateFor(holding.asset.currency),
+  };
+}
+
 class _HoldingsTable extends StatefulWidget {
   const _HoldingsTable({
-    required this.holdings,
-    required this.exchangeRates,
+    required this.data,
     required this.currencyMode,
     required this.twoLineCompactRows,
     required this.onHoldingSelected,
   });
 
-  final List<Holding> holdings;
-  final Map<String, double> exchangeRates;
+  final _PortfolioData data;
   final _HoldingsCurrencyMode currencyMode;
   final bool twoLineCompactRows;
   final ValueChanged<Holding> onHoldingSelected;
@@ -307,6 +384,10 @@ class _HoldingsTable extends StatefulWidget {
 
 class _HoldingsTableState extends State<_HoldingsTable> {
   final _scrollController = ScrollController();
+  var _sortColumn = _HoldingColumn.value;
+  var _ascending = false;
+
+  _PortfolioData get _data => widget.data;
 
   @override
   void dispose() {
@@ -314,155 +395,261 @@ class _HoldingsTableState extends State<_HoldingsTable> {
     super.dispose();
   }
 
-  String _formatPrice(double value, Holding holding, {bool signed = false}) {
-    final useKrw = widget.currencyMode == _HoldingsCurrencyMode.krw;
-    final currency = useKrw ? 'KRW' : holding.asset.currency;
-    final amount = useKrw
-        ? value *
-              ExchangeRateHelper.rateFor(
-                holding.asset.currency,
-                widget.exchangeRates,
-              )
-        : value;
+  void _sortBy(int index, bool ascending) {
+    setState(() {
+      _sortColumn = _HoldingColumn.values[index];
+      _ascending = ascending;
+    });
+  }
+
+  int _compareHoldings(Holding a, Holding b) {
+    final byName = _nameFor(
+      a.asset,
+    ).toLowerCase().compareTo(_nameFor(b.asset).toLowerCase());
+    if (_sortColumn == _HoldingColumn.asset && byName != 0) {
+      return _ascending ? byName : -byName;
+    }
+    final first = _sortColumn.amount(a, _data);
+    final second = _sortColumn.amount(b, _data);
+    if (first == null && second != null) return 1;
+    if (first != null && second == null) return -1;
+    if (first != null && second != null) {
+      final order = first.compareTo(second);
+      if (order != 0) return _ascending ? order : -order;
+    }
+    return byName != 0 ? byName : a.asset.ticker.compareTo(b.asset.ticker);
+  }
+
+  String _formatAmount(double value, String currency, {bool signed = false}) {
+    if (widget.currencyMode == _HoldingsCurrencyMode.krw) {
+      value *= _data.rateFor(currency) / _data.rateFor('KRW');
+      currency = 'KRW';
+    }
     return signed
-        ? formatSignedCurrency(amount, currency: currency)
-        : formatCurrency(amount, currency: currency);
+        ? formatSignedCurrency(value, currency: currency)
+        : formatCurrency(value, currency: currency);
   }
 
-  String _formatMarketValue(Holding holding) {
-    return switch (widget.currencyMode) {
-      _HoldingsCurrencyMode.native => formatCurrency(
-        holding.marketValue,
-        currency: holding.asset.currency,
-      ),
-      _HoldingsCurrencyMode.krw => formatCurrency(
-        holding.marketValueInBase(widget.exchangeRates),
-        currency: 'KRW',
-      ),
-    };
-  }
+  String _formatBase(double value) =>
+      formatCurrency(value, currency: _data.snapshot.baseCurrency);
 
-  String _formatGainLoss(Holding holding) {
-    final amount = _formatPrice(holding.gainLoss, holding, signed: true);
+  String _formatCash(MapEntry<String, double> cash) =>
+      _formatAmount(cash.value / _data.rateFor(cash.key), cash.key);
+
+  String _formatUnrealized(Holding holding) {
+    final amount = _formatAmount(
+      holding.gainLoss,
+      holding.asset.currency,
+      signed: true,
+    );
     return '$amount (${formatSignedPercent(holding.gainLossPercent)})';
   }
 
-  Widget _assetNameCell(Holding holding, AdaptiveTableMetrics metrics) {
+  Text _changeText(String value, double? change) =>
+      Text(value, style: TextStyle(color: AppTheme.changeColor(change ?? 0)));
+
+  Text _dayChange(Holding holding) {
+    final day = holding.dayChangePercent;
+    return _changeText(day == null ? '–' : formatSignedPercent(day), day);
+  }
+
+  Widget _assetName(Holding holding, AdaptiveTableMetrics metrics) {
     return SizedBox(
       width: metrics.assetColumnWidth,
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Text(
-          holding.asset.name,
-          style: Theme.of(context).textTheme.titleSmall,
-          overflow: TextOverflow.ellipsis,
+      child: Text(
+        _nameFor(holding.asset),
+        style: Theme.of(context).textTheme.titleSmall,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+
+  DataRow _groupHeader(String group, double total) {
+    final style = Theme.of(context).textTheme.titleSmall;
+    return DataRow(
+      color: const WidgetStatePropertyAll(AppTheme.surfaceAlt),
+      cells: [
+        DataCell(Text(group, style: style)),
+        DataCell.empty,
+        DataCell.empty,
+        DataCell.empty,
+        DataCell(Text(_formatBase(total), style: style)),
+        DataCell(Text(_data.weight(total), style: style)),
+        DataCell.empty,
+        DataCell.empty,
+        DataCell.empty,
+      ],
+    );
+  }
+
+  DataRow _holdingRow(Holding holding, AdaptiveTableMetrics metrics) {
+    final currency = holding.asset.currency;
+    final realized = _data.realizedOf(holding);
+    return DataRow(
+      key: ValueKey(holding.asset.ticker),
+      onSelectChanged: (_) => widget.onHoldingSelected(holding),
+      cells: [
+        DataCell(_assetName(holding, metrics)),
+        DataCell(Text(formatQuantity(holding.quantity))),
+        DataCell(Text(_formatAmount(holding.averagePrice, currency))),
+        DataCell(Text(_formatAmount(holding.latestPrice, currency))),
+        DataCell(Text(_formatAmount(holding.marketValue, currency))),
+        DataCell(Text(_data.weight(_data.valueOf(holding)))),
+        DataCell(_dayChange(holding)),
+        DataCell(_changeText(_formatUnrealized(holding), holding.gainLoss)),
+        DataCell(
+          _changeText(
+            realized == 0
+                ? '–'
+                : _formatAmount(realized, currency, signed: true),
+            realized,
+          ),
         ),
+      ],
+    );
+  }
+
+  DataRow _cashRow(MapEntry<String, double> cash) => DataRow(
+    cells: [
+      DataCell(Text(cash.key)),
+      DataCell.empty,
+      DataCell.empty,
+      DataCell.empty,
+      DataCell(Text(_formatCash(cash))),
+      DataCell(Text(_data.weight(cash.value))),
+      DataCell.empty,
+      DataCell.empty,
+      DataCell.empty,
+    ],
+  );
+
+  Widget _buildWideTable(
+    AdaptiveTableMetrics metrics,
+    double minTableWidth,
+    Map<String, List<Holding>> markets,
+    List<MapEntry<String, double>> cash,
+  ) {
+    return ConstrainedBox(
+      constraints: BoxConstraints(minWidth: minTableWidth),
+      child: DataTable(
+        showCheckboxColumn: false,
+        sortColumnIndex: _sortColumn.index,
+        sortAscending: _ascending,
+        columnSpacing: metrics.columnSpacing,
+        dataRowMinHeight: metrics.dataRowMinHeight,
+        dataRowMaxHeight: double.infinity,
+        headingRowHeight: metrics.headingRowHeight,
+        horizontalMargin: metrics.horizontalMargin,
+        columns: [
+          for (final column in _HoldingColumn.values)
+            DataColumn(
+              label: Text(column.label),
+              numeric: column != _HoldingColumn.asset,
+              onSort: _sortBy,
+            ),
+        ],
+        rows: [
+          for (final market in markets.entries) ...[
+            _groupHeader(market.key, _marketValue(market.value)),
+            for (final holding in market.value) _holdingRow(holding, metrics),
+          ],
+          if (cash.isNotEmpty) ...[
+            _groupHeader('Cash', _data.snapshot.cashBalance),
+            for (final balance in cash) _cashRow(balance),
+          ],
+        ],
       ),
     );
   }
 
-  Widget _gainLossCell(Holding holding) {
-    return Text(
-      formatPercent(holding.gainLossPercent),
-      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-        color: AppTheme.changeColor(holding.gainLossPercent),
+  double _marketValue(List<Holding> holdings) =>
+      holdings.fold(0.0, (sum, holding) => sum + _data.valueOf(holding));
+
+  Widget _compactGroupHeader(String label, double total) {
+    return ColoredBox(
+      color: AppTheme.surfaceAlt,
+      child: _CompactValueRow(
+        label: label,
+        value: _formatBase(total),
+        weight: _data.weight(total),
       ),
     );
   }
 
-  Widget _buildCompactCards() {
+  Widget _buildCompactRows(
+    Map<String, List<Holding>> markets,
+    List<MapEntry<String, double>> cash,
+  ) {
     return Column(
       children: [
-        for (var index = 0; index < widget.holdings.length; index++) ...[
-          if (index > 0)
-            const Divider(height: 1, thickness: 1, color: AppTheme.border),
-          _CompactHoldingCard(
-            key: ValueKey(
-              'compact-holding-${widget.holdings[index].asset.ticker}',
+        for (final market in markets.entries) ...[
+          _compactGroupHeader(market.key, _marketValue(market.value)),
+          for (final holding in market.value)
+            _CompactHoldingCard(
+              key: ValueKey('compact-holding-${holding.asset.ticker}'),
+              assetLabel: _nameFor(holding.asset),
+              value: _formatAmount(holding.marketValue, holding.asset.currency),
+              weight: _data.weight(_data.valueOf(holding)),
+              quantityAtPrice:
+                  '${formatQuantity(holding.quantity)} @ '
+                  '${_formatAmount(holding.latestPrice, holding.asset.currency)}',
+              dayChange: _dayChange(holding),
+              unrealized: _changeText(
+                _formatUnrealized(holding),
+                holding.gainLoss,
+              ),
+              onTap: () => widget.onHoldingSelected(holding),
             ),
-            assetLabel: widget.holdings[index].asset.chartLabel,
-            quantity: formatQuantity(widget.holdings[index].quantity),
-            value: _formatMarketValue(widget.holdings[index]),
-            averageValue: _formatPrice(
-              widget.holdings[index].averagePrice,
-              widget.holdings[index],
+        ],
+        if (cash.isNotEmpty) ...[
+          _compactGroupHeader('Cash', _data.snapshot.cashBalance),
+          for (final balance in cash)
+            _CompactValueRow(
+              label: balance.key,
+              value: _formatCash(balance),
+              weight: _data.weight(balance.value),
             ),
-            gainLoss: _formatGainLoss(widget.holdings[index]),
-            gainLossColor: AppTheme.changeColor(
-              widget.holdings[index].gainLoss,
-            ),
-            currentPrice: _formatPrice(
-              widget.holdings[index].latestPrice,
-              widget.holdings[index],
-            ),
-            onTap: () => widget.onHoldingSelected(widget.holdings[index]),
-          ),
         ],
       ],
     );
   }
 
-  Widget _buildWideTable({
-    required double minTableWidth,
-    required AdaptiveTableMetrics metrics,
-  }) {
-    return ConstrainedBox(
-      constraints: BoxConstraints(minWidth: minTableWidth),
-      child: DataTable(
-        showCheckboxColumn: false,
-        columnSpacing: metrics.columnSpacing,
-        dataRowMinHeight: metrics.dataRowMinHeight,
-        dataRowMaxHeight: metrics.dataRowMaxHeight,
-        headingRowHeight: metrics.headingRowHeight,
-        horizontalMargin: metrics.horizontalMargin,
-        columns: const [
-          DataColumn(label: Text('Asset')),
-          DataColumn(label: Text('Type')),
-          DataColumn(label: Text('Sector')),
-          DataColumn(label: Text('Qty'), numeric: true),
-          DataColumn(label: Text('Avg'), numeric: true),
-          DataColumn(label: Text('Last'), numeric: true),
-          DataColumn(label: Text('Value'), numeric: true),
-          DataColumn(label: Text('P/L'), numeric: true),
-        ],
-        rows: [
-          for (final holding in widget.holdings)
-            DataRow(
-              onSelectChanged: (_) => widget.onHoldingSelected(holding),
-              cells: [
-                DataCell(_assetNameCell(holding, metrics)),
-                DataCell(Text(holding.asset.displayType)),
-                DataCell(Text(holding.asset.sector)),
-                DataCell(Text(formatQuantity(holding.quantity))),
-                DataCell(Text(_formatPrice(holding.averagePrice, holding))),
-                DataCell(Text(_formatPrice(holding.latestPrice, holding))),
-                DataCell(Text(_formatMarketValue(holding))),
-                DataCell(_gainLossCell(holding)),
-              ],
-            ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
+    final markets = <String, List<Holding>>{};
+    for (final holding in _data.snapshot.holdings) {
+      markets.putIfAbsent(_marketFor(holding.asset), () => []).add(holding);
+    }
+    final marketNames = markets.keys.toList()..sort();
+    final orderedMarkets = {
+      for (final name in {'US', 'KR', 'Crypto', ...marketNames})
+        if (markets[name] case final holdings?)
+          name: holdings..sort(_compareHoldings),
+    };
+    final cash = _data.cashInBase.entries.toList()
+      ..sort((a, b) {
+        if (_sortColumn == _HoldingColumn.asset) {
+          return _ascending ? a.key.compareTo(b.key) : b.key.compareTo(a.key);
+        }
+        final byValue = _sortColumn == _HoldingColumn.weight && _data.total < 0
+            ? a.value.compareTo(b.value)
+            : b.value.compareTo(a.value);
+        final ascending =
+            _ascending &&
+            (_sortColumn == _HoldingColumn.value ||
+                _sortColumn == _HoldingColumn.weight);
+        return byValue == 0
+            ? a.key.compareTo(b.key)
+            : (ascending ? -byValue : byValue);
+      });
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
         final metrics = layout.tableMetrics;
-        final useCompactRows = layout.isCompact && widget.twoLineCompactRows;
-        if (useCompactRows) {
-          return _buildCompactCards();
+        if (layout.isCompact && widget.twoLineCompactRows) {
+          return _buildCompactRows(orderedMarkets, cash);
         }
-        final targetMinWidth = metrics.minWidth(
-          compact: 680,
-          wide: 800,
-          desktop: 960,
-        );
-        final minTableWidth = constraints.maxWidth < targetMinWidth
-            ? targetMinWidth
-            : constraints.maxWidth;
         return Scrollbar(
           controller: _scrollController,
           thumbVisibility: true,
@@ -470,8 +657,10 @@ class _HoldingsTableState extends State<_HoldingsTable> {
             controller: _scrollController,
             scrollDirection: Axis.horizontal,
             child: _buildWideTable(
-              minTableWidth: minTableWidth,
-              metrics: metrics,
+              metrics,
+              constraints.maxWidth,
+              orderedMarkets,
+              cash,
             ),
           ),
         );
@@ -480,124 +669,105 @@ class _HoldingsTableState extends State<_HoldingsTable> {
   }
 }
 
-class _CompactHoldingCard extends StatelessWidget {
-  const _CompactHoldingCard({
-    super.key,
-    required this.assetLabel,
-    required this.quantity,
+class _CompactValueRow extends StatelessWidget {
+  const _CompactValueRow({
+    required this.label,
     required this.value,
-    required this.averageValue,
-    required this.gainLoss,
-    required this.gainLossColor,
-    required this.currentPrice,
-    required this.onTap,
+    required this.weight,
   });
 
-  final String assetLabel;
-  final String quantity;
+  final String label;
   final String value;
-  final String averageValue;
-  final String gainLoss;
-  final Color gainLossColor;
-  final String currentPrice;
-  final VoidCallback onTap;
+  final String weight;
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      container: true,
-      button: true,
-      label:
-          '$assetLabel, quantity $quantity, value $value, average value $averageValue, P and L $gainLoss, current price $currentPrice',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
-          child: Padding(
-            padding: const EdgeInsets.all(AppTheme.space8),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        assetLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ),
-                    const SizedBox(width: AppTheme.space12),
-                    CompactValueField(
-                      label: 'Qty',
-                      value: quantity,
-                      textAlign: TextAlign.right,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppTheme.space12),
-                _CompactHoldingPair(
-                  leftLabel: 'Value',
-                  leftValue: value,
-                  rightLabel: 'Avg value',
-                  rightValue: averageValue,
-                ),
-                const SizedBox(height: AppTheme.space8),
-                _CompactHoldingPair(
-                  leftLabel: 'P & L',
-                  leftValue: gainLoss,
-                  leftColor: gainLossColor,
-                  rightLabel: 'Current price',
-                  rightValue: currentPrice,
-                ),
-              ],
+    return Padding(
+      padding: const EdgeInsets.all(AppTheme.space8),
+      child: Row(
+        spacing: AppTheme.space8,
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleSmall,
             ),
           ),
-        ),
+          Flexible(
+            child: FittedBox(fit: BoxFit.scaleDown, child: Text(value)),
+          ),
+          Text(weight),
+        ],
       ),
     );
   }
 }
 
-class _CompactHoldingPair extends StatelessWidget {
-  const _CompactHoldingPair({
-    required this.leftLabel,
-    required this.leftValue,
-    required this.rightLabel,
-    required this.rightValue,
-    this.leftColor,
+class _CompactHoldingCard extends StatelessWidget {
+  const _CompactHoldingCard({
+    super.key,
+    required this.assetLabel,
+    required this.value,
+    required this.weight,
+    required this.quantityAtPrice,
+    required this.dayChange,
+    required this.unrealized,
+    required this.onTap,
   });
 
-  final String leftLabel;
-  final String leftValue;
-  final String rightLabel;
-  final String rightValue;
-  final Color? leftColor;
+  final String assetLabel;
+  final String value;
+  final String weight;
+  final String quantityAtPrice;
+  final Text dayChange;
+  final Text unrealized;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: CompactValueField(
-            label: leftLabel,
-            value: leftValue,
-            valueColor: leftColor,
+    return InkWell(
+      onTap: onTap,
+      child: Column(
+        children: [
+          _CompactValueRow(label: assetLabel, value: value, weight: weight),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppTheme.space8,
+              0,
+              AppTheme.space8,
+              AppTheme.space8,
+            ),
+            child: DefaultTextStyle.merge(
+              style: Theme.of(context).textTheme.bodySmall,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                spacing: AppTheme.space8,
+                children: [
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(quantityAtPrice),
+                    ),
+                  ),
+                  Semantics(label: 'Day change', child: dayChange),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Semantics(
+                        label: 'Unrealized P&L',
+                        child: unrealized,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
-        const SizedBox(width: AppTheme.space12),
-        Expanded(
-          child: CompactValueField(
-            label: rightLabel,
-            value: rightValue,
-            textAlign: TextAlign.right,
-            crossAxisAlignment: CrossAxisAlignment.end,
-          ),
-        ),
-      ],
+          const Divider(height: 1, thickness: 1, color: AppTheme.border),
+        ],
+      ),
     );
   }
 }
