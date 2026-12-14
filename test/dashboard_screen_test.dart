@@ -43,8 +43,8 @@ void main() {
       await tester.pumpAndSettle();
 
       final marker = find.byKey(const Key('valuation-stale-marker'));
-      final totals = find.text('₩170');
-      expect(totals, findsNWidgets(2));
+      final total = find.text('₩170');
+      expect(total, findsOneWidget);
       if (status == DataFreshnessStatus.fresh) {
         expect(marker, findsNothing);
       } else {
@@ -52,7 +52,6 @@ void main() {
         expect(label, findsOneWidget);
         expect(tester.widget<Text>(label).semanticsLabel, 'Stale data');
         expect(tester.widget<Text>(label).style?.color, AppTheme.amber);
-        final total = totals.first;
         expect(
           tester.getTopLeft(marker).dx - tester.getTopRight(total).dx,
           AppTheme.space8,
@@ -93,7 +92,7 @@ void main() {
         age == Duration.zero ? findsNothing : findsOneWidget,
       );
       expect(find.text('fresh'), findsNothing);
-      expect(find.textContaining('old'), findsNothing);
+      expect(find.textContaining(RegExp(r'\bold\b')), findsNothing);
       expect(
         find.text('Stale'),
         age == Duration.zero ? findsNothing : findsOneWidget,
@@ -130,13 +129,14 @@ void main() {
     expect(find.text('Refresh'), findsNothing);
     expect(find.textContaining('Last local refresh'), findsNothing);
     expect(find.text('Portfolio overview'), findsNothing);
-    expect(find.text('₩170'), findsNWidgets(2));
+    expect(find.text('₩170'), findsOneWidget);
     expect(find.textContaining('Total portfolio value'), findsNothing);
     expect(find.textContaining('Cash:'), findsNothing);
     expect(find.text('₩50 KRW cash'), findsNothing);
-    expect(find.text('Invested'), findsOneWidget);
+    expect(find.text('Holdings'), findsOneWidget);
+    expect(find.text('Invested'), findsNothing);
     expect(find.text('Cash'), findsOneWidget);
-    expect(find.text('Total'), findsOneWidget);
+    expect(find.text('Total'), findsNothing);
     expect(find.text('₩120'), findsOneWidget);
     expect(find.text('₩50'), findsOneWidget);
     expect(find.text('Unrealized P&L'), findsNothing);
@@ -408,7 +408,7 @@ void main() {
     await tester.tap(find.byTooltip('Refresh latest prices'));
     await tester.pumpAndSettle();
 
-    expect(find.text('₩170'), findsNWidgets(2));
+    expect(find.text('₩170'), findsOneWidget);
     expect(find.textContaining('Latest price refresh failed'), findsOneWidget);
   });
 
@@ -500,7 +500,7 @@ void main() {
     await tester.tap(find.byTooltip('Refresh latest prices'));
     await tester.pumpAndSettle();
 
-    expect(find.text('₩170'), findsNWidgets(2));
+    expect(find.text('₩170'), findsOneWidget);
     expect(find.textContaining('Latest price refresh failed'), findsWidgets);
     expect(find.textContaining('Server quote refresh failed'), findsNothing);
     expect(find.textContaining('cached data'), findsNothing);

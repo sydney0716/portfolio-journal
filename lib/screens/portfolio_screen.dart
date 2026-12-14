@@ -159,34 +159,9 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                         ],
                       ),
                     ],
-                    child: Column(
-                      children: [
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Wrap(
-                            spacing: AppTheme.space24,
-                            runSpacing: AppTheme.space8,
-                            children: [
-                              _SummaryPair(
-                                label: 'Invested',
-                                value: formatCurrency(data.investedValue),
-                              ),
-                              _SummaryPair(
-                                label: 'Cash',
-                                value: formatCurrency(data.cashBalance),
-                              ),
-                              _SummaryPair(
-                                label: 'Total',
-                                value: formatCurrency(data.totalValue),
-                              ),
-                            ],
-                          ),
-                        ),
-                        SizedBox(height: layout.sectionGap),
-                        if (data.holdings.isEmpty)
-                          const _EmptyHoldingsState()
-                        else
-                          _HoldingsTable(
+                    child: data.holdings.isEmpty
+                        ? const _EmptyHoldingsState()
+                        : _HoldingsTable(
                             holdings: data.holdings,
                             exchangeRates: data.exchangeRates,
                             currencyMode: _holdingsCurrencyMode,
@@ -194,8 +169,6 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                             onHoldingSelected: (holding) =>
                                 _openAsset(holding.asset),
                           ),
-                      ],
-                    ),
                   ),
                 ],
               ),
@@ -273,26 +246,6 @@ class _HoldingsCurrencyToggle extends StatelessWidget {
       ],
       selected: {value},
       onSelectionChanged: (selected) => onChanged(selected.single),
-    );
-  }
-}
-
-class _SummaryPair extends StatelessWidget {
-  const _SummaryPair({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(label, style: textTheme.labelMedium),
-        const SizedBox(width: AppTheme.space8),
-        Text(value, style: textTheme.titleSmall),
-      ],
     );
   }
 }

@@ -239,12 +239,9 @@ class _MarketIndicatorStrip extends StatelessWidget {
         final compact = layout.isCompact;
         return Padding(
           key: const Key('market-indicator-strip'),
-          padding: compact
-              ? const EdgeInsets.all(AppTheme.space12)
-              : const EdgeInsets.symmetric(
-                  horizontal: AppTheme.space12,
-                  vertical: AppTheme.space8,
-                ),
+          padding: EdgeInsets.symmetric(
+            vertical: compact ? AppTheme.space12 : AppTheme.space8,
+          ),
           child: compact
               ? _CompactMarketIndicatorGrid(indicators: indicators)
               : Row(
@@ -456,16 +453,12 @@ class _DashboardValueBreakdown extends StatelessWidget {
       runSpacing: AppTheme.space8,
       children: [
         _DashboardSummaryPair(
-          label: 'Invested',
+          label: 'Holdings',
           value: formatCurrency(snapshot.investedValue),
         ),
         _DashboardSummaryPair(
           label: 'Cash',
           value: formatCurrency(snapshot.cashBalance),
-        ),
-        _DashboardSummaryPair(
-          label: 'Total',
-          value: formatCurrency(snapshot.totalValue),
         ),
       ],
     );

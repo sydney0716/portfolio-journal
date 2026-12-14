@@ -35,10 +35,10 @@ void main() {
       find.descendant(of: marker, matching: find.text('Stale')),
       findsOneWidget,
     );
-    final invested = tester.getTopLeft(find.text('Invested'));
+    final table = tester.getTopLeft(find.byType(DataTable));
     final markerTopLeft = tester.getTopLeft(marker);
-    expect(markerTopLeft.dx, invested.dx);
-    expect(markerTopLeft.dy, lessThan(invested.dy));
+    expect(markerTopLeft.dx, table.dx);
+    expect(markerTopLeft.dy, lessThan(table.dy));
   });
 
   testWidgets('portfolio leaves holdings totals unmarked when fresh', (
@@ -46,7 +46,9 @@ void main() {
   ) async {
     await _pumpPortfolio(tester, MockInvestmentRepository.seeded());
 
-    expect(find.text('Invested'), findsOneWidget);
+    expect(find.text('Invested'), findsNothing);
+    expect(find.text('Total'), findsNothing);
+    expect(find.text('Cash'), findsOneWidget);
     expect(find.byKey(const Key('valuation-stale-marker')), findsNothing);
   });
 

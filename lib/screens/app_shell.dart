@@ -35,6 +35,8 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
+  static const _settingsLabel = 'Settings';
+
   var _selectedIndex = 0;
   var _showStatusChip = true;
   var _twoLineCompactHoldings = true;
@@ -70,7 +72,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ),
     ),
     _Destination(
-      label: 'Settings',
+      label: _settingsLabel,
       builder: () => SettingsScreen(
         repository: widget.repository,
         showStatusChip: _showStatusChip,
@@ -140,20 +142,25 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ),
         ];
         final content = Scaffold(
-          appBar: AppBar(
-            toolbarHeight: layout.appBarHeight,
-            title: Text(selected.label),
-            actions: _showStatusChip
-                ? [
-                    Padding(
-                      padding: const EdgeInsets.only(right: AppTheme.space16),
-                      child: _ModeChip(
-                        storageStatus: widget.repository.effectiveStorageStatus,
-                      ),
-                    ),
-                  ]
-                : null,
-          ),
+          appBar: layout.isCompact
+              ? AppBar(
+                  toolbarHeight: layout.appBarHeight,
+                  title: Text(selected.label),
+                  actions: _showStatusChip
+                      ? [
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              right: AppTheme.space16,
+                            ),
+                            child: _ModeChip(
+                              storageStatus:
+                                  widget.repository.effectiveStorageStatus,
+                            ),
+                          ),
+                        ]
+                      : null,
+                )
+              : null,
           drawer: layout.isCompact
               ? NavigationDrawer(
                   children: [
@@ -168,7 +175,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 )
               : null,
           body: SafeArea(
-            top: false,
+            top: !layout.isCompact,
             child: IndexedStack(
               index: _selectedIndex,
               children: [
@@ -191,9 +198,30 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   color: AppTheme.background,
                   child: SafeArea(
                     right: false,
-                    child: ListView(
-                      padding: const EdgeInsets.all(AppTheme.space8),
-                      children: navigation,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: ListView(
+                            padding: const EdgeInsets.all(AppTheme.space8),
+                            children: navigation,
+                          ),
+                        ),
+                        if (_showStatusChip)
+                          Padding(
+                            padding: const EdgeInsets.all(AppTheme.space8),
+                            child: _ModeChip(
+                              storageStatus:
+                                  widget.repository.effectiveStorageStatus,
+                              onPressed: () => setState(() {
+                                _selectedIndex = _destinations.indexWhere(
+                                  (destination) =>
+                                      destination.label == _settingsLabel,
+                                );
+                              }),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
@@ -392,26 +420,37 @@ class _NavigationItem extends StatelessWidget {
 }
 
 class _ModeChip extends StatelessWidget {
-  const _ModeChip({required this.storageStatus});
+  const _ModeChip({required this.storageStatus, this.onPressed});
 
   final RepositoryStorageStatus storageStatus;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
+    final label = storageStatus.isReadOnlyCache
+        ? 'Offline cache'
+        : storageStatus.isServerBacked
+        ? 'Server'
+        : 'Local';
+    final textStyle = Theme.of(context).textTheme.labelMedium;
+    if (onPressed != null) {
+      return TextButton(
+        key: const Key('sidebar-storage-status'),
+        style: TextButton.styleFrom(
+          foregroundColor: AppTheme.textMuted,
+          textStyle: textStyle,
+        ),
+        onPressed: onPressed,
+        child: Text(label),
+      );
+    }
     return Tooltip(
       message: storageStatus.label,
       child: Center(
         widthFactor: 1,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppTheme.space8),
-          child: Text(
-            storageStatus.isReadOnlyCache
-                ? 'Offline cache'
-                : storageStatus.isServerBacked
-                ? 'Server'
-                : 'Local',
-            style: Theme.of(context).textTheme.labelMedium,
-          ),
+          child: Text(label, style: textStyle),
         ),
       ),
     );

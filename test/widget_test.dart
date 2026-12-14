@@ -1,6 +1,7 @@
 import 'package:portfolio_journal/app/investment_app.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
+import 'package:portfolio_journal/services/display_preferences_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -9,10 +10,23 @@ import 'support/memory_refresh_preferences_store.dart';
 
 void main() {
   testWidgets('investment app opens dashboard', (WidgetTester tester) async {
-    await _pumpInvestmentApp(tester);
+    final displayStore = MemoryDisplayPreferencesStore();
+    await _pumpInvestmentApp(tester, displayPreferencesStore: displayStore);
 
-    expect(find.text('Dashboard'), findsWidgets);
-    expect(find.text('Local'), findsOneWidget);
+    expect(find.text('Dashboard'), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
+    final status = find.byKey(const Key('sidebar-storage-status'));
+    expect(tester.widget<TextButton>(status).child, isA<Text>());
+    expect(
+      find.descendant(of: status, matching: find.text('Local')),
+      findsOneWidget,
+    );
+    expect(
+      tester.getTopLeft(status).dy,
+      greaterThan(
+        tester.getBottomLeft(find.byKey(const Key('nav-settings'))).dy,
+      ),
+    );
 
     expect(find.text('Portfolio Journal'), findsOneWidget);
     for (final label in [
@@ -29,6 +43,16 @@ void main() {
         findsOneWidget,
       );
     }
+
+    await tester.tap(status);
+    await tester.pumpAndSettle();
+
+    final toggle = find.text('Status chip');
+    expect(toggle, findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(status, findsNothing);
+    expect((await displayStore.load()).showStatusChip, isFalse);
   });
 
   testWidgets('compact shell opens settings from the drawer', (
@@ -37,6 +61,9 @@ void main() {
     await _pumpInvestmentApp(tester, size: const Size(390, 820));
 
     expect(find.byKey(const Key('nav-dashboard')), findsNothing);
+    expect(find.widgetWithText(AppBar, 'Dashboard'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'Local'), findsOneWidget);
+    expect(find.byKey(const Key('sidebar-storage-status')), findsNothing);
 
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
@@ -68,7 +95,7 @@ void main() {
     await tester.tap(find.byKey(const Key('nav-portfolio')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Portfolio'), findsWidgets);
+    expect(find.text('Portfolio'), findsOneWidget);
     expect(find.text('Portfolio holdings'), findsNothing);
     expect(find.text('Type'), findsWidgets);
   });
@@ -116,6 +143,7 @@ void main() {
 Future<void> _pumpInvestmentApp(
   WidgetTester tester, {
   Size size = const Size(1280, 900),
+  DisplayPreferencesStore? displayPreferencesStore,
 }) async {
   await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -124,6 +152,7 @@ Future<void> _pumpInvestmentApp(
     InvestmentApp(
       repository: MockInvestmentRepository.seeded(),
       refreshPreferencesStore: MemoryRefreshPreferencesStore(),
+      displayPreferencesStore: displayPreferencesStore,
     ),
   );
   await tester.pumpAndSettle();
