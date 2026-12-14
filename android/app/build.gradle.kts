@@ -11,6 +11,8 @@ val releaseKeysFile = rootProject.file("key.properties")
 val releaseKeys = Properties().apply {
     if (releaseKeysFile.exists()) releaseKeysFile.inputStream().use { load(it) }
 }
+val envKeystore = System.getenv("PORTFOLIO_JOURNAL_ANDROID_KEYSTORE")
+val envKeyPassword = System.getenv("PORTFOLIO_JOURNAL_ANDROID_KEY_PASSWORD")
 
 android {
     namespace = "com.portfoliojournal.app"
@@ -39,6 +41,14 @@ android {
                 keyPassword = releaseKeys.getProperty("keyPassword")
                 storeFile = file(requireNotNull(releaseKeys.getProperty("storeFile")))
                 storePassword = releaseKeys.getProperty("storePassword")
+            }
+        } else if (envKeystore != null && envKeyPassword != null) {
+            // Set by tool/build_android_release.sh; keeps secrets out of the repo.
+            create("release") {
+                keyAlias = "portfolio-journal"
+                keyPassword = envKeyPassword
+                storeFile = file(envKeystore)
+                storePassword = envKeyPassword
             }
         }
     }

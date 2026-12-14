@@ -121,10 +121,15 @@ CI runs those checks plus Python 3.12/PostgreSQL 17 server tests against a
 disposable database. Before distributing a release, use a separate test data
 directory to verify create, close, reopen, and online/offline/reconnect flows.
 
-Android releases stay unsigned until you create ignored `android/key.properties`
-with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`. `storeFile` is
-resolved relative to `android/app`. Keep the keystore and passwords outside Git;
-release builds do not fall back to the debug signing key.
+`tool/build_android_release.sh` builds a signed release APK at
+`build/app/outputs/flutter-apk/app-release.apk`. It uses `JAVA_HOME` (JDK 17)
+and `ANDROID_HOME` when both are set. Otherwise it uses the shared tools in
+`~/.symphonai-app/android-tools`. The first run creates `release.p12` and
+`password` in `~/.portfolio-journal/android-signing`. Back up both files
+together: Android installs updates only when they are signed with the same key.
+An ignored `android/key.properties` file with `storeFile`, `storePassword`,
+`keyAlias`, and `keyPassword` overrides that key. Release builds never fall back
+to the debug signing key.
 
 The macOS local signing workaround runs only when
 `PORTFOLIO_JOURNAL_CODESIGN_IDENTITY` is explicitly set. An optional
