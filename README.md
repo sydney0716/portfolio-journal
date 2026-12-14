@@ -9,8 +9,8 @@ I wanted to write trade journals while trading, evaluate my trades, and study
 from them later. I built this app so portfolio lookup, chart lookup, trade
 history, and trade journaling could live in one place.
 
-I also wanted it to work across my MacBook and Android phone, with optional
-sync through a personal server.
+I also wanted it to work across my MacBook and Android phone, with sync through
+a personal server.
 
 ## Features
 
@@ -40,9 +40,9 @@ sync through a personal server.
 
 - [Flutter](https://docs.flutter.dev/get-started/install) with a compatible
   Dart SDK
-- macOS 12 or newer and Xcode for macOS builds
+- macOS 12 or newer, Xcode, and CocoaPods for macOS builds
 - Android Studio or Android SDK for Android builds
-- Docker Compose if you want to run the optional server
+- Docker Compose if you host the server with Docker
 
 Check your Flutter setup:
 
@@ -66,16 +66,21 @@ flutter devices
 flutter run -d <device-id>
 ```
 
-## Optional server mode
+## Connect the app
 
-If you want cross-device sync or server-backed price/chart data, you can
-connect a personal server. In server mode, transactions, journal entries, asset
-information, and opening cash balances are saved to PostgreSQL on your server.
+Portfolio Journal always uses a personal server. On first launch, enter its
+URL and API token on the Connect screen. The app stores them in the platform's
+secure storage after connecting. Transactions, journal entries, asset
+information, and opening cash balances are saved in the server's PostgreSQL
+database. If the server is unavailable, an existing cache opens read-only.
 
-Server setup, upload, and server-mode run instructions are in
-[server/README.md](server/README.md).
+Set both `PORTFOLIO_JOURNAL_SERVER_URL` and `PORTFOLIO_JOURNAL_SERVER_TOKEN`
+in the runtime environment to override the connection for development.
+The app does not save these values.
 
-## Back up and restore local data
+See [server/README.md](server/README.md) for setup and first-ledger upload.
+
+## Back up and restore an existing local ledger
 
 Close the app before exporting or restoring so another process cannot change
 the ledger during the operation. These commands operate on the local ledger;
@@ -101,9 +106,9 @@ Prices, candle caches, server credentials/sync metadata, and display/refresh
 preferences are excluded. Keep backups private. SHA-256 detects accidental
 changes; it does not encrypt the data.
 
-Startup prefers a valid main storage file, then `.previous`, then `.tmp`. It
-preserves a damaged main as `.rejected` before recovery and refuses to initialize
-an empty ledger over invalid recovery files. Server cache recovery requires a
+The local-ledger tools prefer a valid main storage file, then `.previous`,
+then `.tmp`. They preserve a damaged main as `.rejected` during recovery and
+refuse to initialize an empty ledger over invalid recovery files. Server cache recovery requires a
 matching ledger/metadata digest and remains read-only offline. File writes flush
 data and atomically replace the main file without deleting it first; actual
 power-loss durability still depends on the filesystem and device.
@@ -140,7 +145,7 @@ Xcode's signature. No signing identity is selected automatically.
 
 ```text
 lib/                  Flutter app source
-server/               Optional FastAPI/PostgreSQL server
+server/               FastAPI/PostgreSQL server
 tool/                 Maintenance and migration scripts
 ```
 
@@ -192,9 +197,9 @@ tool/                 Maintenance and migration scripts
 
 - 호환되는 Dart SDK가 포함된
   [Flutter](https://docs.flutter.dev/get-started/install)
-- macOS 12 이상 및 macOS 빌드를 위한 Xcode
+- macOS 12 이상 및 macOS 빌드를 위한 Xcode와 CocoaPods
 - Android 빌드를 위한 Android Studio 또는 Android SDK
-- 개인 서버를 사용한다면, Docker Compose
+- Docker로 서버를 운영한다면 Docker Compose
 
 Flutter 환경을 확인합니다:
 
@@ -220,18 +225,23 @@ flutter run -d <device-id>
 
 ## 개인 서버 연결
 
-여러 기기 간 연동이나 서버 기반 시세/차트 데이터를 사용하고 싶다면 개인 서버를
-연결할 수 있습니다. 서버 모드에서는 거래 내역, 투자 일지, 자산 정보, 초기 현금
-잔액이 개인 서버의 PostgreSQL에 저장됩니다.
+Portfolio Journal은 항상 개인 서버에 연결합니다. 처음 실행하면 Connect 화면에
+서버 URL과 API 토큰을 입력합니다. 연결에 성공하면 플랫폼의 보안 저장소에 두 값을
+저장합니다. 거래 내역, 투자 일지, 자산 정보, 초기 현금 잔액은 서버의 PostgreSQL에
+저장됩니다. 서버에 접속할 수 없으면 기존 캐시를 읽기 전용으로 엽니다.
 
-서버 설정, 업로드, 서버 모드 실행 방법은
-[server/README.md](server/README.md)에 있습니다.
+개발 중에는 실행 환경에 `PORTFOLIO_JOURNAL_SERVER_URL`과
+`PORTFOLIO_JOURNAL_SERVER_TOKEN`을 모두 설정해 연결 정보를 덮어쓸 수 있습니다.
+앱은 이 환경 변수 값을 저장하지 않습니다.
+
+서버 설정과 최초 장부 업로드 방법은 [server/README.md](server/README.md)를
+참고하세요.
 
 ## 프로젝트 구조
 
 ```text
 lib/                  Flutter 앱 소스
-server/               선택적 FastAPI/PostgreSQL 서버
+server/               FastAPI/PostgreSQL 서버
 tool/                 유지보수 및 마이그레이션 스크립트
 ```
 

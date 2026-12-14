@@ -1,8 +1,8 @@
 # Portfolio Journal server
 
-Use a personal server when you want cross-device sync or server-backed
-price/chart data. In server mode, transactions, journal entries, asset
-information, and opening cash balances are saved to PostgreSQL on your server.
+The app connects to a personal server for cross-device sync and price/chart
+data. Transactions, journal entries, asset information, and opening cash
+balances are saved to PostgreSQL on your server.
 
 ## Setup
 
@@ -29,16 +29,23 @@ PORTFOLIO_JOURNAL_SERVER_TOKEN='the-private-api-token' \
 dart run tool/initialize_portfolio_server.dart --confirm-upload
 ```
 
-## Run the app in server mode
+## Connect the app
+
+On first launch, enter the server URL and API token in the Connect screen. The
+app saves them in secure storage after connecting. Use HTTPS for a remote
+server. HTTP is accepted only for loopback on the device running the app.
+When the server is unavailable, an existing cache opens read-only.
+
+For development, set both runtime environment variables to override saved
+credentials:
 
 ```bash
-PORTFOLIO_JOURNAL_DATA_MODE=server \
 PORTFOLIO_JOURNAL_SERVER_URL=http://127.0.0.1:8080 \
 PORTFOLIO_JOURNAL_SERVER_TOKEN='the-private-api-token' \
 flutter run -d macos
 ```
 
-Without these settings, the app uses local mode.
+The app never saves the development override.
 
 ## Market data
 
@@ -70,9 +77,8 @@ curl https://your-domain.example/health
 
 # Portfolio Journal server (한국어)
 
-여러 기기간 연동이나, 서버 기반 시세/차트 데이터를 사용하고 싶다면, 서버에
-연결할 수 있습니다. 거래 내역, 투자 일지, 자산 정보, 초기 현금 잔액이
-개인 서버의 PostgreSQL에 저장됩니다.
+앱은 기기 간 연동과 시세 및 차트 조회를 위해 개인 서버에 연결합니다. 거래 내역,
+투자 일지, 자산 정보, 초기 현금 잔액은 서버의 PostgreSQL에 저장됩니다.
 
 ## 설정
 
@@ -99,16 +105,23 @@ PORTFOLIO_JOURNAL_SERVER_TOKEN='the-private-api-token' \
 dart run tool/initialize_portfolio_server.dart --confirm-upload
 ```
 
-## 서버 모드로 앱 실행
+## 앱에서 서버 연결
+
+처음 실행하면 Connect 화면에 서버 URL과 API 토큰을 입력합니다. 연결에 성공하면
+플랫폼의 보안 저장소에 두 값을 저장합니다. 원격 서버에는 HTTPS를 사용합니다.
+HTTP는 앱이 실행되는 기기의 루프백 주소에서만 사용할 수 있습니다.
+서버에 접속할 수 없으면 기존 캐시를 읽기 전용으로 엽니다.
+
+개발 중에는 실행 환경에 두 환경 변수를 모두 설정해 저장된 연결 정보를 덮어쓸 수
+있습니다.
 
 ```bash
-PORTFOLIO_JOURNAL_DATA_MODE=server \
 PORTFOLIO_JOURNAL_SERVER_URL=http://127.0.0.1:8080 \
 PORTFOLIO_JOURNAL_SERVER_TOKEN='the-private-api-token' \
 flutter run -d macos
 ```
 
-이 설정이 없으면 앱은 로컬 모드로 실행됩니다.
+앱은 이 환경 변수 값을 저장하지 않습니다.
 
 ## 시세와 차트 데이터
 

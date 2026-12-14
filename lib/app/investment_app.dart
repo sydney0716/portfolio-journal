@@ -1,17 +1,27 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
-import 'app_configuration.dart';
 import '../models/display_preferences.dart';
-import '../services/display_preferences_store.dart';
 import '../models/models.dart';
 import '../repositories/investment_repository.dart';
 import '../repositories/investment_repository_factory.dart';
 import '../repositories/local_json_investment_repository.dart';
 import '../screens/app_shell.dart';
+import '../screens/connect_screen.dart';
+import '../services/display_preferences_store.dart';
 import '../services/market_refresh_preferences_store.dart';
+import '../services/portfolio_server_client.dart';
+import '../services/server_credentials_store.dart';
 import '../theme/app_theme.dart';
+import 'app_configuration.dart';
 
 typedef InvestmentRepositoryLoader = Future<InvestmentRepository> Function();
+typedef ServerRepositoryLoader =
+    Future<InvestmentRepository> Function(
+      AppConfiguration configuration, {
+      required bool allowOffline,
+    });
 
 class InvestmentApp extends StatefulWidget {
   const InvestmentApp({
@@ -19,6 +29,9 @@ class InvestmentApp extends StatefulWidget {
     this.repository,
     this.configuration,
     this.repositoryLoader,
+    this.environment,
+    this.credentialsStore = const SecureServerCredentialsStore(),
+    this.serverRepositoryLoader = InvestmentRepositoryFactory.open,
     this.refreshPreferencesStore,
     this.displayPreferencesStore,
   });
@@ -26,6 +39,9 @@ class InvestmentApp extends StatefulWidget {
   final InvestmentRepository? repository;
   final AppConfiguration? configuration;
   final InvestmentRepositoryLoader? repositoryLoader;
+  final Map<String, String>? environment;
+  final ServerCredentialsStore credentialsStore;
+  final ServerRepositoryLoader serverRepositoryLoader;
   final MarketRefreshPreferencesStore? refreshPreferencesStore;
   final DisplayPreferencesStore? displayPreferencesStore;
 
@@ -34,16 +50,61 @@ class InvestmentApp extends StatefulWidget {
 }
 
 class _InvestmentAppState extends State<InvestmentApp> {
-  late final Future<_AppDependencies> _dependenciesFuture;
+  Future<_AppDependencies?>? _dependenciesFuture;
+  AppConfiguration? _startupConfiguration;
+  String _initialUrl = '';
+
+  bool get _usesInjectedRepository =>
+      widget.repository != null || widget.repositoryLoader != null;
 
   @override
   void initState() {
     super.initState();
-    _dependenciesFuture = _openDependencies();
+    _dependenciesFuture = _start();
   }
 
-  Future<_AppDependencies> _openDependencies() async {
-    final repository = await _openRepository();
+  Future<_AppDependencies?> _start() async {
+    if (widget.repository case final repository?) {
+      return _openDependencies(repository);
+    }
+    if (widget.repositoryLoader case final loader?) {
+      return _openDependencies(await loader());
+    }
+    _startupConfiguration = null;
+    _initialUrl = '';
+    var configuration =
+        widget.configuration ??
+        AppConfiguration.fromEnvironment(environment: widget.environment);
+    if (configuration == null) {
+      final credentials = await widget.credentialsStore.read();
+      if (credentials == null) return null;
+      _initialUrl = credentials.url;
+      configuration = AppConfiguration.fromValues(
+        serverUrl: credentials.url,
+        serverToken: credentials.token,
+      );
+    }
+    _startupConfiguration = configuration;
+    _initialUrl = configuration.serverUrl.toString();
+    return _openDependencies(
+      await widget.serverRepositoryLoader(configuration, allowOffline: true),
+    );
+  }
+
+  Future<_AppDependencies> _openDependencies(
+    InvestmentRepository repository,
+  ) async {
+    try {
+      return await _loadPreferences(repository);
+    } catch (_) {
+      if (widget.repository == null) repository.close();
+      rethrow;
+    }
+  }
+
+  Future<_AppDependencies> _loadPreferences(
+    InvestmentRepository repository,
+  ) async {
     final refreshPreferencesStore =
         widget.refreshPreferencesStore ??
         JsonMarketRefreshPreferencesStore(
@@ -54,7 +115,7 @@ class _InvestmentAppState extends State<InvestmentApp> {
     final refreshPreferences = await refreshPreferencesStore.load();
     final displayPreferencesStore =
         widget.displayPreferencesStore ??
-        (widget.repository != null || widget.repositoryLoader != null
+        (_usesInjectedRepository
             ? MemoryDisplayPreferencesStore()
             : JsonDisplayPreferencesStore(
                 await LocalJsonInvestmentRepository.defaultStorageFile(
@@ -71,19 +132,50 @@ class _InvestmentAppState extends State<InvestmentApp> {
     );
   }
 
-  Future<InvestmentRepository> _openRepository() async {
-    if (widget.repository != null) return widget.repository!;
-    if (widget.repositoryLoader != null) return widget.repositoryLoader!();
-    final configuration =
-        widget.configuration ?? AppConfiguration.fromEnvironment();
-    return InvestmentRepositoryFactory.open(configuration);
+  Future<String?> _connect(String url, String token) async {
+    _AppDependencies? dependencies;
+    try {
+      final configuration = AppConfiguration.fromValues(
+        serverUrl: url,
+        serverToken: token,
+      );
+      dependencies = await _openDependencies(
+        await widget.serverRepositoryLoader(configuration, allowOffline: false),
+      );
+      if (mounted) {
+        await widget.credentialsStore.save((
+          url: configuration.serverUrl.toString(),
+          token: configuration.serverToken,
+        ));
+      }
+    } catch (error) {
+      dependencies?.repository.close();
+      return _connectionMessage(error, token.trim());
+    }
+    if (mounted) {
+      setState(() {
+        _dependenciesFuture = Future.value(dependencies);
+      });
+    } else {
+      dependencies.repository.close();
+    }
+    return null;
   }
+
+  void _retry() {
+    final startup = _start();
+    setState(() {
+      _dependenciesFuture = startup;
+    });
+  }
+
+  void _changeServer() => setState(() => _dependenciesFuture = null);
 
   @override
   void dispose() {
     if (widget.repository == null) {
-      _dependenciesFuture.then<void>((dependencies) {
-        dependencies.repository.close();
+      _dependenciesFuture?.then<void>((dependencies) {
+        dependencies?.repository.close();
       }, onError: (Object _, StackTrace _) {});
     }
     super.dispose();
@@ -95,9 +187,14 @@ class _InvestmentAppState extends State<InvestmentApp> {
       title: 'Portfolio Journal',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.dark(),
-      home: FutureBuilder<_AppDependencies>(
+      home: FutureBuilder<_AppDependencies?>(
         future: _dependenciesFuture,
         builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            );
+          }
           if (snapshot.hasData) {
             final dependencies = snapshot.data!;
             return AppShell(
@@ -108,12 +205,28 @@ class _InvestmentAppState extends State<InvestmentApp> {
               initialDisplayPreferences: dependencies.displayPreferences,
             );
           }
-          if (snapshot.hasError) {
-            return _RepositoryError(error: snapshot.error!);
+          if (snapshot.error case final error?
+              when _dependenciesFuture != null) {
+            final token = _startupConfiguration?.serverToken ?? '';
+            if (!_usesInjectedRepository && _tokenRejected(error)) {
+              return ConnectScreen(
+                initialUrl: _initialUrl,
+                initialError: 'Token was rejected.',
+                onConnect: _connect,
+              );
+            }
+            final offline =
+                error is PortfolioServerException && error.canUseOfflineCache;
+            final message = _safeMessage(error, token);
+            return _RepositoryError(
+              message: offline
+                  ? 'Server not reachable.'
+                  : 'Could not open investment data: $message',
+              onRetry: offline ? _retry : null,
+              onChangeServer: _usesInjectedRepository ? null : _changeServer,
+            );
           }
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
+          return ConnectScreen(initialUrl: _initialUrl, onConnect: _connect);
         },
       ),
     );
@@ -136,20 +249,75 @@ class _AppDependencies {
   final DisplayPreferences displayPreferences;
 }
 
-class _RepositoryError extends StatelessWidget {
-  const _RepositoryError({required this.error});
+bool _tokenRejected(Object error) =>
+    error is PortfolioServerException &&
+    (error.statusCode == HttpStatus.unauthorized ||
+        error.statusCode == HttpStatus.forbidden);
 
-  final Object error;
+String _connectionMessage(Object error, String token) {
+  if (_tokenRejected(error)) return 'Token was rejected.';
+  if (error is PortfolioServerTransportException) {
+    return 'Server not reachable.';
+  }
+  if (error is PortfolioServerException &&
+      error.statusCode == HttpStatus.notFound) {
+    return 'The server has no portfolio yet.';
+  }
+  return _safeMessage(error, token);
+}
+
+String _safeMessage(Object error, String token) {
+  final message = switch (error) {
+    ArgumentError() => error.message.toString(),
+    StateError() => error.message,
+    _ => error.toString(),
+  };
+  return token.isEmpty ? message : message.replaceAll(token, '[redacted]');
+}
+
+class _RepositoryError extends StatelessWidget {
+  const _RepositoryError({
+    required this.message,
+    this.onRetry,
+    this.onChangeServer,
+  });
+
+  final String message;
+  final VoidCallback? onRetry;
+  final VoidCallback? onChangeServer;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            'Could not open investment data: $error',
-            textAlign: TextAlign.center,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppTheme.space24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(message, textAlign: TextAlign.center),
+                if (onRetry != null || onChangeServer != null) ...[
+                  const SizedBox(height: AppTheme.space16),
+                  Wrap(
+                    spacing: AppTheme.space12,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      if (onRetry != null)
+                        FilledButton(
+                          onPressed: onRetry,
+                          child: const Text('Retry'),
+                        ),
+                      if (onChangeServer != null)
+                        TextButton(
+                          onPressed: onChangeServer,
+                          child: const Text('Change server'),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),

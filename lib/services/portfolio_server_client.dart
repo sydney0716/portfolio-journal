@@ -408,6 +408,9 @@ class PortfolioServerException implements Exception {
   final String message;
   final int? statusCode;
 
+  bool get canUseOfflineCache =>
+      this is PortfolioServerTransportException || (statusCode ?? 0) >= 500;
+
   @override
   String toString() => message;
 }

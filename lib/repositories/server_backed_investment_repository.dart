@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import '../models/models.dart';
 import '../services/market_data_service.dart';
 import '../services/portfolio_server_client.dart';
@@ -36,6 +38,8 @@ class ServerBackedInvestmentRepository implements InvestmentRepository {
 
   static Future<ServerBackedInvestmentRepository> open({
     required PortfolioServerApi client,
+    bool allowOffline = true,
+    Directory? cacheDirectory,
     File? cacheFile,
     File? metadataFile,
     MarketDataService? marketDataService,
@@ -44,17 +48,34 @@ class ServerBackedInvestmentRepository implements InvestmentRepository {
   }) async {
     final resolvedCacheFile =
         cacheFile ??
-        await LocalJsonInvestmentRepository.defaultStorageFile(
-          fileName: cacheFileName,
-        );
-    final resolvedMetadataFile =
+        (cacheDirectory != null
+            ? File.fromUri(cacheDirectory.uri.resolve(cacheFileName))
+            : await LocalJsonInvestmentRepository.defaultStorageFile(
+                fileName: cacheFileName,
+              ));
+    var resolvedMetadataFile =
         metadataFile ??
-        File(
-          '${resolvedCacheFile.parent.path}'
-          '${Platform.pathSeparator}$metadataFileName',
+        File.fromUri(resolvedCacheFile.uri.resolve(metadataFileName));
+    var selectedCacheFile = resolvedCacheFile;
+    if (cacheFile == null && metadataFile == null) {
+      // Preserve existing cache and rollback evidence for its original URL.
+      // Each other URL gets its own cache pair.
+      final legacy = await DurableJsonFile.candidates(
+        resolvedMetadataFile,
+        _ServerCacheMetadata.fromJson,
+      );
+      final url = client.baseUrl.toString();
+      if (legacy.isEmpty || legacy.first.value.serverUrl != url) {
+        final key = sha256.convert(utf8.encode(url));
+        final directory = resolvedCacheFile.uri.resolve('server_cache/$key/');
+        selectedCacheFile = File.fromUri(directory.resolve(cacheFileName));
+        resolvedMetadataFile = File.fromUri(
+          directory.resolve(metadataFileName),
         );
+      }
+    }
     final recovery = await _recoverCachePair(
-      resolvedCacheFile,
+      selectedCacheFile,
       resolvedMetadataFile,
     );
     final savedMetadata = recovery.metadata;
@@ -75,14 +96,14 @@ class ServerBackedInvestmentRepository implements InvestmentRepository {
         remoteRevision: remote.revision,
       );
     } on PortfolioServerException catch (error) {
-      if (!_canUseOfflineCache(error)) rethrow;
+      if (!allowOffline || !error.canUseOfflineCache) rethrow;
       offlineError = error;
     }
     if (remote == null && savedMetadata == null) throw offlineError!;
     LocalJsonInvestmentRepository cache;
     try {
       cache = await LocalJsonInvestmentRepository.open(
-        storageFile: resolvedCacheFile,
+        storageFile: selectedCacheFile,
         marketDataService: marketDataService,
         writeCheckpoint: cacheWriteCheckpoint,
       );
@@ -91,14 +112,14 @@ class ServerBackedInvestmentRepository implements InvestmentRepository {
       // A cache is replaceable. Validate the authoritative ledger in a separate
       // store before touching damaged originals, then preserve them on promotion.
       final staging = File(
-        '${resolvedCacheFile.path}.rehydrating.${DateTime.now().microsecondsSinceEpoch}',
+        '${selectedCacheFile.path}.rehydrating.${DateTime.now().microsecondsSinceEpoch}',
       );
       final temporary = await LocalJsonInvestmentRepository.open(
         storageFile: staging,
       );
       try {
         await temporary.replaceLedgerDocument(remote.ledger);
-        await DurableJsonFile.promote(resolvedCacheFile, staging);
+        await DurableJsonFile.promote(selectedCacheFile, staging);
       } finally {
         temporary.close();
         for (final suffix in ['', '.previous', '.tmp']) {
@@ -107,7 +128,7 @@ class ServerBackedInvestmentRepository implements InvestmentRepository {
         }
       }
       cache = await LocalJsonInvestmentRepository.open(
-        storageFile: resolvedCacheFile,
+        storageFile: selectedCacheFile,
         marketDataService: marketDataService,
         writeCheckpoint: cacheWriteCheckpoint,
       );
@@ -215,7 +236,7 @@ class ServerBackedInvestmentRepository implements InvestmentRepository {
         }
         await _applyRemoteState(remote, minimumRevision: _metadata.revision);
       } on PortfolioServerException catch (error) {
-        if (!_canUseOfflineCache(error)) rethrow;
+        if (!error.canUseOfflineCache) rethrow;
         _serverAvailable = false;
       }
       return _cache.refresh();
@@ -447,11 +468,6 @@ class ServerBackedInvestmentRepository implements InvestmentRepository {
       }
     }
     return (metadata: null, guard: guard);
-  }
-
-  static bool _canUseOfflineCache(PortfolioServerException error) {
-    return error is PortfolioServerTransportException ||
-        (error.statusCode ?? 0) >= 500;
   }
 
   static void _verifyServerIdentity(

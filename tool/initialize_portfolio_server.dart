@@ -35,7 +35,7 @@ Future<void> main(List<String> arguments) async {
     }
 
     stdout.writeln('Source: ${sourceFile.path}');
-    stdout.writeln('Destination: ${configuration.serverUrl!.origin}');
+    stdout.writeln('Destination: ${configuration.serverUrl.origin}');
     stdout.writeln(
       'Ledger: ${transactions.length} transactions, '
       '${entries.length} journal entries',
@@ -50,8 +50,8 @@ Future<void> main(List<String> arguments) async {
     }
 
     final client = HttpPortfolioServerClient(
-      baseUrl: configuration.serverUrl!,
-      bearerToken: configuration.serverToken!,
+      baseUrl: configuration.serverUrl,
+      bearerToken: configuration.serverToken,
     );
     try {
       final existing = await client.fetchState();
@@ -84,7 +84,6 @@ AppConfiguration? _serverConfiguration() {
   try {
     final environment = Platform.environment;
     return AppConfiguration.fromValues(
-      dataMode: 'server',
       serverUrl: environment['PORTFOLIO_JOURNAL_SERVER_URL'],
       serverToken: environment['PORTFOLIO_JOURNAL_SERVER_TOKEN'],
     );
