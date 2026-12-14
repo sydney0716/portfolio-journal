@@ -25,6 +25,31 @@ const _duplicateLabelAssetTwo = Asset(
 );
 
 void main() {
+  testWidgets('portfolio marks holdings totals when FX is stale', (
+    tester,
+  ) async {
+    await _pumpPortfolio(tester, _StaleFxPortfolioRepository());
+
+    final marker = find.byKey(const Key('valuation-stale-marker'));
+    expect(
+      find.descendant(of: marker, matching: find.text('Stale')),
+      findsOneWidget,
+    );
+    final invested = tester.getTopLeft(find.text('Invested'));
+    final markerTopLeft = tester.getTopLeft(marker);
+    expect(markerTopLeft.dx, invested.dx);
+    expect(markerTopLeft.dy, lessThan(invested.dy));
+  });
+
+  testWidgets('portfolio leaves holdings totals unmarked when fresh', (
+    tester,
+  ) async {
+    await _pumpPortfolio(tester, MockInvestmentRepository.seeded());
+
+    expect(find.text('Invested'), findsOneWidget);
+    expect(find.byKey(const Key('valuation-stale-marker')), findsNothing);
+  });
+
   testWidgets('portfolio puts allocation first and keeps heatmap off page', (
     tester,
   ) async {

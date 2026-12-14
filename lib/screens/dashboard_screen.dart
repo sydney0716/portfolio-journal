@@ -328,10 +328,8 @@ class _MarketIndicatorItem extends StatelessWidget {
                 asOf: indicator.asOf,
                 status: indicator.status,
               ).isFreshAt(DateTime.now()))
-                Text(
-                  'Stale',
-                  key: Key('indicator-freshness-${indicator.id}'),
-                  style: textTheme.labelSmall?.copyWith(color: AppTheme.amber),
+                StaleMarker(
+                  textKey: Key('indicator-freshness-${indicator.id}'),
                 ),
             ],
           ),
@@ -387,9 +385,20 @@ class _DashboardValueHeader extends StatelessWidget {
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
-                  child: Text(
-                    formatCurrency(data.snapshot.totalValue),
-                    style: textTheme.headlineMedium,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        formatCurrency(data.snapshot.totalValue),
+                        style: textTheme.headlineMedium,
+                      ),
+                      if (data.snapshot.hasStaleValuation) ...[
+                        const SizedBox(width: AppTheme.space8),
+                        const StaleMarker(key: Key('valuation-stale-marker')),
+                      ],
+                    ],
                   ),
                 ),
                 Text(

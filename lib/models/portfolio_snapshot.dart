@@ -153,6 +153,19 @@ class PortfolioSnapshot {
   final DataFreshness fxFreshness;
   final RefreshOutcome? refreshOutcome;
 
+  bool get hasStaleValuation {
+    if (holdings.isNotEmpty && priceFreshness.isProblem) return true;
+    if (!fxFreshness.isProblem) return false;
+
+    final base = baseCurrency.toUpperCase();
+    return holdings.any(
+          (holding) => holding.asset.currency.toUpperCase() != base,
+        ) ||
+        cashBalances.entries.any(
+          (entry) => entry.value != 0 && entry.key.toUpperCase() != base,
+        );
+  }
+
   double get cashBalance {
     return ExchangeRateHelper.baseCashBalance(
       cashBalances: cashBalances,

@@ -20,6 +20,79 @@ const _krwAsset = Asset(
 );
 
 void main() {
+  group('stale valuation', () {
+    const stale = DataFreshness(status: DataFreshnessStatus.stale);
+    const usdHolding = Holding(
+      asset: _usdAsset,
+      quantity: 2,
+      averagePrice: 8,
+      latestPrice: 10,
+    );
+    const krwHolding = Holding(
+      asset: _krwAsset,
+      quantity: 1,
+      averagePrice: 9000,
+      latestPrice: 10000,
+    );
+    final empty = PortfolioSnapshot(
+      holdings: const [],
+      refreshedAt: DateTime(2026, 6, 1),
+      exchangeRates: const {'USD': 1400.0},
+      baseCurrency: 'krw',
+    );
+
+    test('stale prices affect holdings', () {
+      final snapshot = empty.copyWith(
+        holdings: [krwHolding],
+        priceFreshness: stale,
+      );
+      expect(snapshot.hasStaleValuation, isTrue);
+    });
+
+    test('stale prices do not affect cash-only valuation', () {
+      final snapshot = empty.copyWith(
+        cashBalances: {'KRW': 5000},
+        priceFreshness: stale,
+      );
+      expect(snapshot.hasStaleValuation, isFalse);
+    });
+
+    test('stale FX affects foreign holdings', () {
+      final snapshot = empty.copyWith(
+        holdings: [usdHolding],
+        fxFreshness: stale,
+      );
+      expect(snapshot.hasStaleValuation, isTrue);
+    });
+
+    test('stale FX does not affect base-currency holdings and cash', () {
+      final snapshot = empty.copyWith(
+        holdings: [krwHolding],
+        cashBalances: {'KRW': 5000},
+        fxFreshness: stale,
+      );
+      expect(snapshot.hasStaleValuation, isFalse);
+    });
+
+    for (final amount in [5.0, -5.0, 0.0]) {
+      test('stale FX with foreign cash balance $amount', () {
+        final snapshot = empty.copyWith(
+          cashBalances: {'usd': amount},
+          fxFreshness: stale,
+        );
+        expect(snapshot.hasStaleValuation, amount != 0);
+      });
+    }
+
+    test('fresh prices and FX leave foreign valuation unmarked', () {
+      final snapshot = empty.copyWith(
+        holdings: [usdHolding],
+        cashBalances: {'USD': 5},
+      );
+      expect(snapshot.hasStaleValuation, isFalse);
+    });
+  });
+
   test(
     'freshness expires despite a saved fresh flag and allows a market weekend',
     () {

@@ -45,6 +45,69 @@ const _krwCash = Asset(
 );
 
 void main() {
+  for (final status in [DataFreshnessStatus.stale, DataFreshnessStatus.fresh]) {
+    testWidgets('asset market value marker with ${status.label} prices', (
+      tester,
+    ) async {
+      final repository = _AssetDetailRepository(
+        holdings: const [
+          Holding(
+            asset: _apple,
+            quantity: 4,
+            averagePrice: 100,
+            latestPrice: 125,
+          ),
+        ],
+        transactions: const [],
+        priceFreshness: DataFreshness(status: status),
+      );
+
+      await _pumpAssetDetail(tester, repository);
+
+      final marker = find.byKey(const Key('valuation-stale-marker'));
+      final label = find.text('Market value');
+      expect(label, findsOneWidget);
+      if (status == DataFreshnessStatus.fresh) {
+        expect(marker, findsNothing);
+      } else {
+        expect(
+          find.descendant(of: marker, matching: find.text('Stale')),
+          findsOneWidget,
+        );
+        expect(
+          tester.getTopLeft(marker).dx,
+          greaterThan(tester.getTopRight(label).dx),
+        );
+        expect(
+          tester.getTopLeft(marker).dy,
+          lessThan(tester.getBottomLeft(label).dy),
+        );
+      }
+    });
+  }
+
+  testWidgets('asset without a position has no valuation marker', (
+    tester,
+  ) async {
+    final repository = _AssetDetailRepository(
+      holdings: const [
+        Holding(
+          asset: _microsoft,
+          quantity: 1,
+          averagePrice: 200,
+          latestPrice: 250,
+        ),
+      ],
+      transactions: const [],
+      priceFreshness: const DataFreshness(status: DataFreshnessStatus.stale),
+    );
+
+    await _pumpAssetDetail(tester, repository);
+
+    expect(find.text('No current position'), findsOneWidget);
+    expect(find.byKey(const Key('valuation-stale-marker')), findsNothing);
+  });
+
   testWidgets(
     'asset page shows chart, position summary, and filtered activity',
     (tester) async {
@@ -584,11 +647,15 @@ String _fieldText(WidgetTester tester, Key key) {
 }
 
 class _AssetDetailRepository extends MockInvestmentRepository {
-  _AssetDetailRepository({required this.holdings, required this.transactions})
-    : super.seeded();
+  _AssetDetailRepository({
+    required this.holdings,
+    required this.transactions,
+    this.priceFreshness,
+  }) : super.seeded();
 
   final List<Holding> holdings;
   final List<TransactionRecord> transactions;
+  final DataFreshness? priceFreshness;
 
   @override
   List<Asset> get allAssets => const [_apple, _microsoft, _usdCash, _krwCash];
@@ -600,6 +667,7 @@ class _AssetDetailRepository extends MockInvestmentRepository {
       cashBalances: const {'KRW': 0},
       exchangeRates: const {'KRW': 1, 'USD': 1400},
       refreshedAt: DateTime(2026, 8, 1),
+      priceFreshness: priceFreshness,
     );
   }
 

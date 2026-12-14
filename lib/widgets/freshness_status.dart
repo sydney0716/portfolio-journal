@@ -1,4 +1,25 @@
+import 'package:flutter/material.dart';
+
 import '../models/models.dart';
+import '../theme/app_theme.dart';
+
+class StaleMarker extends StatelessWidget {
+  const StaleMarker({super.key, this.textKey});
+
+  final Key? textKey;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      'Stale',
+      key: textKey,
+      semanticsLabel: 'Stale data',
+      style: Theme.of(
+        context,
+      ).textTheme.labelSmall?.copyWith(color: AppTheme.amber),
+    );
+  }
+}
 
 String refreshOutcomeMessage(RefreshOutcome? outcome) {
   if (outcome == null) return 'Latest prices refreshed.';

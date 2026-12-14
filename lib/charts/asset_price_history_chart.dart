@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/freshness_status.dart';
 
 class AssetPriceHistoryChart extends StatelessWidget {
   const AssetPriceHistoryChart({
@@ -68,13 +69,7 @@ class AssetPriceHistoryMetadata extends StatelessWidget {
     if (!history.freshness.isProblem && history.failedSymbols.isEmpty) {
       return const SizedBox.shrink();
     }
-    return Text(
-      'Stale',
-      key: const Key('asset-history-freshness'),
-      style: Theme.of(
-        context,
-      ).textTheme.labelSmall?.copyWith(color: AppTheme.amber),
-    );
+    return const StaleMarker(textKey: Key('asset-history-freshness'));
   }
 }
 

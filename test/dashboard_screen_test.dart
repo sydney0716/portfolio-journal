@@ -20,6 +20,56 @@ const _asset = Asset(
 final _refreshedAt = DateTime(2026, 6, 1, 9, 30);
 
 void main() {
+  for (final status in [DataFreshnessStatus.stale, DataFreshnessStatus.fresh]) {
+    testWidgets('dashboard total marker with ${status.label} prices', (
+      tester,
+    ) async {
+      final repository = _DashboardRepository(
+        () async => _snapshot(
+          holdings: const [
+            Holding(
+              asset: _asset,
+              quantity: 10,
+              averagePrice: 8,
+              latestPrice: 12,
+            ),
+          ],
+          cash: 50,
+          priceFreshness: DataFreshness(status: status),
+        ),
+      );
+
+      await _pumpDashboard(tester, repository);
+      await tester.pumpAndSettle();
+
+      final marker = find.byKey(const Key('valuation-stale-marker'));
+      final totals = find.text('₩170');
+      expect(totals, findsNWidgets(2));
+      if (status == DataFreshnessStatus.fresh) {
+        expect(marker, findsNothing);
+      } else {
+        final label = find.descendant(of: marker, matching: find.text('Stale'));
+        expect(label, findsOneWidget);
+        expect(tester.widget<Text>(label).semanticsLabel, 'Stale data');
+        expect(tester.widget<Text>(label).style?.color, AppTheme.amber);
+        final total = totals.first;
+        expect(
+          tester.getTopLeft(marker).dx - tester.getTopRight(total).dx,
+          AppTheme.space8,
+        );
+        final totalRow = find.ancestor(
+          of: marker,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Row &&
+                widget.crossAxisAlignment == CrossAxisAlignment.baseline,
+          ),
+        );
+        expect(find.descendant(of: totalRow, matching: total), findsOneWidget);
+      }
+    });
+  }
+
   for (final age in [Duration.zero, const Duration(days: 85)]) {
     testWidgets('indicator freshness is concise for age $age', (tester) async {
       final repository = _DashboardRepository(

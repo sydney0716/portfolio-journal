@@ -7,6 +7,7 @@ import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
 import '../widgets/data_state_views.dart';
+import '../widgets/freshness_status.dart';
 import '../widgets/section_panel.dart';
 import 'transactions_screen.dart';
 
@@ -375,7 +376,10 @@ class _AssetOverviewRow extends StatelessWidget {
           title: 'Current position',
           child: data.position == null
               ? const _NoCurrentPosition()
-              : _PositionSummary(holding: data.position!),
+              : _PositionSummary(
+                  holding: data.position!,
+                  hasStaleValuation: data.snapshot.hasStaleValuation,
+                ),
         );
         if (constraints.maxWidth >= 840) {
           return KeyedSubtree(
@@ -667,9 +671,13 @@ class _HistoryMessagePanel extends StatelessWidget {
 }
 
 class _PositionSummary extends StatelessWidget {
-  const _PositionSummary({required this.holding});
+  const _PositionSummary({
+    required this.holding,
+    required this.hasStaleValuation,
+  });
 
   final Holding holding;
+  final bool hasStaleValuation;
 
   @override
   Widget build(BuildContext context) {
@@ -692,6 +700,7 @@ class _PositionSummary extends StatelessWidget {
             currency: holding.asset.currency,
           ),
           valueKey: const Key('asset-position-market-value'),
+          showStaleMarker: hasStaleValuation,
         ),
         _PositionSummaryValue(
           label: 'Unrealized P&L',
@@ -716,12 +725,14 @@ class _PositionSummaryValue extends StatelessWidget {
     required this.value,
     required this.valueKey,
     this.valueColor,
+    this.showStaleMarker = false,
   });
 
   final String label;
   final String value;
   final Key valueKey;
   final Color? valueColor;
+  final bool showStaleMarker;
 
   @override
   Widget build(BuildContext context) {
@@ -729,7 +740,19 @@ class _PositionSummaryValue extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: textTheme.labelMedium),
+        if (showStaleMarker)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Flexible(child: Text(label, style: textTheme.labelMedium)),
+              const SizedBox(width: AppTheme.space8),
+              const StaleMarker(key: Key('valuation-stale-marker')),
+            ],
+          )
+        else
+          Text(label, style: textTheme.labelMedium),
         const SizedBox(height: AppTheme.space8),
         FittedBox(
           fit: BoxFit.scaleDown,
