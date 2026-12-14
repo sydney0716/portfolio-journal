@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../models/display_preferences.dart';
@@ -36,8 +38,12 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   static const _settingsLabel = 'Settings';
+  static const _dashboardIndex = 0;
+  static const _portfolioIndex = 1;
+  static const _transactionsIndex = 2;
+  static const _settingsIndex = 3;
 
-  var _selectedIndex = 0;
+  var _selectedIndex = _dashboardIndex;
   var _showStatusChip = true;
   var _twoLineCompactHoldings = true;
   late MarketRefreshPreferences _refreshPreferences;
@@ -45,11 +51,95 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _autoRefreshInFlight = false;
   bool _appIsResumed = true;
   var _marketDataRevision = 0;
+  final _dashboardKey = GlobalKey<DashboardScreenState>();
+  final _transactionsKey = GlobalKey<TransactionsScreenState>();
+  final _settingsKey = GlobalKey<SettingsScreenState>();
+
+  late final _menus = [
+    PlatformMenu(
+      label: 'Portfolio Journal',
+      menus: [
+        const PlatformProvidedMenuItem(
+          type: PlatformProvidedMenuItemType.about,
+        ),
+        PlatformMenuItem(
+          label: 'Settings…',
+          shortcut: const SingleActivator(LogicalKeyboardKey.comma, meta: true),
+          onSelected: () => _selectDestination(_settingsIndex),
+        ),
+        const PlatformProvidedMenuItem(
+          type: PlatformProvidedMenuItemType.servicesSubmenu,
+        ),
+        const PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.hide),
+        const PlatformProvidedMenuItem(
+          type: PlatformProvidedMenuItemType.hideOtherApplications,
+        ),
+        const PlatformProvidedMenuItem(
+          type: PlatformProvidedMenuItemType.showAllApplications,
+        ),
+        const PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.quit),
+      ],
+    ),
+    PlatformMenu(
+      label: 'File',
+      menus: [
+        PlatformMenuItem(
+          label: 'New Transaction',
+          shortcut: const SingleActivator(LogicalKeyboardKey.keyN, meta: true),
+          onSelected: _newTransaction,
+        ),
+      ],
+    ),
+    PlatformMenu(
+      label: 'View',
+      menus: [
+        PlatformMenuItem(
+          label: 'Dashboard',
+          shortcut: const SingleActivator(
+            LogicalKeyboardKey.digit1,
+            meta: true,
+          ),
+          onSelected: () => _selectDestination(_dashboardIndex),
+        ),
+        PlatformMenuItem(
+          label: 'Portfolio',
+          shortcut: const SingleActivator(
+            LogicalKeyboardKey.digit2,
+            meta: true,
+          ),
+          onSelected: () => _selectDestination(_portfolioIndex),
+        ),
+        PlatformMenuItem(
+          label: 'Transactions',
+          shortcut: const SingleActivator(
+            LogicalKeyboardKey.digit3,
+            meta: true,
+          ),
+          onSelected: () => _selectDestination(_transactionsIndex),
+        ),
+        PlatformMenuItem(
+          label: 'Refresh Prices',
+          shortcut: const SingleActivator(LogicalKeyboardKey.keyR, meta: true),
+          onSelected: _refreshPrices,
+        ),
+      ],
+    ),
+    const PlatformMenu(
+      label: 'Window',
+      menus: [
+        PlatformProvidedMenuItem(
+          type: PlatformProvidedMenuItemType.minimizeWindow,
+        ),
+        PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.zoomWindow),
+      ],
+    ),
+  ];
 
   late final List<_Destination> _destinations = [
     _Destination(
       label: 'Dashboard',
       builder: () => DashboardScreen(
+        key: _dashboardKey,
         dataRevision: _marketDataRevision,
         repository: widget.repository,
         onRefreshAttempted: _recordManualRefreshAttempt,
@@ -66,6 +156,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _Destination(
       label: 'Transactions',
       builder: () => TransactionsScreen(
+        key: _transactionsKey,
         repository: widget.repository,
         dataRevision: _marketDataRevision,
         onLedgerChanged: () => setState(() => _marketDataRevision += 1),
@@ -74,6 +165,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _Destination(
       label: _settingsLabel,
       builder: () => SettingsScreen(
+        key: _settingsKey,
         repository: widget.repository,
         showStatusChip: _showStatusChip,
         onShowStatusChipChanged: (value) {
@@ -125,7 +217,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final selected = _destinations[_selectedIndex];
-    return LayoutBuilder(
+    final shell = LayoutBuilder(
       builder: (context, constraints) {
         final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
         final navigation = [
@@ -137,7 +229,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               selected: index == _selectedIndex,
               onPressed: () {
                 if (layout.isCompact) Navigator.of(context).maybePop();
-                setState(() => _selectedIndex = index);
+                _selectDestination(index);
               },
             ),
         ];
@@ -211,12 +303,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             padding: const EdgeInsets.all(AppTheme.space8),
                             child: _ModeChip(
                               storageStatus: widget.repository.storageStatus,
-                              onPressed: () => setState(() {
-                                _selectedIndex = _destinations.indexWhere(
-                                  (destination) =>
-                                      destination.label == _settingsLabel,
-                                );
-                              }),
+                              onPressed: () =>
+                                  _selectDestination(_settingsIndex),
                             ),
                           ),
                       ],
@@ -235,6 +323,25 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         );
       },
     );
+    if (defaultTargetPlatform != TargetPlatform.macOS) return shell;
+    return PlatformMenuBar(menus: _menus, child: shell);
+  }
+
+  void _selectDestination(int index) {
+    setState(() => _selectedIndex = index);
+  }
+
+  void _newTransaction() {
+    _selectDestination(_transactionsIndex);
+    unawaited(_transactionsKey.currentState?.showAddDialog());
+  }
+
+  void _refreshPrices() {
+    if (_autoRefreshInFlight ||
+        (_settingsKey.currentState?.isRefreshing ?? false)) {
+      return;
+    }
+    _dashboardKey.currentState?.refreshPrices();
   }
 
   void _saveDisplayPreferences() {

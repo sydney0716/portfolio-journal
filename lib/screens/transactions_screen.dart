@@ -58,15 +58,16 @@ class TransactionsScreen extends StatefulWidget {
   final VoidCallback? onLedgerChanged;
 
   @override
-  State<TransactionsScreen> createState() => _TransactionsScreenState();
+  State<TransactionsScreen> createState() => TransactionsScreenState();
 }
 
-class _TransactionsScreenState extends State<TransactionsScreen> {
+class TransactionsScreenState extends State<TransactionsScreen> {
   late Future<_TransactionsData> _future;
   var _filter = const _TransactionFilter();
   var _sortMode = _TransactionSortMode.current;
   var _pageIndex = 0;
   final Set<String> _expandedAssetGroups = {};
+  bool _addDialogInFlight = false;
 
   @override
   void initState() {
@@ -176,11 +177,21 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     });
   }
 
-  Future<void> _showAddDialog() async {
+  Future<void> showAddDialog() async {
+    if (_addDialogInFlight) return;
     if (widget.repository.storageStatus.isReadOnlyCache) {
       _showReadOnlyCacheMessage();
       return;
     }
+    _addDialogInFlight = true;
+    try {
+      await _showAddDialog();
+    } finally {
+      _addDialogInFlight = false;
+    }
+  }
+
+  Future<void> _showAddDialog() async {
     final PortfolioSnapshot snapshot;
     try {
       snapshot = await widget.repository.getSnapshot();
@@ -314,7 +325,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   child: const Text('Clear'),
                 ),
               FilledButton(
-                onPressed: _showAddDialog,
+                onPressed: showAddDialog,
                 child: const Text('Add entry'),
               ),
             ],

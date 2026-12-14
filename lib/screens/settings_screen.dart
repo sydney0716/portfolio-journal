@@ -30,12 +30,14 @@ class SettingsScreen extends StatefulWidget {
   final VoidCallback? onRefreshAttempted;
 
   @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
+  State<SettingsScreen> createState() => SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class SettingsScreenState extends State<SettingsScreen> {
   bool _refreshing = false;
   RefreshOutcome? _refreshOutcome;
+
+  bool get isRefreshing => _refreshing;
 
   Future<void> _refreshMarketData() async {
     setState(() {

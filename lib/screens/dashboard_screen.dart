@@ -26,12 +26,13 @@ class DashboardScreen extends StatefulWidget {
   final int dataRevision;
 
   @override
-  State<DashboardScreen> createState() => _DashboardScreenState();
+  State<DashboardScreen> createState() => DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class DashboardScreenState extends State<DashboardScreen> {
   late Future<_DashboardData> _future;
   var _heatmapMetric = PortfolioHeatmapMetric.dayChange;
+  bool _refreshInFlight = false;
 
   @override
   void initState() {
@@ -94,14 +95,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         );
       }
-      return _load();
+      return await _load();
     } finally {
+      _refreshInFlight = false;
       widget.onRefreshAttempted?.call();
     }
   }
 
-  void _refresh() {
+  void refreshPrices() {
+    if (_refreshInFlight) return;
     setState(() {
+      _refreshInFlight = true;
       _future = _refreshAndLoad();
     });
   }
@@ -161,7 +165,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   _DashboardValueHeader(
                     data: data,
                     isRefreshing: isLoading,
-                    onRefresh: _refresh,
+                    onRefresh: refreshPrices,
                   ),
                   if (data.isPortfolioEmpty) ...[
                     SizedBox(height: layout.sectionGap),

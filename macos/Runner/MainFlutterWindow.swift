@@ -21,6 +21,10 @@ class MainFlutterWindow: NSWindow {
       width: min(standardMinimumSize.width, visibleFrame.width * 0.92),
       height: min(standardMinimumSize.height, visibleFrame.height * 0.92))
     self.contentViewController = flutterViewController
+    self.titlebarAppearsTransparent = true
+    self.titleVisibility = .hidden
+    self.backgroundColor = NSColor(srgbRed: 17.0 / 255, green: 17.0 / 255,
+                                   blue: 19.0 / 255, alpha: 1)
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
