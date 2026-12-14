@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/app/app_configuration.dart';
 import 'package:portfolio_journal/app/investment_app.dart';
+import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
 import 'package:portfolio_journal/repositories/local_json_investment_repository.dart';
 import 'package:portfolio_journal/repositories/server_backed_investment_repository.dart';
@@ -228,6 +230,82 @@ void main() {
     expect(localLedger.readAsStringSync(), 'Existing local ledger');
   });
 
+  testWidgets(
+    'Settings reopens against the new server after saving credentials',
+    (tester) async {
+      final harness = _Harness(tester, directory, client, saved: _saved);
+      await harness.start();
+      final originalRepository = harness.repository;
+      await harness.changeServer(_saved);
+      await harness.connect(_new, changingServer: true);
+
+      expect(find.byType(ConnectScreen), findsNothing);
+      expect(harness.repository, isNot(same(originalRepository)));
+      expect(harness.store.credentials, _new);
+      expect(harness.store.saves, 1);
+      await harness.changeServer(_new);
+      await tester.tap(find.text('Cancel'));
+      await harness.settle();
+
+      client.error = _offline;
+      await harness.start();
+      expect(harness.repository.storageStatus.isReadOnlyCache, isTrue);
+      await harness.store.save(_saved);
+      await harness.start();
+      expect(harness.repository.storageStatus.isReadOnlyCache, isTrue);
+    },
+  );
+
+  testWidgets('cancelling and failed changes keep the Settings session', (
+    tester,
+  ) async {
+    final harness = _Harness(tester, directory, client, saved: _saved);
+    await harness.start();
+    final originalRepository = harness.repository;
+
+    await harness.changeServer(_saved);
+    final fetches = client.fetches;
+    await tester.tap(find.text('Cancel'));
+    await harness.settle();
+    expect(client.fetches, fetches);
+    expect(harness.repository, same(originalRepository));
+    expect(find.text(Uri.parse(_saved.url).host), findsOneWidget);
+
+    await tester.tap(find.text('Change server'));
+    await harness.settle();
+    client.error = const PortfolioServerException(
+      'Unauthorized.',
+      statusCode: 401,
+    );
+    await harness.connect(_new, changingServer: true);
+    expect(find.text('Token was rejected.'), findsOneWidget);
+    expect(harness.store.credentials, _saved);
+    expect(harness.store.saves, 0);
+    await tester.tap(find.text('Cancel'));
+    await harness.settle();
+    expect(harness.repository, same(originalRepository));
+    expect(find.text(Uri.parse(_saved.url).host), findsOneWidget);
+    expect(client.writes, 0);
+  });
+
+  testWidgets('Settings can replace only the token for the same server URL', (
+    tester,
+  ) async {
+    final harness = _Harness(tester, directory, client, saved: _saved);
+    await harness.start();
+    final originalRepository = harness.repository;
+    await harness.changeServer(_saved);
+    await harness.connect((
+      url: _saved.url,
+      token: _new.token,
+    ), changingServer: true);
+
+    expect(find.byType(ConnectScreen), findsNothing);
+    expect(harness.repository, isNot(same(originalRepository)));
+    expect(harness.store.credentials, (url: _saved.url, token: _new.token));
+    expect(harness.store.saves, 1);
+  });
+
   testWidgets('other startup errors offer Change server', (tester) async {
     client.initialized = false;
     final harness = _Harness(tester, directory, client, saved: _saved);
@@ -305,7 +383,13 @@ class _Harness {
         environment: environment,
         credentialsStore: store,
         serverRepositoryLoader: _open,
-        refreshPreferencesStore: MemoryRefreshPreferencesStore(),
+        refreshPreferencesStore: MemoryRefreshPreferencesStore(
+          preferences: const MarketRefreshPreferences(
+            crypto: MarketRefreshInterval.manual,
+            securities: MarketRefreshInterval.manual,
+            fx: MarketRefreshInterval.manual,
+          ),
+        ),
         displayPreferencesStore: MemoryDisplayPreferencesStore(),
       ),
     );
@@ -318,9 +402,8 @@ class _Harness {
   }) async {
     this.configuration = configuration;
     client.baseUrl = configuration.serverUrl;
-    final attempt = tester.runAsync(() async {
-      // Capture errors for the app. runAsync reports uncaught errors directly
-      // to the test framework.
+    final attempt = Zone.root.run(() async {
+      // Run filesystem IO outside the fake clock and return errors to the app.
       try {
         final repository = await ServerBackedInvestmentRepository.open(
           client: client,
@@ -333,26 +416,52 @@ class _Harness {
       }
     });
     _pendingOpen = attempt;
-    final result = (await attempt)!;
+    final result = await attempt;
     if (result.error case final error?) throw error;
     return result.repository!;
   }
 
-  Future<void> settle() async {
+  Future<void> settle({bool expectOpen = false}) async {
     await tester.pump();
-    await _pendingOpen;
+    if (expectOpen) {
+      // A replacement waits on the old repository's real-async cache queue.
+      for (var tick = 0; _pendingOpen == null && tick < 20; tick++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
+      }
+      expect(_pendingOpen, isNotNull);
+    }
+    if (_pendingOpen case final opening?) {
+      await tester.runAsync(() async => opening);
+    }
     _pendingOpen = null;
     await tester.pumpAndSettle();
+  }
+
+  InvestmentRepository get repository =>
+      tester.widget<AppShell>(find.byType(AppShell)).repository;
+
+  Future<void> changeServer(ServerCredentials current) async {
+    await tester.tap(find.byKey(const Key('nav-settings')));
+    await settle();
+    expect(find.text(Uri.parse(current.url).host), findsOneWidget);
+    await tester.tap(find.text('Change server'));
+    await settle();
+    expect(fieldValue(_url), current.url);
+    expect(fieldValue(_token), isEmpty);
   }
 
   String fieldValue(Finder field) =>
       tester.widget<TextField>(field).controller!.text;
 
-  Future<void> connect(ServerCredentials credentials) async {
+  Future<void> connect(
+    ServerCredentials credentials, {
+    bool changingServer = false,
+  }) async {
     await tester.enterText(_url, credentials.url);
     await tester.enterText(_token, credentials.token);
     await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
-    await settle();
+    await settle(expectOpen: changingServer);
   }
 }
 

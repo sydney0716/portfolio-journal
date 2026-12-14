@@ -148,6 +148,73 @@ void main() {
     await tester.pumpAndSettle();
   }, variant: macOS);
 
+  testWidgets(
+    'offline status retries and reconnects before edits are enabled',
+    (tester) async {
+      final repository = _ReadOnlyRepository();
+      await _pumpApp(tester, repository: repository);
+
+      await tester.tap(find.text('Offline cache'));
+      await tester.pumpAndSettle();
+      expect(repository.reconnects, 1);
+      expect(find.text('Server not reachable.'), findsOneWidget);
+      expect(find.text('Offline cache'), findsOneWidget);
+
+      repository.canReconnect = true;
+      await tester.tap(find.text('Offline cache'));
+      await tester.pumpAndSettle();
+      expect(repository.reconnects, 2);
+      expect(find.text('Server'), findsOneWidget);
+
+      _menuItem(tester, 'New Transaction').onSelected!();
+      await tester.pumpAndSettle();
+      expect(find.text('Record ledger entry'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    },
+    variant: macOS,
+  );
+
+  testWidgets('resuming and both manual price refresh actions try reconnect', (
+    tester,
+  ) async {
+    final repository = _ReadOnlyRepository();
+    await _pumpApp(tester, repository: repository);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(repository.reconnects, 1);
+    expect(find.text('Server not reachable.'), findsNothing);
+
+    await tester.tap(find.byTooltip('Refresh latest prices'));
+    await tester.pumpAndSettle();
+    expect(repository.reconnects, 2);
+
+    _menuItem(tester, 'Portfolio').onSelected!();
+    await tester.pumpAndSettle();
+    repository.canReconnect = true;
+    _menuItem(tester, 'Refresh Prices').onSelected!();
+    await tester.pumpAndSettle();
+    expect(repository.reconnects, 3);
+    expect(find.text('Server'), findsOneWidget);
+    expect(find.byType(PortfolioScreen), findsOneWidget);
+  }, variant: macOS);
+
+  testWidgets('compact storage status can retry while offline', (tester) async {
+    final repository = _ReadOnlyRepository()..canReconnect = true;
+    await _pumpApp(tester, repository: repository);
+    await tester.binding.setSurfaceSize(const Size(390, 780));
+    await tester.pumpAndSettle();
+    final status = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.text('Offline cache'),
+    );
+    await tester.tap(status);
+    await tester.pumpAndSettle();
+    expect(repository.reconnects, 1);
+    expect(find.text('Server'), findsOneWidget);
+  });
+
   testWidgets('Refresh Prices is ignored during automatic refresh', (
     tester,
   ) async {
@@ -212,12 +279,32 @@ Future<void> _pumpApp(
 class _ReadOnlyRepository extends MockInvestmentRepository {
   _ReadOnlyRepository() : super.seeded();
 
+  bool _offline = true;
+  bool canReconnect = false;
+  int reconnects = 0;
+  int marketRefreshes = 0;
+
   @override
-  RepositoryStorageStatus get storageStatus => const RepositoryStorageStatus(
-    label: 'Offline cache',
+  RepositoryStorageStatus get storageStatus => RepositoryStorageStatus(
+    label: _offline ? 'Offline cache' : 'Server',
     isServerBacked: true,
-    isReadOnlyCache: true,
+    isReadOnlyCache: _offline,
   );
+
+  @override
+  Future<bool> reconnect() async {
+    reconnects++;
+    if (canReconnect) _offline = false;
+    return canReconnect;
+  }
+
+  @override
+  Future<PortfolioSnapshot> refreshMarketData({
+    Set<MarketDataCategory> categories = allMarketDataCategories,
+  }) {
+    marketRefreshes++;
+    return super.refreshMarketData(categories: categories);
+  }
 }
 
 class _PendingRefreshRepository extends MockInvestmentRepository {

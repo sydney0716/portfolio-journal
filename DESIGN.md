@@ -94,8 +94,9 @@ Rules:
   decorative icons: none beside titles, labels, settings rows, empty states,
   status chips, or inside text buttons. No logo glyph.
 - **Navigation (macOS):** a text-only sidebar, always expanded, on the
-  background color and separated by a hairline. The selected item uses a
-  `surfaceAlt` indicator and `text` color, not accent. Compact layouts
+  background color and separated by a hairline. The selected item uses
+  `text` color at weight 600, not accent or a background; only the hovered
+  item gets a `surfaceHover` background. Compact layouts
   use a drawer with the same text items.
 - **Sections:** a title row plus content. Add a panel surface only when the
   content must read as one object (a chart, a form).

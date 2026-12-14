@@ -23,6 +23,7 @@ abstract class InvestmentRepository {
 
   Future<PortfolioSnapshot> getSnapshot();
   Future<PortfolioSnapshot> refresh();
+  Future<bool> reconnect() async => false;
   Future<PortfolioSnapshot> refreshMarketData({
     Set<MarketDataCategory> categories = allMarketDataCategories,
   }) => refresh();

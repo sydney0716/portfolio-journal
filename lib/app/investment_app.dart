@@ -7,6 +7,7 @@ import '../models/models.dart';
 import '../repositories/investment_repository.dart';
 import '../repositories/investment_repository_factory.dart';
 import '../repositories/local_json_investment_repository.dart';
+import '../repositories/server_backed_investment_repository.dart';
 import '../screens/app_shell.dart';
 import '../screens/connect_screen.dart';
 import '../services/display_preferences_store.dart';
@@ -51,7 +52,7 @@ class InvestmentApp extends StatefulWidget {
 
 class _InvestmentAppState extends State<InvestmentApp> {
   Future<_AppDependencies?>? _dependenciesFuture;
-  AppConfiguration? _startupConfiguration;
+  AppConfiguration? _serverConfiguration;
   String _initialUrl = '';
 
   bool get _usesInjectedRepository =>
@@ -70,7 +71,7 @@ class _InvestmentAppState extends State<InvestmentApp> {
     if (widget.repositoryLoader case final loader?) {
       return _openDependencies(await loader());
     }
-    _startupConfiguration = null;
+    _serverConfiguration = null;
     _initialUrl = '';
     var configuration =
         widget.configuration ??
@@ -84,7 +85,7 @@ class _InvestmentAppState extends State<InvestmentApp> {
         serverToken: credentials.token,
       );
     }
-    _startupConfiguration = configuration;
+    _serverConfiguration = configuration;
     _initialUrl = configuration.serverUrl.toString();
     return _openDependencies(
       await widget.serverRepositoryLoader(configuration, allowOffline: true),
@@ -132,10 +133,16 @@ class _InvestmentAppState extends State<InvestmentApp> {
     );
   }
 
-  Future<String?> _connect(String url, String token) async {
+  Future<String?> _connect(
+    String url,
+    String token, {
+    InvestmentRepository? replacing,
+    VoidCallback? onConnected,
+  }) async {
     _AppDependencies? dependencies;
+    final AppConfiguration configuration;
     try {
-      final configuration = AppConfiguration.fromValues(
+      configuration = AppConfiguration.fromValues(
         serverUrl: url,
         serverToken: token,
       );
@@ -154,12 +161,43 @@ class _InvestmentAppState extends State<InvestmentApp> {
     }
     if (mounted) {
       setState(() {
+        _serverConfiguration = configuration;
         _dependenciesFuture = Future.value(dependencies);
       });
+      replacing?.close();
+      onConnected?.call();
     } else {
       dependencies.repository.close();
     }
     return null;
+  }
+
+  Future<bool> _changeConnectedServer(
+    BuildContext context,
+    InvestmentRepository repository,
+  ) async {
+    final navigator = Navigator.of(context);
+    final url = _serverConfiguration!.serverUrl.toString();
+    final switched = await navigator.push<bool>(
+      MaterialPageRoute(
+        builder: (context) => ConnectScreen(
+          initialUrl: url,
+          onCancel: () => navigator.pop(false),
+          onConnect: (url, token) {
+            Future<String?> connect() => _connect(
+              url,
+              token,
+              replacing: repository,
+              onConnected: () => navigator.pop(true),
+            );
+            return repository is ServerBackedInvestmentRepository
+                ? repository.openReplacement(connect)
+                : connect();
+          },
+        ),
+      ),
+    );
+    return switched ?? false;
   }
 
   void _retry() {
@@ -197,8 +235,14 @@ class _InvestmentAppState extends State<InvestmentApp> {
           }
           if (snapshot.hasData) {
             final dependencies = snapshot.data!;
+            final repository = dependencies.repository;
             return AppShell(
-              repository: dependencies.repository,
+              key: ObjectKey(repository),
+              repository: repository,
+              serverHost: _serverConfiguration?.serverUrl.host,
+              onChangeServer: _serverConfiguration == null
+                  ? null
+                  : () => _changeConnectedServer(context, repository),
               refreshPreferencesStore: dependencies.refreshPreferencesStore,
               initialRefreshPreferences: dependencies.refreshPreferences,
               displayPreferencesStore: dependencies.displayPreferencesStore,
@@ -207,7 +251,7 @@ class _InvestmentAppState extends State<InvestmentApp> {
           }
           if (snapshot.error case final error?
               when _dependenciesFuture != null) {
-            final token = _startupConfiguration?.serverToken ?? '';
+            final token = _serverConfiguration?.serverToken ?? '';
             if (!_usesInjectedRepository && _tokenRejected(error)) {
               return ConnectScreen(
                 initialUrl: _initialUrl,

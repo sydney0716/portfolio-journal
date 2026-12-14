@@ -24,6 +24,8 @@ class AppShell extends StatefulWidget {
     required this.initialRefreshPreferences,
     this.initialDisplayPreferences = const DisplayPreferences(),
     this.displayPreferencesStore,
+    this.serverHost,
+    this.onChangeServer,
   });
 
   final InvestmentRepository repository;
@@ -31,6 +33,8 @@ class AppShell extends StatefulWidget {
   final MarketRefreshPreferences initialRefreshPreferences;
   final DisplayPreferences initialDisplayPreferences;
   final DisplayPreferencesStore? displayPreferencesStore;
+  final String? serverHost;
+  final Future<bool> Function()? onChangeServer;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -50,6 +54,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Timer? _autoRefreshTimer;
   bool _autoRefreshInFlight = false;
   bool _appIsResumed = true;
+  bool _changingServer = false;
+  Future<bool>? _reconnection;
   var _marketDataRevision = 0;
   final _dashboardKey = GlobalKey<DashboardScreenState>();
   final _transactionsKey = GlobalKey<TransactionsScreenState>();
@@ -143,6 +149,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         dataRevision: _marketDataRevision,
         repository: widget.repository,
         onRefreshAttempted: _recordManualRefreshAttempt,
+        onRefreshRequested: _refreshPrices,
       ),
     ),
     _Destination(
@@ -167,6 +174,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       builder: () => SettingsScreen(
         key: _settingsKey,
         repository: widget.repository,
+        serverHost: widget.serverHost,
+        onChangeServer: widget.onChangeServer == null ? null : _changeServer,
         showStatusChip: _showStatusChip,
         onShowStatusChipChanged: (value) {
           setState(() => _showStatusChip = value);
@@ -208,6 +217,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appIsResumed = state == AppLifecycleState.resumed;
     if (_appIsResumed) {
+      if (_isOffline) unawaited(_reconnect());
       _scheduleNextAutomaticRefresh();
     } else {
       _autoRefreshTimer?.cancel();
@@ -246,6 +256,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             ),
                             child: _ModeChip(
                               storageStatus: widget.repository.storageStatus,
+                              onPressed: _isOffline ? _retryConnection : null,
                             ),
                           ),
                         ]
@@ -303,8 +314,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             padding: const EdgeInsets.all(AppTheme.space8),
                             child: _ModeChip(
                               storageStatus: widget.repository.storageStatus,
-                              onPressed: () =>
-                                  _selectDestination(_settingsIndex),
+                              onPressed: _isOffline
+                                  ? _retryConnection
+                                  : () => _selectDestination(_settingsIndex),
                             ),
                           ),
                       ],
@@ -328,20 +340,93 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _selectDestination(int index) {
+    if (_changingServer) return;
     setState(() => _selectedIndex = index);
   }
 
   void _newTransaction() {
+    if (_changingServer) return;
     _selectDestination(_transactionsIndex);
     unawaited(_transactionsKey.currentState?.showAddDialog());
   }
 
   void _refreshPrices() {
+    if (_changingServer) return;
+    if (_isOffline) {
+      unawaited(_refreshAfterReconnect());
+      return;
+    }
     if (_autoRefreshInFlight ||
         (_settingsKey.currentState?.isRefreshing ?? false)) {
       return;
     }
     _dashboardKey.currentState?.refreshPrices();
+  }
+
+  Future<void> _refreshAfterReconnect() async {
+    if (await _retryConnection() && mounted && !_changingServer) {
+      _dashboardKey.currentState?.refreshPrices(marketDataOnly: true);
+    }
+  }
+
+  bool get _isOffline => widget.repository.storageStatus.isReadOnlyCache;
+
+  Future<bool> _reconnect() async {
+    if (_changingServer) return false;
+    if (_reconnection case final pending?) return pending;
+    if (!_isOffline) return true;
+    final pending = _tryReconnect();
+    _reconnection = pending;
+    try {
+      return await pending;
+    } finally {
+      _reconnection = null;
+    }
+  }
+
+  Future<bool> _tryReconnect() async {
+    try {
+      if (!await widget.repository.reconnect()) return false;
+      if (mounted) setState(() => _marketDataRevision += 1);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _retryConnection() async {
+    final connected = await _reconnect();
+    if (!connected && mounted && !_changingServer) {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.removeCurrentSnackBar();
+      final layout = AdaptiveLayout.of(
+        context,
+        width: MediaQuery.sizeOf(context).width,
+      );
+      messenger.showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          width: layout.isCompact ? null : 400,
+          content: const Text('Server not reachable.'),
+        ),
+      );
+    }
+    return connected;
+  }
+
+  Future<void> _changeServer() async {
+    if (_changingServer) return;
+    _changingServer = true;
+    _autoRefreshTimer?.cancel();
+    var switched = false;
+    try {
+      switched = await widget.onChangeServer!();
+    } finally {
+      if (!switched) {
+        _changingServer = false;
+        if (mounted) _scheduleNextAutomaticRefresh();
+      }
+    }
   }
 
   void _saveDisplayPreferences() {
@@ -402,7 +487,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _scheduleNextAutomaticRefresh() {
     _autoRefreshTimer?.cancel();
-    if (!_appIsResumed || _autoRefreshInFlight) return;
+    if (!_appIsResumed || _autoRefreshInFlight || _changingServer) return;
 
     final now = DateTime.now().toUtc();
     final dueCategories = <MarketDataCategory>{};
@@ -445,6 +530,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     try {
       await _saveRefreshPreferences(preferences);
       try {
+        if (!mounted || _changingServer) return;
         await widget.repository.refreshMarketData(categories: categories);
         if (mounted) {
           setState(() => _marketDataRevision += 1);
@@ -498,12 +584,12 @@ class _NavigationItem extends StatelessWidget {
       button: true,
       selected: selected,
       child: Material(
-        color: selected ? AppTheme.surfaceAlt : Colors.transparent,
+        color: Colors.transparent,
         borderRadius: borderRadius,
         child: InkWell(
           onTap: onPressed,
           borderRadius: borderRadius,
-          hoverColor: selected ? Colors.transparent : AppTheme.surfaceHover,
+          hoverColor: AppTheme.surfaceHover,
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: AppTheme.space12,
@@ -513,6 +599,7 @@ class _NavigationItem extends StatelessWidget {
               label,
               style: Theme.of(context).textTheme.labelLarge?.copyWith(
                 color: selected ? AppTheme.text : AppTheme.textMuted,
+                fontWeight: selected ? FontWeight.w600 : null,
               ),
             ),
           ),

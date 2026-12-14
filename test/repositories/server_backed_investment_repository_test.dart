@@ -46,7 +46,7 @@ void main() {
     );
 
     expect((await repository.getTransactions()).single.id, 'remote-buy');
-    expect(repository.storageStatus.label, 'Server + local cache');
+    expect(repository.storageStatus.label, 'Server');
     expect(await cacheFile.exists(), isTrue);
     expect(await metadataFile.exists(), isTrue);
   });
@@ -120,6 +120,135 @@ void main() {
         throwsA(isA<PortfolioServerException>()),
       );
       expect(await repository.getTransactions(), hasLength(1));
+    },
+  );
+
+  test(
+    'offline reconnect catches up before another write can be sent',
+    () async {
+      final api = _FakePortfolioServerApi(initialLedger);
+      Future<ServerBackedInvestmentRepository> open() =>
+          ServerBackedInvestmentRepository.open(
+            client: api,
+            cacheFile: cacheFile,
+            metadataFile: metadataFile,
+            marketDataService: _NoMarketDataService(),
+          );
+
+      (await open()).close();
+      api.fetchError = const PortfolioServerTransportException('Offline.');
+      final repository = await open();
+      addTearDown(repository.close);
+
+      await expectLater(
+        repository.addTransaction(_buy(id: 'blocked-buy')),
+        throwsA(isA<PortfolioServerTransportException>()),
+      );
+      expect(api.expectedRevisions, isEmpty);
+      expect(await repository.reconnect(), isFalse);
+      api.fetchError = const PortfolioServerException(
+        'Unavailable.',
+        statusCode: 503,
+      );
+      expect(await repository.reconnect(), isFalse);
+      expect(repository.storageStatus.isReadOnlyCache, isTrue);
+
+      final source = await LocalJsonInvestmentRepository.open(
+        storageFile: sourceFile,
+        marketDataService: _NoMarketDataService(),
+      );
+      await source.addTransaction(_buy(id: 'other-device-buy'));
+      api.state = PortfolioServerState(
+        serverId: 'test-server',
+        portfolioId: 'primary',
+        revision: 2,
+        updatedAt: DateTime.utc(2025, 1, 2),
+        ledger: source.exportLedgerDocument(),
+      );
+      source.close();
+      api.fetchError = null;
+      final fetches = api.fetchCount;
+      expect(
+        await Future.wait([repository.reconnect(), repository.reconnect()]),
+        [true, true],
+      );
+      expect(api.fetchCount, fetches + 1);
+      expect(repository.storageStatus.label, 'Server');
+      expect(repository.storageStatus.isReadOnlyCache, isFalse);
+      expect(
+        (await repository.getTransactions()).map((row) => row.id),
+        contains('other-device-buy'),
+      );
+      await repository.addTransaction(_buy(id: 'connected-buy'));
+      expect(api.expectedRevisions, [2]);
+    },
+  );
+
+  test(
+    'reconnect rejects identity changes and stale revisions and surfaces auth errors',
+    () async {
+      final api = _FakePortfolioServerApi(initialLedger);
+      final online = await ServerBackedInvestmentRepository.open(
+        client: api,
+        cacheFile: cacheFile,
+        metadataFile: metadataFile,
+        marketDataService: _NoMarketDataService(),
+      );
+      await online.addTransaction(_buy(id: 'cached-buy'));
+      final saved = api.state!;
+      api.fetchError = const PortfolioServerTransportException('Offline.');
+      final offline = await ServerBackedInvestmentRepository.open(
+        client: api,
+        cacheFile: cacheFile,
+        metadataFile: metadataFile,
+        marketDataService: _NoMarketDataService(),
+      );
+      online.close();
+      addTearDown(offline.close);
+
+      api.fetchError = null;
+      for (final (serverId, revision, message) in [
+        ('different-server', 3, 'identity'),
+        (saved.serverId, 1, 'revision'),
+      ]) {
+        api.state = PortfolioServerState(
+          serverId: serverId,
+          portfolioId: saved.portfolioId,
+          revision: revision,
+          updatedAt: saved.updatedAt,
+          ledger: initialLedger,
+        );
+        await expectLater(
+          offline.reconnect(),
+          throwsA(
+            isA<PortfolioServerException>().having(
+              (error) => error.message,
+              'message',
+              contains(message),
+            ),
+          ),
+        );
+        expect(offline.storageStatus.isReadOnlyCache, isTrue);
+      }
+
+      for (final statusCode in [401, 403]) {
+        final rejection = PortfolioServerException(
+          'Rejected.',
+          statusCode: statusCode,
+        );
+        api.fetchError = rejection;
+        await expectLater(offline.reconnect(), throwsA(same(rejection)));
+        expect(offline.storageStatus.isReadOnlyCache, isTrue);
+      }
+      expect(
+        (await offline.getTransactions()).map((row) => row.id),
+        contains('cached-buy'),
+      );
+
+      api.fetchError = null;
+      api.state = saved;
+      await offline.refresh();
+      expect(offline.storageStatus.isReadOnlyCache, isFalse);
     },
   );
 

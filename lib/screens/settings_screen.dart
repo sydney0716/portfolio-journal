@@ -18,6 +18,8 @@ class SettingsScreen extends StatefulWidget {
     required this.refreshPreferences,
     required this.onRefreshPreferencesChanged,
     this.onRefreshAttempted,
+    this.serverHost,
+    this.onChangeServer,
   });
 
   final InvestmentRepository repository;
@@ -28,6 +30,8 @@ class SettingsScreen extends StatefulWidget {
   final MarketRefreshPreferences refreshPreferences;
   final ValueChanged<MarketRefreshPreferences> onRefreshPreferencesChanged;
   final VoidCallback? onRefreshAttempted;
+  final String? serverHost;
+  final VoidCallback? onChangeServer;
 
   @override
   State<SettingsScreen> createState() => SettingsScreenState();
@@ -84,6 +88,23 @@ class SettingsScreenState extends State<SettingsScreen> {
           padding: layout.screenPadding,
           child: Column(
             children: [
+              if (widget.serverHost case final host?) ...[
+                SectionPanel(
+                  title: 'Server',
+                  child: _SettingsList(
+                    children: [
+                      _SettingsTile(
+                        label: host,
+                        control: OutlinedButton(
+                          onPressed: widget.onChangeServer,
+                          child: const Text('Change server'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: layout.sectionGap),
+              ],
               SectionPanel(
                 title: 'Data',
                 child: _SettingsList(

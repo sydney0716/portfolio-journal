@@ -18,11 +18,13 @@ class DashboardScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.onRefreshAttempted,
+    this.onRefreshRequested,
     this.dataRevision = 0,
   });
 
   final InvestmentRepository repository;
   final VoidCallback? onRefreshAttempted;
+  final VoidCallback? onRefreshRequested;
   final int dataRevision;
 
   @override
@@ -70,9 +72,11 @@ class DashboardScreenState extends State<DashboardScreen> {
     return const [];
   }
 
-  Future<_DashboardData> _refreshAndLoad() async {
+  Future<_DashboardData> _refreshAndLoad({required bool marketDataOnly}) async {
     try {
-      final snapshot = await widget.repository.refresh();
+      final snapshot = marketDataOnly
+          ? await widget.repository.refreshMarketData()
+          : await widget.repository.refresh();
       final marketIndicators = await _loadMarketIndicators();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -102,11 +106,11 @@ class DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  void refreshPrices() {
+  void refreshPrices({bool marketDataOnly = false}) {
     if (_refreshInFlight) return;
     setState(() {
       _refreshInFlight = true;
-      _future = _refreshAndLoad();
+      _future = _refreshAndLoad(marketDataOnly: marketDataOnly);
     });
   }
 
@@ -165,7 +169,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                   _DashboardValueHeader(
                     data: data,
                     isRefreshing: isLoading,
-                    onRefresh: refreshPrices,
+                    onRefresh: widget.onRefreshRequested ?? refreshPrices,
                   ),
                   if (data.isPortfolioEmpty) ...[
                     SizedBox(height: layout.sectionGap),

@@ -12,7 +12,7 @@ import 'ledger_backup.dart';
 import 'investment_repository.dart';
 import 'local_json_investment_repository.dart';
 
-class ServerBackedInvestmentRepository implements InvestmentRepository {
+class ServerBackedInvestmentRepository extends InvestmentRepository {
   ServerBackedInvestmentRepository._({
     required this._client,
     required this._cache,
@@ -191,7 +191,7 @@ class ServerBackedInvestmentRepository implements InvestmentRepository {
       return RepositoryStorageStatus(
         label: _cacheDurabilityWarning
             ? 'Server saved; cache needs refresh'
-            : 'Server + local cache',
+            : 'Server',
         isServerBacked: true,
       );
     }
@@ -226,21 +226,36 @@ class ServerBackedInvestmentRepository implements InvestmentRepository {
   @override
   Future<PortfolioSnapshot> refresh() {
     return _serializeOperation(() async {
-      try {
-        final remote = await _client.fetchState();
-        if (remote == null) {
-          throw const PortfolioServerException(
-            'The server portfolio is no longer available.',
-            statusCode: HttpStatus.notFound,
-          );
-        }
-        await _applyRemoteState(remote, minimumRevision: _metadata.revision);
-      } on PortfolioServerException catch (error) {
-        if (!error.canUseOfflineCache) rethrow;
-        _serverAvailable = false;
-      }
+      await _refreshServerState();
       return _cache.refresh();
     });
+  }
+
+  @override
+  Future<bool> reconnect() => _serializeOperation(
+    () async => _serverAvailable || await _refreshServerState(),
+  );
+
+  /// Opening a replacement session can update this session's cache files.
+  Future<T> openReplacement<T>(Future<T> Function() open) =>
+      _serializeOperation(open);
+
+  Future<bool> _refreshServerState() async {
+    try {
+      final remote = await _client.fetchState();
+      if (remote == null) {
+        throw const PortfolioServerException(
+          'The server portfolio is no longer available.',
+          statusCode: HttpStatus.notFound,
+        );
+      }
+      await _applyRemoteState(remote, minimumRevision: _metadata.revision);
+      return true;
+    } on PortfolioServerException catch (error) {
+      if (!error.canUseOfflineCache) rethrow;
+      _serverAvailable = false;
+      return false;
+    }
   }
 
   @override

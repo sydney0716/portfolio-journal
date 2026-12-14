@@ -129,7 +129,7 @@ void main() {
       expect(await online.getTransactions(), hasLength(2));
       failMetadata = false;
       await online.refresh();
-      expect(online.storageStatus.label, 'Server + local cache');
+      expect(online.storageStatus.label, 'Server');
     },
   );
 
