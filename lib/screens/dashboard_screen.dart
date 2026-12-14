@@ -375,7 +375,7 @@ class _DashboardValueHeader extends StatelessWidget {
           child: Semantics(
             container: true,
             label:
-                '${formatCurrency(data.snapshot.totalValue)}, ${_formatSignedCurrency(data.unrealizedGainLoss)}',
+                '${formatCurrency(data.snapshot.totalValue)}, ${formatSignedCurrency(data.unrealizedGainLoss)}',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -399,13 +399,13 @@ class _DashboardValueHeader extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '${_formatSignedCurrency(data.snapshot.dayChangeValue)} (${formatSignedPercent(data.snapshot.dayChangePercent)}) Today',
+                  '${formatSignedCurrency(data.snapshot.dayChangeValue)} (${formatSignedPercent(data.snapshot.dayChangePercent)}) Today',
                   style: textTheme.bodyMedium?.copyWith(
                     color: AppTheme.changeColor(data.snapshot.dayChangeValue),
                   ),
                 ),
                 Text(
-                  '${_formatSignedCurrency(data.unrealizedGainLoss)} (${formatSignedPercent(data.snapshot.unrealizedGainLossPercent)}) Total Return',
+                  '${formatSignedCurrency(data.unrealizedGainLoss)} (${formatSignedPercent(data.snapshot.unrealizedGainLossPercent)}) Total Return',
                   style: textTheme.bodySmall?.copyWith(
                     color: AppTheme.changeColor(data.unrealizedGainLoss),
                   ),
@@ -637,11 +637,6 @@ class _DashboardData {
   }
 }
 
-String _formatSignedCurrency(double value) {
-  if (value > 0) return '+${formatCurrency(value)}';
-  return formatCurrency(value);
-}
-
 String _formatMarketIndicatorValue(MarketIndicator indicator) {
   if (indicator.type == MarketIndicatorType.exchangeRate) {
     return '₩${formatNumber(indicator.value, decimals: 2)}';
@@ -655,13 +650,10 @@ String _formatMarketIndicatorValue(MarketIndicator indicator) {
 String _formatMarketIndicatorPercentChange(MarketIndicator indicator) {
   final value = indicator.dayChangePercent;
   if (!value.isFinite) return '-';
-  final sign = value > 0
-      ? '+'
-      : value < 0
-      ? '-'
-      : '';
-  final percent = value.abs() * 100;
-  return '$sign${formatNumber(percent, decimals: _marketIndicatorDecimals(indicator))}%';
+  return formatSignedPercent(
+    value,
+    decimals: _marketIndicatorDecimals(indicator),
+  );
 }
 
 int _marketIndicatorDecimals(MarketIndicator indicator) {

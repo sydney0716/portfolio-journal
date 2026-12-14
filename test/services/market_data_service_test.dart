@@ -195,8 +195,7 @@ class _FakeUpbitMarketDataService extends UpbitMarketDataService {
   }
 }
 
-class _FakeServerMarketDataApi
-    implements PortfolioServerMarketDataApi, PortfolioServerMarketHistoryApi {
+class _FakeServerMarketDataApi implements PortfolioServerMarketDataApi {
   _FakeServerMarketDataApi({this.historyFreshnessStatus = 'stale'});
 
   List<PortfolioServerMarketAsset> assets = const [];

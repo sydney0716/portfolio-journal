@@ -153,8 +153,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                               right: AppTheme.space16,
                             ),
                             child: _ModeChip(
-                              storageStatus:
-                                  widget.repository.effectiveStorageStatus,
+                              storageStatus: widget.repository.storageStatus,
                             ),
                           ),
                         ]
@@ -211,8 +210,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           Padding(
                             padding: const EdgeInsets.all(AppTheme.space8),
                             child: _ModeChip(
-                              storageStatus:
-                                  widget.repository.effectiveStorageStatus,
+                              storageStatus: widget.repository.storageStatus,
                               onPressed: () => setState(() {
                                 _selectedIndex = _destinations.indexWhere(
                                   (destination) =>
@@ -340,9 +338,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     try {
       await _saveRefreshPreferences(preferences);
       try {
-        await widget.repository.refreshSelectedMarketData(
-          categories: categories,
-        );
+        await widget.repository.refreshMarketData(categories: categories);
         if (mounted) {
           setState(() => _marketDataRevision += 1);
         }

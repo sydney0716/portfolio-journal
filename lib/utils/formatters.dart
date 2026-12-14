@@ -6,6 +6,11 @@ String formatCurrency(double value, {String currency = 'KRW', String? symbol}) {
   return '$sign$prefix${formatNumber(absolute, decimals: decimals)}';
 }
 
+String formatSignedCurrency(double value, {String currency = 'KRW'}) {
+  final amount = formatCurrency(value, currency: currency);
+  return value > 0 ? '+$amount' : amount;
+}
+
 String formatNumber(double value, {int decimals = 2}) {
   if (!value.isFinite) return '—';
   final sign = value < 0 ? '-' : '';
@@ -58,9 +63,17 @@ String formatPercent(double value) {
   return '${(value * 100).toStringAsFixed(1)}%';
 }
 
-String formatSignedPercent(double value) {
-  if (value > 0) return '+${formatPercent(value)}';
-  return formatPercent(value);
+String formatSignedPercent(double value, {int? decimals}) {
+  if (decimals == null) {
+    final percent = formatPercent(value);
+    return value > 0 ? '+$percent' : percent;
+  }
+  final sign = value > 0
+      ? '+'
+      : value < 0
+      ? '-'
+      : '';
+  return '$sign${formatNumber(value.abs() * 100, decimals: decimals)}%';
 }
 
 String formatQuantity(double value) {

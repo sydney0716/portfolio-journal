@@ -189,6 +189,15 @@ void main() {
 
 class _MixedAgeApi implements PortfolioServerMarketDataApi {
   @override
+  Future<PortfolioServerMarketHistory> fetchMarketHistory({
+    required PortfolioServerMarketAsset asset,
+    required String range,
+    required String interval,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
   Future<PortfolioServerMarketSnapshot> fetchMarketData({
     required Iterable<PortfolioServerMarketAsset> assets,
     required bool includeExchangeRates,

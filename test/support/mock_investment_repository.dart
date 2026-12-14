@@ -1,7 +1,7 @@
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
 
-class MockInvestmentRepository implements InvestmentRepository {
+class MockInvestmentRepository extends InvestmentRepository {
   MockInvestmentRepository.seeded()
     : _assets = _seedAssets(),
       _cashBalances = const {'KRW': 50000000, 'USD': 80000},
@@ -132,6 +132,17 @@ class MockInvestmentRepository implements InvestmentRepository {
     _lastRefresh = DateTime.now();
     return getSnapshot();
   }
+
+  @override
+  Future<AssetPriceHistory> fetchAssetPriceHistory(
+    Asset asset, {
+    MarketHistoryRange range = MarketHistoryRange.sixMonths,
+    MarketHistoryInterval interval = MarketHistoryInterval.oneDay,
+  }) async => AssetPriceHistory.unavailable(
+    asset: asset,
+    range: range,
+    source: 'local-cache',
+  );
 
   @override
   Future<List<MarketIndicator>> getMarketIndicators() async {

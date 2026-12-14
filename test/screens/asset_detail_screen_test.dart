@@ -675,8 +675,7 @@ class _AssetDetailRepository extends MockInvestmentRepository {
   Future<List<TransactionRecord>> getTransactions() async => transactions;
 }
 
-class _HistoryAssetDetailRepository extends _AssetDetailRepository
-    implements AssetPriceHistoryRepository {
+class _HistoryAssetDetailRepository extends _AssetDetailRepository {
   _HistoryAssetDetailRepository({
     required super.holdings,
     required super.transactions,
@@ -704,8 +703,7 @@ class _HistoryAssetDetailRepository extends _AssetDetailRepository
   }
 }
 
-class _RetryHistoryAssetDetailRepository extends _AssetDetailRepository
-    implements AssetPriceHistoryRepository {
+class _RetryHistoryAssetDetailRepository extends _AssetDetailRepository {
   _RetryHistoryAssetDetailRepository({
     required super.holdings,
     required super.transactions,
@@ -727,8 +725,7 @@ class _RetryHistoryAssetDetailRepository extends _AssetDetailRepository
   }
 }
 
-class _ReadOnlyAssetDetailRepository extends _AssetDetailRepository
-    implements RepositoryStorageStatusProvider {
+class _ReadOnlyAssetDetailRepository extends _AssetDetailRepository {
   _ReadOnlyAssetDetailRepository({
     required super.holdings,
     required super.transactions,

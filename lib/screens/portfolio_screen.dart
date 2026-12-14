@@ -314,21 +314,19 @@ class _HoldingsTableState extends State<_HoldingsTable> {
     super.dispose();
   }
 
-  String _formatPrice(double value, Holding holding) {
-    return switch (widget.currencyMode) {
-      _HoldingsCurrencyMode.native => formatCurrency(
-        value,
-        currency: holding.asset.currency,
-      ),
-      _HoldingsCurrencyMode.krw => formatCurrency(
-        value *
-            ExchangeRateHelper.rateFor(
-              holding.asset.currency,
-              widget.exchangeRates,
-            ),
-        currency: 'KRW',
-      ),
-    };
+  String _formatPrice(double value, Holding holding, {bool signed = false}) {
+    final useKrw = widget.currencyMode == _HoldingsCurrencyMode.krw;
+    final currency = useKrw ? 'KRW' : holding.asset.currency;
+    final amount = useKrw
+        ? value *
+              ExchangeRateHelper.rateFor(
+                holding.asset.currency,
+                widget.exchangeRates,
+              )
+        : value;
+    return signed
+        ? formatSignedCurrency(amount, currency: currency)
+        : formatCurrency(amount, currency: currency);
   }
 
   String _formatMarketValue(Holding holding) {
@@ -345,12 +343,8 @@ class _HoldingsTableState extends State<_HoldingsTable> {
   }
 
   String _formatGainLoss(Holding holding) {
-    final amount = _formatPrice(holding.gainLoss, holding);
-    final signedAmount = holding.gainLoss > 0 ? '+$amount' : amount;
-    final percent = holding.gainLossPercent > 0
-        ? '+${formatPercent(holding.gainLossPercent)}'
-        : formatPercent(holding.gainLossPercent);
-    return '$signedAmount ($percent)';
+    final amount = _formatPrice(holding.gainLoss, holding, signed: true);
+    return '$amount (${formatSignedPercent(holding.gainLossPercent)})';
   }
 
   Widget _assetNameCell(Holding holding, AdaptiveTableMetrics metrics) {

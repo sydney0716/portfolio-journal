@@ -10,13 +10,7 @@ import 'ledger_backup.dart';
 import 'investment_repository.dart';
 import 'local_json_investment_repository.dart';
 
-class ServerBackedInvestmentRepository
-    implements
-        InvestmentRepository,
-        MarketDataRefreshRepository,
-        AssetPriceHistoryRepository,
-        RepositoryStorageStatusProvider,
-        RepositoryResourceOwner {
+class ServerBackedInvestmentRepository implements InvestmentRepository {
   ServerBackedInvestmentRepository._({
     required this._client,
     required this._cache,

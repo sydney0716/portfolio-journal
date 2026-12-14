@@ -394,9 +394,7 @@ abstract class PortfolioServerMarketDataApi {
     required bool includeExchangeRates,
     required bool includeIndices,
   });
-}
 
-abstract class PortfolioServerMarketHistoryApi {
   Future<PortfolioServerMarketHistory> fetchMarketHistory({
     required PortfolioServerMarketAsset asset,
     required String range,
@@ -430,10 +428,7 @@ class PortfolioServerConflictException extends PortfolioServerException {
 }
 
 class HttpPortfolioServerClient
-    implements
-        PortfolioServerApi,
-        PortfolioServerMarketDataApi,
-        PortfolioServerMarketHistoryApi {
+    implements PortfolioServerApi, PortfolioServerMarketDataApi {
   factory HttpPortfolioServerClient({
     required Uri baseUrl,
     required String bearerToken,

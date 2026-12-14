@@ -199,7 +199,6 @@ class CompositeMarketDataService extends MarketDataService {
           asset: asset,
           range: range,
           source: 'local-cache',
-          message: 'Price history is available only in server mode.',
         ),
       );
     }
@@ -312,20 +311,9 @@ class ServerMarketDataService extends MarketDataService {
     MarketHistoryRange range = MarketHistoryRange.sixMonths,
     MarketHistoryInterval interval = MarketHistoryInterval.oneDay,
   }) async {
-    final historyApi = _api is PortfolioServerMarketHistoryApi
-        ? _api as PortfolioServerMarketHistoryApi
-        : null;
-    if (historyApi == null) {
-      return AssetPriceHistory.unavailable(
-        asset: asset,
-        range: range,
-        source: 'server',
-        message: 'The configured server does not provide price history.',
-      );
-    }
     final PortfolioServerMarketHistory response;
     try {
-      response = await historyApi.fetchMarketHistory(
+      response = await _api.fetchMarketHistory(
         asset: PortfolioServerMarketAsset(
           ticker: asset.ticker,
           type: asset.type.name,

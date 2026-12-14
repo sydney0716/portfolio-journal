@@ -14,6 +14,18 @@ void main() {
     expect(formatCurrency(-9876.4), '-₩9,876');
   });
 
+  test('formats signed currency with a plus only for positive amounts', () {
+    expect(formatSignedCurrency(1234.56), '+₩1,235');
+    expect(formatSignedCurrency(0), '₩0');
+    expect(formatSignedCurrency(-9876.4), '-₩9,876');
+  });
+
+  test('formats signed USD with two decimal places', () {
+    expect(formatSignedCurrency(1234.56, currency: 'USD'), r'+$1,234.56');
+    expect(formatSignedCurrency(0, currency: 'USD'), r'$0.00');
+    expect(formatSignedCurrency(-1.2, currency: 'USD'), r'-$1.20');
+  });
+
   test('does not abbreviate KRW or USD compact currency', () {
     expect(formatCompactCurrency(1234567.89), '₩1,234,568');
     expect(

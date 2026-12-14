@@ -11,12 +11,7 @@ import 'ledger_codec.dart';
 
 part 'local_json_state.dart';
 
-class LocalJsonInvestmentRepository
-    implements
-        InvestmentRepository,
-        MarketDataRefreshRepository,
-        AssetPriceHistoryRepository,
-        RepositoryResourceOwner {
+class LocalJsonInvestmentRepository extends InvestmentRepository {
   LocalJsonInvestmentRepository._({
     required this._storageFile,
     required this._state,

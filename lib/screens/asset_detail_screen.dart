@@ -111,7 +111,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
   }
 
   Future<void> _openAssetSettings(_AssetDetailData data) async {
-    final isReadOnly = widget.repository.effectiveStorageStatus.isReadOnlyCache;
+    final isReadOnly = widget.repository.storageStatus.isReadOnlyCache;
     final saved = await showDialog<AssetProfile>(
       context: context,
       builder: (context) => _AssetProfileDialog(
@@ -445,7 +445,10 @@ class _AssetPriceHistoryPanelState extends State<_AssetPriceHistoryPanel> {
   }
 
   Future<AssetPriceHistory> _load() {
-    return widget.repository.fetchPriceHistory(widget.asset, range: _range);
+    return widget.repository.fetchAssetPriceHistory(
+      widget.asset,
+      range: _range,
+    );
   }
 
   void _selectRange(Set<MarketHistoryRange> selected) {
@@ -682,11 +685,10 @@ class _PositionSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gainLossPercent = holding.gainLossPercent;
-    final gainLoss = formatCurrency(
+    final signedGainLoss = formatSignedCurrency(
       holding.gainLoss,
       currency: holding.asset.currency,
     );
-    final signedGainLoss = holding.gainLoss > 0 ? '+$gainLoss' : gainLoss;
 
     return Wrap(
       key: const Key('asset-current-position-summary'),

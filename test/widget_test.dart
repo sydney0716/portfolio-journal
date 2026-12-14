@@ -1,6 +1,5 @@
 import 'package:portfolio_journal/app/investment_app.dart';
 import 'package:portfolio_journal/models/models.dart';
-import 'package:portfolio_journal/repositories/investment_repository.dart';
 import 'package:portfolio_journal/services/display_preferences_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -158,8 +157,7 @@ Future<void> _pumpInvestmentApp(
   await tester.pumpAndSettle();
 }
 
-class _TrackingMarketDataRepository extends MockInvestmentRepository
-    implements MarketDataRefreshRepository {
+class _TrackingMarketDataRepository extends MockInvestmentRepository {
   _TrackingMarketDataRepository() : super.seeded();
 
   final List<Set<MarketDataCategory>> refreshRequests = [];

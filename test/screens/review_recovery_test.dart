@@ -375,8 +375,7 @@ Future<void> _pump(
   await tester.pumpAndSettle();
 }
 
-class _RefreshRepository extends MockInvestmentRepository
-    implements MarketDataRefreshRepository {
+class _RefreshRepository extends MockInvestmentRepository {
   _RefreshRepository() : super.seeded();
   int refreshes = 0;
   final pending = Completer<void>();
@@ -400,8 +399,7 @@ class _FailingJournalRepository extends MockInvestmentRepository {
   }
 }
 
-class _OfflineRepository extends MockInvestmentRepository
-    implements RepositoryStorageStatusProvider {
+class _OfflineRepository extends MockInvestmentRepository {
   _OfflineRepository() : super.seeded();
   int writes = 0;
   @override
@@ -449,8 +447,7 @@ class _FailingProfileRepository extends MockInvestmentRepository {
   }
 }
 
-class _HistoryRepository extends MockInvestmentRepository
-    implements AssetPriceHistoryRepository {
+class _HistoryRepository extends MockInvestmentRepository {
   _HistoryRepository() : super.seeded();
   final pending = Completer<AssetPriceHistory>();
   @override

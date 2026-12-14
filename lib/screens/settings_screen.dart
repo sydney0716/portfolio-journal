@@ -73,7 +73,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final storageStatus = widget.repository.effectiveStorageStatus;
+    final storageStatus = widget.repository.storageStatus;
     final bodyStyle = Theme.of(context).textTheme.bodyMedium;
     return LayoutBuilder(
       builder: (context, constraints) {

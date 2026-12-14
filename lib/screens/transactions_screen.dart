@@ -177,7 +177,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   }
 
   Future<void> _showAddDialog() async {
-    if (widget.repository.effectiveStorageStatus.isReadOnlyCache) {
+    if (widget.repository.storageStatus.isReadOnlyCache) {
       _showReadOnlyCacheMessage();
       return;
     }
@@ -221,7 +221,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         transaction: transaction,
         entry: entry,
         pnl: pnl,
-        isReadOnly: widget.repository.effectiveStorageStatus.isReadOnlyCache,
+        isReadOnly: widget.repository.storageStatus.isReadOnlyCache,
         onSave: widget.repository.saveEntry,
       ),
     );
@@ -867,16 +867,11 @@ class _TransactionsTable extends StatelessWidget {
   }
 
   static String formatPnL(_TransactionPnL pnl) {
-    final formattedAmount = formatCurrency(
+    final signedAmount = formatSignedCurrency(
       pnl.amount,
       currency: pnl.asset.currency,
     );
-    final signedAmount = pnl.amount > 0 ? '+$formattedAmount' : formattedAmount;
-    final formattedPercent = formatPercent(pnl.percent);
-    final signedPercent = pnl.percent > 0
-        ? '+$formattedPercent'
-        : formattedPercent;
-    return '$signedAmount ($signedPercent)';
+    return '$signedAmount (${formatSignedPercent(pnl.percent)})';
   }
 
   static String noteFor(

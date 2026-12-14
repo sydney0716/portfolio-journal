@@ -83,10 +83,7 @@ class _InvestmentAppState extends State<InvestmentApp> {
   void dispose() {
     if (widget.repository == null) {
       _dependenciesFuture.then<void>((dependencies) {
-        final repository = dependencies.repository;
-        if (repository is RepositoryResourceOwner) {
-          (repository as RepositoryResourceOwner).close();
-        }
+        dependencies.repository.close();
       }, onError: (Object _, StackTrace _) {});
     }
     super.dispose();
