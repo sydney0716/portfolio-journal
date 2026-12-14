@@ -1,0 +1,329 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:portfolio_journal/models/models.dart';
+import 'package:portfolio_journal/repositories/investment_repository.dart';
+import 'package:portfolio_journal/screens/app_shell.dart';
+import 'package:portfolio_journal/screens/journal_screen.dart';
+import 'package:portfolio_journal/theme/app_theme.dart';
+import 'package:portfolio_journal/utils/formatters.dart';
+
+import '../support/memory_refresh_preferences_store.dart';
+import '../support/mock_investment_repository.dart';
+import '../support/pump_screen.dart';
+import '../transaction_test_helpers.dart';
+
+void main() {
+  testWidgets(
+    'needs a note lists recent unjournaled buys and sells newest first',
+    (tester) async {
+      final repository = _JournalRepository();
+      await _pumpJournal(tester, repository);
+
+      expect(find.text('Needs a note'), findsOneWidget);
+      final rows = find.byWidgetPredicate(
+        (widget) =>
+            widget is ListTile &&
+            widget.key is ValueKey<String> &&
+            (widget.key! as ValueKey<String>).value.startsWith(
+              'journal-needs-note-',
+            ),
+      );
+      expect(tester.widgetList<ListTile>(rows).map((row) => row.key), [
+        const ValueKey('journal-needs-note-sell'),
+        const ValueKey('journal-needs-note-buy'),
+      ]);
+      final sellDate = formatDate(
+        repository.trades.firstWhere((trade) => trade.id == 'sell').date,
+      );
+      expect(
+        find.text('$sellDate · Sell · Apple Inc. · 2 @ \$100.00'),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(find.text('Needs a note')).dy,
+        lessThan(tester.getTopLeft(find.text('Trades')).dy),
+      );
+    },
+  );
+
+  testWidgets('saving a note moves the trade and refreshes Transactions', (
+    tester,
+  ) async {
+    final repository = _JournalRepository();
+    const preferences = MarketRefreshPreferences(
+      crypto: MarketRefreshInterval.manual,
+      securities: MarketRefreshInterval.manual,
+      fx: MarketRefreshInterval.manual,
+    );
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: AppShell(
+          repository: repository,
+          refreshPreferencesStore: MemoryRefreshPreferencesStore(
+            preferences: preferences,
+          ),
+          initialRefreshPreferences: preferences,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('nav-journal')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_needsNote('sell'));
+    await tester.pumpAndSettle();
+    expect(find.text('Trade journal'), findsOneWidget);
+    expect(find.text(r'+$98.00 (+98.0%)'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(_note).controller!.text,
+      'Original sell memo',
+    );
+    await tester.enterText(_note, 'Reviewed sale\nFollow-up detail');
+    await tester.tap(find.text('Bad'));
+    await tester.pumpAndSettle();
+    await tester.tap(_save);
+    await tester.pumpAndSettle();
+
+    expect(_needsNote('sell'), findsNothing);
+    expect(_needsNote('buy'), findsOneWidget);
+    expect(_entry('journal-sell'), findsOneWidget);
+    expect(find.text('Reviewed sale'), findsOneWidget);
+    expect(find.textContaining('Follow-up detail'), findsNothing);
+    expect(repository.entries.last.transactionId, 'sell');
+    expect(repository.entries.last.rating, TradeJournalRating.bad);
+
+    await tester.tap(find.byKey(const Key('nav-transactions')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('transaction-filter-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('transaction-filter-rating')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bad').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('transaction-filter-apply-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('1-1 of 1'), findsOneWidget);
+    expect(find.text('Sell'), findsOneWidget);
+    expect(find.text('Reviewed sale'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('nav-journal')));
+    await tester.pumpAndSettle();
+    await tester.tap(_needsNote('buy'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_note, 'Reviewed purchase');
+    await tester.tap(_save);
+    await tester.pumpAndSettle();
+    expect(find.text('Needs a note'), findsNothing);
+    expect(find.text('Reviewed purchase'), findsOneWidget);
+  });
+
+  testWidgets('entries show previews newest first and combine all filters', (
+    tester,
+  ) async {
+    final repository = _JournalRepository();
+    await _pumpJournal(tester, repository);
+
+    expect(
+      tester.getTopLeft(_entry('linked')).dy,
+      lessThan(tester.getTopLeft(_entry('standalone')).dy),
+    );
+    expect(find.text('Good · review · earnings'), findsOneWidget);
+    expect(find.text('Moderate · review'), findsOneWidget);
+    expect(find.text('First rationale line'), findsOneWidget);
+    expect(find.textContaining('Second rationale line'), findsNothing);
+
+    await _selectFilter(tester, 'asset', 'Microsoft Corp.');
+    expect(_entry('linked'), findsOneWidget);
+    expect(_entry('standalone'), findsNothing);
+    await _selectFilter(tester, 'rating', 'Moderate');
+    expect(find.text('No journal entries'), findsOneWidget);
+    expect(_needsNote('sell'), findsOneWidget);
+    await _selectFilter(tester, 'asset', 'Any');
+    expect(_entry('standalone'), findsOneWidget);
+    expect(_entry('linked'), findsNothing);
+    await _selectFilter(tester, 'tag', 'earnings');
+    expect(find.text('No journal entries'), findsOneWidget);
+    await _selectFilter(tester, 'rating', 'Any');
+    expect(_entry('standalone'), findsNothing);
+    expect(_entry('linked'), findsOneWidget);
+  });
+
+  testWidgets('an entry without a transaction keeps its identity when edited', (
+    tester,
+  ) async {
+    final repository = _JournalRepository()..trades.clear();
+    await _pumpJournal(tester, repository);
+
+    expect(find.text('Needs a note'), findsNothing);
+    await tester.tap(_entry('standalone'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gross amount'), findsNothing);
+    expect(find.text('Trade journal'), findsOneWidget);
+    await tester.enterText(_note, 'Updated older journal');
+    await tester.tap(_save);
+    await tester.pumpAndSettle();
+    expect(find.text('Updated older journal'), findsOneWidget);
+    final saved = repository.entries.singleWhere(
+      (entry) => entry.id == 'standalone',
+    );
+    expect(saved.transactionId, isNull);
+    expect(saved.memo, 'Updated older journal');
+    expect(repository.entries, hasLength(2));
+  });
+
+  testWidgets('offline cache opens recorded and unjournaled rows read-only', (
+    tester,
+  ) async {
+    final repository = _JournalRepository(readOnly: true);
+    await _pumpJournal(tester, repository);
+
+    for (final row in [_needsNote('sell'), _entry('linked')]) {
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.text('Offline · read-only journal'), findsOneWidget);
+      expect(tester.widget<TextField>(_note).readOnly, isTrue);
+      expect(tester.widget<FilledButton>(_save).onPressed, isNull);
+      expect(find.text('Gross amount'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    }
+    expect(repository.writes, 0);
+  });
+
+  testWidgets('empty journal hides the prompt and shows the empty state', (
+    tester,
+  ) async {
+    final repository = _JournalRepository()
+      ..trades.clear()
+      ..entries.clear();
+    await _pumpJournal(tester, repository);
+    expect(find.text('Needs a note'), findsNothing);
+    expect(find.text('No journal entries'), findsOneWidget);
+  });
+}
+
+Finder _needsNote(String id) => find.byKey(ValueKey('journal-needs-note-$id'));
+Finder _entry(String id) => find.byKey(ValueKey('journal-entry-$id'));
+final _note = find.byKey(const Key('transaction-journal-note-field'));
+final _save = find.byKey(const Key('transaction-journal-save-button'));
+
+Future<void> _pumpJournal(
+  WidgetTester tester,
+  _JournalRepository repository,
+) async {
+  await pumpScreen(
+    tester,
+    JournalScreen(repository: repository),
+    size: const Size(1100, 800),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _selectFilter(
+  WidgetTester tester,
+  String filter,
+  String option,
+) async {
+  final dropdown = find.byKey(Key('journal-$filter-filter'));
+  await tester.tap(dropdown);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(option).hitTestable().last);
+  await tester.pumpAndSettle();
+}
+
+class _JournalRepository extends MockInvestmentRepository {
+  _JournalRepository({this.readOnly = false}) : super.seeded() {
+    final apple = allAssets.firstWhere((asset) => asset.ticker == 'AAPL');
+    final microsoft = allAssets.firstWhere((asset) => asset.ticker == 'MSFT');
+    final nvidia = allAssets.firstWhere((asset) => asset.ticker == 'NVDA');
+    final now = DateTime.now();
+    DateTime daysAgo(int days) => now.subtract(Duration(days: days));
+
+    final linked = testTransaction(
+      id: 'linked',
+      asset: microsoft,
+      date: daysAgo(4),
+    );
+    trades.addAll([
+      testTransaction(
+        id: 'buy',
+        asset: apple,
+        date: daysAgo(89),
+        quantity: 2,
+        price: 50,
+      ),
+      linked,
+      testTransaction(
+        id: 'sell',
+        asset: apple,
+        type: TransactionType.sell,
+        date: daysAgo(1),
+        quantity: 2,
+        fees: 2,
+        memo: 'Original sell memo',
+      ),
+      testTransaction(id: 'old', asset: nvidia, date: daysAgo(91)),
+      testTransaction(id: 'future', asset: nvidia, date: daysAgo(-1)),
+      testTransaction(
+        id: 'dividend',
+        asset: microsoft,
+        type: TransactionType.dividend,
+        date: daysAgo(2),
+      ),
+    ]);
+    entries.addAll([
+      TradeJournalEntry(
+        id: 'standalone',
+        asset: apple,
+        side: TransactionType.buy,
+        date: daysAgo(120),
+        memo: '',
+        investmentRationale: 'First rationale line\nSecond rationale line',
+        postTradeEvaluation: '',
+        tags: const ['review'],
+      ),
+      TradeJournalEntry(
+        id: 'linked',
+        transactionId: linked.id,
+        asset: linked.asset,
+        side: linked.type,
+        date: linked.date,
+        memo: 'First memo line\nSecond memo line',
+        investmentRationale: '',
+        postTradeEvaluation: '',
+        rating: TradeJournalRating.good,
+        tags: const ['review', 'earnings'],
+      ),
+    ]);
+  }
+
+  final bool readOnly;
+  final trades = <TransactionRecord>[];
+  final entries = <TradeJournalEntry>[];
+  int writes = 0;
+
+  @override
+  RepositoryStorageStatus get storageStatus => readOnly
+      ? const RepositoryStorageStatus(
+          label: 'Offline cache',
+          isServerBacked: true,
+          isReadOnlyCache: true,
+        )
+      : super.storageStatus;
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() async => List.of(trades);
+
+  @override
+  Future<List<TradeJournalEntry>> getEntries() async => List.of(entries);
+
+  @override
+  Future<void> saveEntry(TradeJournalEntry entry) async {
+    writes++;
+    entries.removeWhere((saved) => saved.id == entry.id);
+    entries.add(entry);
+  }
+}

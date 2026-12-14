@@ -7,6 +7,7 @@ import 'package:portfolio_journal/app/investment_app.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
 import 'package:portfolio_journal/screens/dashboard_screen.dart';
+import 'package:portfolio_journal/screens/journal_screen.dart';
 import 'package:portfolio_journal/screens/portfolio_screen.dart';
 import 'package:portfolio_journal/screens/settings_screen.dart';
 import 'package:portfolio_journal/screens/transactions_screen.dart';
@@ -42,7 +43,7 @@ void main() {
         PlatformProvidedMenuItemType.quit,
       ],
       ['New Transaction'],
-      ['Dashboard', 'Portfolio', 'Transactions', 'Refresh Prices'],
+      ['Dashboard', 'Portfolio', 'Transactions', 'Journal', 'Refresh Prices'],
       [
         PlatformProvidedMenuItemType.minimizeWindow,
         PlatformProvidedMenuItemType.zoomWindow,
@@ -54,6 +55,7 @@ void main() {
       'Dashboard': LogicalKeyboardKey.digit1,
       'Portfolio': LogicalKeyboardKey.digit2,
       'Transactions': LogicalKeyboardKey.digit3,
+      'Journal': LogicalKeyboardKey.digit4,
       'Refresh Prices': LogicalKeyboardKey.keyR,
     };
     for (final MapEntry(:key, :value) in shortcuts.entries) {
@@ -74,6 +76,7 @@ void main() {
         'Portfolio': PortfolioScreen,
         'Settings…': SettingsScreen,
         'Transactions': TransactionsScreen,
+        'Journal': JournalScreen,
         'Dashboard': DashboardScreen,
       };
       for (final MapEntry(:key, :value) in destinations.entries) {
@@ -240,9 +243,41 @@ void main() {
       await _pumpApp(tester);
       expect(find.byType(DashboardScreen), findsOneWidget);
       expect(find.byType(PlatformMenuBar), findsNothing);
+      _expectNavigationOrder(tester);
+      await tester.tap(find.byKey(const Key('nav-journal')));
+      await tester.pumpAndSettle();
+      expect(find.byType(JournalScreen), findsOneWidget);
+
+      await tester.binding.setSurfaceSize(const Size(390, 780));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      _expectNavigationOrder(tester);
+      await tester.tap(find.byKey(const Key('nav-transactions')));
+      await tester.pumpAndSettle();
+      expect(find.byType(TransactionsScreen), findsOneWidget);
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('nav-journal')));
+      await tester.pumpAndSettle();
+      expect(find.byType(JournalScreen), findsOneWidget);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
+}
+
+void _expectNavigationOrder(WidgetTester tester) {
+  final positions = [
+    for (final label in [
+      'dashboard',
+      'portfolio',
+      'transactions',
+      'journal',
+      'settings',
+    ])
+      tester.getTopLeft(find.byKey(Key('nav-$label'))).dy,
+  ];
+  expect(positions, orderedEquals([...positions]..sort()));
 }
 
 Object _menuItemIdentity(PlatformMenuItem item) =>

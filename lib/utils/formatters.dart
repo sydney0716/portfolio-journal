@@ -1,3 +1,5 @@
+import '../models/transaction_record.dart';
+
 String formatCurrency(double value, {String currency = 'KRW', String? symbol}) {
   final prefix = symbol ?? currencyPrefix(currency);
   final sign = value < 0 ? '-' : '';
@@ -91,4 +93,16 @@ String formatDate(DateTime date) {
   final month = date.month.toString().padLeft(2, '0');
   final day = date.day.toString().padLeft(2, '0');
   return '$year-$month-$day';
+}
+
+String formatTransactionQuantity(TransactionRecord transaction) {
+  return transaction.hasQuantity ? formatQuantity(transaction.quantity) : '';
+}
+
+String formatTransactionPrice(TransactionRecord transaction) {
+  if (!transaction.hasQuantity) return '';
+  return formatCurrency(
+    transaction.price,
+    currency: transaction.linkedAsset?.currency ?? transaction.asset.currency,
+  );
 }

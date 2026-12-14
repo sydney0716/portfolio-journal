@@ -7,6 +7,7 @@ import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
 import 'package:portfolio_journal/screens/app_shell.dart';
 import 'package:portfolio_journal/screens/asset_detail_screen.dart';
+import 'package:portfolio_journal/screens/journal_screen.dart';
 import 'package:portfolio_journal/screens/transactions_screen.dart';
 import 'package:portfolio_journal/services/display_preferences_store.dart';
 import 'package:portfolio_journal/theme/app_theme.dart';
@@ -73,11 +74,9 @@ void main() {
     'journal save failure retains note rationale tags and assessment',
     (tester) async {
       final repository = _FailingJournalRepository();
-      final transaction = (await repository.getTransactions()).first;
-      await _pump(tester, TransactionsScreen(repository: repository));
-      await tester.tap(
-        find.byKey(Key('transaction-journal-button-${transaction.id}')),
-      );
+      final entry = (await repository.getEntries()).first;
+      await _pump(tester, JournalScreen(repository: repository));
+      await tester.tap(find.byKey(Key('journal-entry-${entry.id}')));
       await tester.pumpAndSettle();
       for (final pair in {
         'note': 'Draft note',
@@ -120,7 +119,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);
       final saved = (await repository.getEntries()).firstWhere(
-        (entry) => entry.transactionId == transaction.id,
+        (saved) => saved.id == entry.id,
       );
       expect(saved.investmentRationale, 'Quality business');
       expect(saved.tags, ['review', 'quality']);
@@ -132,11 +131,9 @@ void main() {
     'offline journal exposes complete content without allowing writes',
     (tester) async {
       final repository = _OfflineRepository();
-      final transaction = (await repository.getTransactions()).first;
-      await _pump(tester, TransactionsScreen(repository: repository));
-      await tester.tap(
-        find.byKey(Key('transaction-journal-button-${transaction.id}')),
-      );
+      final entry = (await repository.getEntries()).first;
+      await _pump(tester, JournalScreen(repository: repository));
+      await tester.tap(find.byKey(Key('journal-entry-${entry.id}')));
       await tester.pumpAndSettle();
       expect(find.text('Offline · read-only journal'), findsOneWidget);
       expect(
@@ -310,7 +307,7 @@ void main() {
     await tester.tap(find.byKey(const Key('transaction-filter-apply-button')));
     await tester.pumpAndSettle();
     expect(find.text('1-1 of 1'), findsOneWidget);
-    expect(find.text('NVDA'), findsOneWidget);
+    expect(find.text('NVIDIA Corp.'), findsOneWidget);
     await tester.tap(find.byKey(const Key('transaction-filter-button')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('transaction-filter-rating')));
@@ -326,16 +323,12 @@ void main() {
     'compact journal remains scrollable at 200 percent text with keyboard',
     (tester) async {
       final repository = _FailingJournalRepository();
-      final transaction = (await repository.getTransactions()).first;
+      final entry = (await repository.getEntries()).first;
       await tester.binding.setSurfaceSize(const Size(390, 820));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      await _pump(tester, TransactionsScreen(repository: repository), scale: 2);
-      await tester.ensureVisible(
-        find.byKey(Key('transaction-journal-button-${transaction.id}')),
-      );
-      await tester.tap(
-        find.byKey(Key('transaction-journal-button-${transaction.id}')),
-      );
+      await _pump(tester, JournalScreen(repository: repository), scale: 2);
+      await tester.ensureVisible(find.byKey(Key('journal-entry-${entry.id}')));
+      await tester.tap(find.byKey(Key('journal-entry-${entry.id}')));
       await tester.pumpAndSettle();
       final field = find.byKey(const Key('transaction-journal-note-field'));
       await tester.ensureVisible(field);

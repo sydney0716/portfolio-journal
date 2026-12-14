@@ -1,26 +1,32 @@
-part of '../transactions_screen.dart';
+import 'package:flutter/material.dart';
 
-class _TransactionJournalDialog extends StatefulWidget {
-  const _TransactionJournalDialog({
-    required this.transaction,
+import '../../models/models.dart';
+import '../../theme/app_theme.dart';
+import '../../utils/formatters.dart';
+import '../../utils/transaction_pnl.dart';
+
+class TransactionJournalDialog extends StatefulWidget {
+  const TransactionJournalDialog({
+    super.key,
+    this.transaction,
     this.entry,
     this.pnl,
     required this.isReadOnly,
     required this.onSave,
-  });
+  }) : assert(transaction != null || entry != null);
 
-  final TransactionRecord transaction;
+  final TransactionRecord? transaction;
   final TradeJournalEntry? entry;
-  final _TransactionPnL? pnl;
+  final TransactionPnL? pnl;
   final bool isReadOnly;
   final Future<void> Function(TradeJournalEntry) onSave;
 
   @override
-  State<_TransactionJournalDialog> createState() =>
+  State<TransactionJournalDialog> createState() =>
       _TransactionJournalDialogState();
 }
 
-class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
+class _TransactionJournalDialogState extends State<TransactionJournalDialog> {
   bool _saving = false;
   String? _saveError;
   late final _rationale = TextEditingController(
@@ -61,7 +67,7 @@ class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
   String get _initialNote {
     final journalNote = widget.entry?.memo.trim() ?? '';
     if (journalNote.isNotEmpty) return journalNote;
-    return widget.transaction.memo;
+    return widget.transaction?.memo ?? '';
   }
 
   @override
@@ -77,9 +83,7 @@ class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final transaction = widget.transaction;
-    final pnl = widget.pnl;
-    final amountCurrency =
-        transaction.linkedAsset?.currency ?? transaction.asset.currency;
+    final entry = widget.entry;
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
@@ -102,7 +106,10 @@ class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
                       color: AppTheme.negative,
                     ),
                   ),
-                Text(transaction.asset.name, style: textTheme.titleMedium),
+                Text(
+                  (transaction?.asset ?? entry!.asset).name,
+                  style: textTheme.titleMedium,
+                ),
                 const SizedBox(height: AppTheme.space12),
                 Wrap(
                   spacing: AppTheme.space16,
@@ -110,83 +117,13 @@ class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
                   children: [
                     _JournalFact(
                       label: 'Date',
-                      value: formatDate(transaction.date),
+                      value: formatDate(transaction?.date ?? entry!.date),
                     ),
                     _JournalFact(
-                      label: 'Quantity',
-                      value: _TransactionsTable._formatQuantity(transaction),
+                      label: 'Type',
+                      value: transaction?.typeLabel ?? entry!.side.label,
                     ),
-                    _JournalFact(
-                      label: 'Price',
-                      value: _TransactionsTable._formatPrice(transaction),
-                    ),
-                    _JournalFact(label: 'Type', value: transaction.typeLabel),
-                    _JournalFact(
-                      label: 'Gross amount',
-                      value: formatCurrency(
-                        transaction.grossAmount,
-                        currency: amountCurrency,
-                      ),
-                    ),
-                    _JournalFact(
-                      label: 'Fees',
-                      value: formatCurrency(
-                        transaction.fees,
-                        currency: amountCurrency,
-                      ),
-                    ),
-                    _JournalFact(
-                      label: 'Tax',
-                      value: formatCurrency(
-                        transaction.tax,
-                        currency: amountCurrency,
-                      ),
-                    ),
-                    if (transaction.type != TransactionType.exchange)
-                      _JournalFact(
-                        label: 'Cash impact',
-                        value: formatCurrency(
-                          transaction.cashImpact,
-                          currency: amountCurrency,
-                        ),
-                      ),
-                    if (transaction.type == TransactionType.exchange)
-                      _JournalFact(
-                        label: 'Source debit',
-                        value: formatCurrency(
-                          -transaction.totalCost,
-                          currency: amountCurrency,
-                        ),
-                      ),
-                    if (transaction.type == TransactionType.exchange)
-                      _JournalFact(
-                        label: 'Target credit',
-                        value: formatCurrency(
-                          transaction.quantity,
-                          currency: transaction.asset.currency,
-                        ),
-                      ),
-                    if (transaction.memo.isNotEmpty)
-                      _JournalFact(
-                        label: 'Original transaction memo',
-                        value: transaction.memo,
-                      ),
-                    if (transaction.linkedAsset != null)
-                      _JournalFact(
-                        label: 'From currency',
-                        value: transaction.linkedAsset!.currency,
-                      ),
-                    if (transaction.linkedAsset != null)
-                      _JournalFact(
-                        label: 'To currency',
-                        value: transaction.asset.currency,
-                      ),
-                    if (pnl != null)
-                      _JournalFact(
-                        label: 'P&L',
-                        value: _TransactionsTable.formatPnL(pnl),
-                        valueColor: AppTheme.changeColor(pnl.amount),
-                      ),
+                    if (transaction != null) ..._transactionFacts(transaction),
                   ],
                 ),
                 const SizedBox(height: AppTheme.space16),
@@ -264,29 +201,92 @@ class _TransactionJournalDialogState extends State<_TransactionJournalDialog> {
     );
   }
 
+  List<Widget> _transactionFacts(TransactionRecord transaction) {
+    final pnl = widget.pnl;
+    final amountCurrency =
+        transaction.linkedAsset?.currency ?? transaction.asset.currency;
+    return [
+      _JournalFact(
+        label: 'Quantity',
+        value: formatTransactionQuantity(transaction),
+      ),
+      _JournalFact(label: 'Price', value: formatTransactionPrice(transaction)),
+      _JournalFact(
+        label: 'Gross amount',
+        value: formatCurrency(
+          transaction.grossAmount,
+          currency: amountCurrency,
+        ),
+      ),
+      _JournalFact(
+        label: 'Fees',
+        value: formatCurrency(transaction.fees, currency: amountCurrency),
+      ),
+      _JournalFact(
+        label: 'Tax',
+        value: formatCurrency(transaction.tax, currency: amountCurrency),
+      ),
+      if (transaction.type != TransactionType.exchange)
+        _JournalFact(
+          label: 'Cash impact',
+          value: formatCurrency(
+            transaction.cashImpact,
+            currency: amountCurrency,
+          ),
+        ),
+      if (transaction.type == TransactionType.exchange)
+        _JournalFact(
+          label: 'Source debit',
+          value: formatCurrency(
+            -transaction.totalCost,
+            currency: amountCurrency,
+          ),
+        ),
+      if (transaction.type == TransactionType.exchange)
+        _JournalFact(
+          label: 'Target credit',
+          value: formatCurrency(
+            transaction.quantity,
+            currency: transaction.asset.currency,
+          ),
+        ),
+      if (transaction.memo.isNotEmpty)
+        _JournalFact(
+          label: 'Original transaction memo',
+          value: transaction.memo,
+        ),
+      if (transaction.linkedAsset != null)
+        _JournalFact(
+          label: 'From currency',
+          value: transaction.linkedAsset!.currency,
+        ),
+      if (transaction.linkedAsset != null)
+        _JournalFact(label: 'To currency', value: transaction.asset.currency),
+      if (pnl != null)
+        _JournalFact(
+          label: 'P&L',
+          value: pnl.formatted,
+          valueColor: AppTheme.changeColor(pnl.amount),
+        ),
+    ];
+  }
+
   TradeJournalEntry _updatedEntry() {
     final transaction = widget.transaction;
-    final entry = widget.entry;
-    if (entry != null) {
-      return entry.copyWith(
-        memo: _note.text.trim(),
-        investmentRationale: _rationale.text.trim(),
-        tags: _tags.text
-            .split(',')
-            .map((tag) => tag.trim())
-            .where((tag) => tag.isNotEmpty)
-            .toSet()
-            .toList(),
-        postTradeEvaluation: _assessment.text.trim(),
-        rating: _rating,
-      );
-    }
-    return TradeJournalEntry(
-      id: 'journal-${transaction.id}',
-      transactionId: transaction.id,
-      asset: transaction.asset,
-      side: transaction.type,
-      date: transaction.date,
+    final entry =
+        widget.entry ??
+        TradeJournalEntry(
+          id: 'journal-${transaction!.id}',
+          transactionId: transaction.id,
+          asset: transaction.asset,
+          side: transaction.type,
+          date: transaction.date,
+          memo: '',
+          investmentRationale: '',
+          postTradeEvaluation: '',
+          tags: const [],
+        );
+    return entry.copyWith(
       memo: _note.text.trim(),
       investmentRationale: _rationale.text.trim(),
       postTradeEvaluation: _assessment.text.trim(),

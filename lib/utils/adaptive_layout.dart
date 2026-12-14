@@ -62,7 +62,6 @@ class AdaptiveLayout {
         dataRowMinHeight: 36,
         dataRowMaxHeight: 44,
         assetColumnWidth: 132,
-        memoColumnWidth: 150,
       ),
       AppSizeClass.wide => const AdaptiveTableMetrics._(
         sizeClass: AppSizeClass.wide,
@@ -72,7 +71,6 @@ class AdaptiveLayout {
         dataRowMinHeight: 44,
         dataRowMaxHeight: 54,
         assetColumnWidth: 170,
-        memoColumnWidth: 220,
       ),
       AppSizeClass.desktop => const AdaptiveTableMetrics._(
         sizeClass: AppSizeClass.desktop,
@@ -82,7 +80,6 @@ class AdaptiveLayout {
         dataRowMinHeight: 58,
         dataRowMaxHeight: 66,
         assetColumnWidth: 210,
-        memoColumnWidth: 280,
       ),
     };
   }
@@ -108,7 +105,6 @@ class AdaptiveTableMetrics {
     required this.dataRowMinHeight,
     required this.dataRowMaxHeight,
     required this.assetColumnWidth,
-    required this.memoColumnWidth,
   });
 
   final AppSizeClass sizeClass;
@@ -118,7 +114,6 @@ class AdaptiveTableMetrics {
   final double dataRowMinHeight;
   final double dataRowMaxHeight;
   final double assetColumnWidth;
-  final double memoColumnWidth;
 
   double minWidth({
     required double compact,

@@ -5,11 +5,11 @@ import '../repositories/investment_repository.dart';
 import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
+import '../utils/transaction_pnl.dart';
 import '../widgets/section_panel.dart';
 import '../widgets/compact_value_field.dart';
 import '../widgets/data_state_views.dart';
 
-part 'transaction_dialogs/transaction_journal_dialog.dart';
 part 'transaction_dialogs/transaction_entry_dialog.dart';
 
 const _transactionsPageSize = 20;
@@ -108,36 +108,11 @@ class TransactionsScreenState extends State<TransactionsScreen> {
     return _TransactionsData(
       transactions: transactions,
       journalEntries: journalEntries,
-      realizedPnLByTransactionId: _realizedPnLByTransactionId(
+      realizedPnLByTransactionId: TransactionPnL.byTransactionId(
         transactions,
         snapshot.exchangeRates,
       ),
     );
-  }
-
-  Map<String, _TransactionPnL> _realizedPnLByTransactionId(
-    List<TransactionRecord> transactions,
-    Map<String, double> exchangeRates,
-  ) {
-    try {
-      final result = PortfolioAccounting.project(
-        openingHoldings: const [],
-        openingCashBalances: const {},
-        transactions: transactions,
-        exchangeRates: exchangeRates,
-      );
-      final grouped = <String, _TransactionPnL>{};
-      for (final event in result.realizedEvents) {
-        grouped.update(
-          event.transactionId,
-          (current) => current.add(event),
-          ifAbsent: () => _TransactionPnL.fromEvent(event),
-        );
-      }
-      return grouped;
-    } on PortfolioAccountingException {
-      return const {};
-    }
   }
 
   Future<void> _showFilterDialog() async {
@@ -221,24 +196,6 @@ class TransactionsScreenState extends State<TransactionsScreen> {
     }
   }
 
-  Future<void> _showJournalDialog(
-    TransactionRecord transaction,
-    TradeJournalEntry? entry,
-    _TransactionPnL? pnl,
-  ) async {
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => _TransactionJournalDialog(
-        transaction: transaction,
-        entry: entry,
-        pnl: pnl,
-        isReadOnly: widget.repository.storageStatus.isReadOnlyCache,
-        onSave: widget.repository.saveEntry,
-      ),
-    );
-    if (saved == true && mounted) _refreshCurrentWindow();
-  }
-
   void _showReadOnlyCacheMessage() {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -286,13 +243,10 @@ class TransactionsScreenState extends State<TransactionsScreen> {
                 )
               : _TransactionsWindow(
                   transactions: filteredTransactions,
-                  journalEntriesByTransactionId:
-                      data.journalEntriesByTransactionId,
                   realizedPnLByTransactionId: data.realizedPnLByTransactionId,
                   sortMode: _sortMode,
                   pageIndex: _pageIndex,
                   expandedAssetGroups: _expandedAssetGroups,
-                  onEditJournal: _showJournalDialog,
                   onToggleAssetGroup: _toggleAssetGroup,
                   onPageChanged: (pageIndex) {
                     setState(() => _pageIndex = pageIndex);
@@ -379,7 +333,7 @@ class _TransactionsData {
 
   final List<TransactionRecord> transactions;
   final List<TradeJournalEntry> journalEntries;
-  final Map<String, _TransactionPnL> realizedPnLByTransactionId;
+  final Map<String, TransactionPnL> realizedPnLByTransactionId;
 
   Map<String, TradeJournalEntry> get journalEntriesByTransactionId {
     return {
@@ -388,43 +342,6 @@ class _TransactionsData {
     };
   }
 }
-
-class _TransactionPnL {
-  const _TransactionPnL({
-    required this.asset,
-    required this.amount,
-    required this.costBasis,
-  });
-
-  factory _TransactionPnL.fromEvent(RealizedPnLEvent event) {
-    return _TransactionPnL(
-      asset: event.asset,
-      amount: event.realizedGainLoss,
-      costBasis: event.costBasis,
-    );
-  }
-
-  final Asset asset;
-  final double amount;
-  final double costBasis;
-
-  double get percent => costBasis == 0 ? 0 : amount / costBasis;
-
-  _TransactionPnL add(RealizedPnLEvent event) {
-    return _TransactionPnL(
-      asset: asset,
-      amount: amount + event.realizedGainLoss,
-      costBasis: costBasis + event.costBasis,
-    );
-  }
-}
-
-typedef _EditJournalCallback =
-    void Function(
-      TransactionRecord transaction,
-      TradeJournalEntry? entry,
-      _TransactionPnL? pnl,
-    );
 
 class _TransactionFilter {
   const _TransactionFilter({
@@ -501,23 +418,19 @@ class _TransactionFilter {
 class _TransactionsWindow extends StatelessWidget {
   const _TransactionsWindow({
     required this.transactions,
-    required this.journalEntriesByTransactionId,
     required this.realizedPnLByTransactionId,
     required this.sortMode,
     required this.pageIndex,
     required this.expandedAssetGroups,
-    required this.onEditJournal,
     required this.onToggleAssetGroup,
     required this.onPageChanged,
   });
 
   final List<TransactionRecord> transactions;
-  final Map<String, TradeJournalEntry> journalEntriesByTransactionId;
-  final Map<String, _TransactionPnL> realizedPnLByTransactionId;
+  final Map<String, TransactionPnL> realizedPnLByTransactionId;
   final _TransactionSortMode sortMode;
   final int pageIndex;
   final Set<String> expandedAssetGroups;
-  final _EditJournalCallback onEditJournal;
   final ValueChanged<String> onToggleAssetGroup;
   final ValueChanged<int> onPageChanged;
 
@@ -552,18 +465,14 @@ class _TransactionsWindow extends StatelessWidget {
         if (sortMode == _TransactionSortMode.asset)
           _GroupedTransactionsView(
             transactions: visibleTransactions,
-            journalEntriesByTransactionId: journalEntriesByTransactionId,
             realizedPnLByTransactionId: realizedPnLByTransactionId,
             expandedAssetGroups: expandedAssetGroups,
             onToggleAssetGroup: onToggleAssetGroup,
-            onEditJournal: onEditJournal,
           )
         else
           _TransactionsTable(
             transactions: visibleTransactions,
-            journalEntriesByTransactionId: journalEntriesByTransactionId,
             realizedPnLByTransactionId: realizedPnLByTransactionId,
-            onEditJournal: onEditJournal,
           ),
       ],
     );
@@ -586,19 +495,15 @@ class _TransactionsWindow extends StatelessWidget {
 class _GroupedTransactionsView extends StatelessWidget {
   const _GroupedTransactionsView({
     required this.transactions,
-    required this.journalEntriesByTransactionId,
     required this.realizedPnLByTransactionId,
     required this.expandedAssetGroups,
     required this.onToggleAssetGroup,
-    required this.onEditJournal,
   });
 
   final List<TransactionRecord> transactions;
-  final Map<String, TradeJournalEntry> journalEntriesByTransactionId;
-  final Map<String, _TransactionPnL> realizedPnLByTransactionId;
+  final Map<String, TransactionPnL> realizedPnLByTransactionId;
   final Set<String> expandedAssetGroups;
   final ValueChanged<String> onToggleAssetGroup;
-  final _EditJournalCallback onEditJournal;
 
   @override
   Widget build(BuildContext context) {
@@ -610,10 +515,8 @@ class _GroupedTransactionsView extends StatelessWidget {
           _AssetTransactionGroup(
             group: groups[index],
             expanded: expandedAssetGroups.contains(groups[index].ticker),
-            journalEntriesByTransactionId: journalEntriesByTransactionId,
             realizedPnLByTransactionId: realizedPnLByTransactionId,
             onToggle: () => onToggleAssetGroup(groups[index].ticker),
-            onEditJournal: onEditJournal,
           ),
         ],
       ],
@@ -649,18 +552,14 @@ class _AssetTransactionGroup extends StatelessWidget {
   const _AssetTransactionGroup({
     required this.group,
     required this.expanded,
-    required this.journalEntriesByTransactionId,
     required this.realizedPnLByTransactionId,
     required this.onToggle,
-    required this.onEditJournal,
   });
 
   final _AssetTransactionGroupData group;
   final bool expanded;
-  final Map<String, TradeJournalEntry> journalEntriesByTransactionId;
-  final Map<String, _TransactionPnL> realizedPnLByTransactionId;
+  final Map<String, TransactionPnL> realizedPnLByTransactionId;
   final VoidCallback onToggle;
-  final _EditJournalCallback onEditJournal;
 
   @override
   Widget build(BuildContext context) {
@@ -707,9 +606,7 @@ class _AssetTransactionGroup extends StatelessWidget {
             ),
             child: _TransactionsTable(
               transactions: group.transactions,
-              journalEntriesByTransactionId: journalEntriesByTransactionId,
               realizedPnLByTransactionId: realizedPnLByTransactionId,
-              onEditJournal: onEditJournal,
             ),
           ),
       ],
@@ -766,15 +663,11 @@ class _TransactionWindowControls extends StatelessWidget {
 class _TransactionsTable extends StatelessWidget {
   const _TransactionsTable({
     required this.transactions,
-    required this.journalEntriesByTransactionId,
     required this.realizedPnLByTransactionId,
-    required this.onEditJournal,
   });
 
   final List<TransactionRecord> transactions;
-  final Map<String, TradeJournalEntry> journalEntriesByTransactionId;
-  final Map<String, _TransactionPnL> realizedPnLByTransactionId;
-  final _EditJournalCallback onEditJournal;
+  final Map<String, TransactionPnL> realizedPnLByTransactionId;
 
   @override
   Widget build(BuildContext context) {
@@ -786,24 +679,14 @@ class _TransactionsTable extends StatelessWidget {
         if (layout.isCompact) {
           return _CompactTransactionsList(
             transactions: transactions,
-            journalEntriesByTransactionId: journalEntriesByTransactionId,
             realizedPnLByTransactionId: realizedPnLByTransactionId,
-            onEditJournal: onEditJournal,
           );
         }
 
-        final targetMinWidth = metrics.minWidth(
-          compact: 640,
-          wide: 860,
-          desktop: 1000,
-        );
-        final minTableWidth = constraints.maxWidth < targetMinWidth
-            ? targetMinWidth
-            : constraints.maxWidth;
         return SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: ConstrainedBox(
-            constraints: BoxConstraints(minWidth: minTableWidth),
+            constraints: BoxConstraints(minWidth: constraints.maxWidth),
             child: DataTable(
               showCheckboxColumn: false,
               columnSpacing: metrics.columnSpacing,
@@ -819,16 +702,10 @@ class _TransactionsTable extends StatelessWidget {
                 DataColumn(label: Text('Price'), numeric: true),
                 DataColumn(label: Text('Amount'), numeric: true),
                 DataColumn(label: Text('P&L'), numeric: true),
-                DataColumn(label: Text('Note')),
               ],
               rows: [
                 for (final transaction in transactions)
                   DataRow(
-                    onSelectChanged: (_) => onEditJournal(
-                      transaction,
-                      journalEntriesByTransactionId[transaction.id],
-                      realizedPnLByTransactionId[transaction.id],
-                    ),
                     cells: [
                       DataCell(Text(formatDate(transaction.date))),
                       DataCell(
@@ -840,23 +717,12 @@ class _TransactionsTable extends StatelessWidget {
                         ),
                       ),
                       DataCell(Text(_assetLabel(transaction))),
-                      DataCell(Text(_formatQuantity(transaction))),
-                      DataCell(Text(_formatPrice(transaction))),
+                      DataCell(Text(formatTransactionQuantity(transaction))),
+                      DataCell(Text(formatTransactionPrice(transaction))),
                       DataCell(Text(_formatAmount(transaction))),
                       DataCell(
                         _TransactionPnLText(
                           pnl: realizedPnLByTransactionId[transaction.id],
-                        ),
-                      ),
-                      DataCell(
-                        _TransactionNote(
-                          transaction: transaction,
-                          entry: journalEntriesByTransactionId[transaction.id],
-                          pnl: realizedPnLByTransactionId[transaction.id],
-                          width: metrics.memoColumnWidth,
-                          buttonSize: AppTheme.space32,
-                          buttonPadding: EdgeInsets.zero,
-                          onEditJournal: onEditJournal,
                         ),
                       ),
                     ],
@@ -874,19 +740,6 @@ class _TransactionsTable extends StatelessWidget {
     return asset.type == AssetType.cash ? asset.ticker : asset.name;
   }
 
-  static String _formatQuantity(TransactionRecord transaction) {
-    if (!transaction.hasQuantity) return '';
-    return formatQuantity(transaction.quantity);
-  }
-
-  static String _formatPrice(TransactionRecord transaction) {
-    if (!transaction.hasQuantity) return '';
-    return formatCurrency(
-      transaction.price,
-      currency: transaction.linkedAsset?.currency ?? transaction.asset.currency,
-    );
-  }
-
   static String _formatAmount(TransactionRecord transaction) {
     final amount = switch (transaction.type) {
       TransactionType.buy => transaction.totalCost,
@@ -897,20 +750,12 @@ class _TransactionsTable extends StatelessWidget {
     };
     return formatCurrency(amount, currency: transaction.asset.currency);
   }
-
-  static String formatPnL(_TransactionPnL pnl) {
-    final signedAmount = formatSignedCurrency(
-      pnl.amount,
-      currency: pnl.asset.currency,
-    );
-    return '$signedAmount (${formatSignedPercent(pnl.percent)})';
-  }
 }
 
 class _TransactionPnLText extends StatelessWidget {
   const _TransactionPnLText({required this.pnl});
 
-  final _TransactionPnL? pnl;
+  final TransactionPnL? pnl;
 
   @override
   Widget build(BuildContext context) {
@@ -920,7 +765,7 @@ class _TransactionPnLText extends StatelessWidget {
       return Text('-', style: bodyStyle?.copyWith(color: AppTheme.textMuted));
     }
     return Text(
-      _TransactionsTable.formatPnL(value),
+      value.formatted,
       style: bodyStyle?.copyWith(color: AppTheme.changeColor(value.amount)),
     );
   }
@@ -929,15 +774,11 @@ class _TransactionPnLText extends StatelessWidget {
 class _CompactTransactionsList extends StatelessWidget {
   const _CompactTransactionsList({
     required this.transactions,
-    required this.journalEntriesByTransactionId,
     required this.realizedPnLByTransactionId,
-    required this.onEditJournal,
   });
 
   final List<TransactionRecord> transactions;
-  final Map<String, TradeJournalEntry> journalEntriesByTransactionId;
-  final Map<String, _TransactionPnL> realizedPnLByTransactionId;
-  final _EditJournalCallback onEditJournal;
+  final Map<String, TransactionPnL> realizedPnLByTransactionId;
 
   @override
   Widget build(BuildContext context) {
@@ -947,9 +788,7 @@ class _CompactTransactionsList extends StatelessWidget {
           if (index > 0) const Divider(height: 1, color: AppTheme.border),
           _CompactTransactionRow(
             transaction: transactions[index],
-            entry: journalEntriesByTransactionId[transactions[index].id],
             pnl: realizedPnLByTransactionId[transactions[index].id],
-            onEditJournal: onEditJournal,
           ),
         ],
       ],
@@ -957,81 +796,19 @@ class _CompactTransactionsList extends StatelessWidget {
   }
 }
 
-class _TransactionNote extends StatelessWidget {
-  const _TransactionNote({
-    required this.transaction,
-    required this.entry,
-    required this.pnl,
-    required this.onEditJournal,
-    this.width,
-    this.buttonSize,
-    this.buttonPadding,
-  });
-
-  final TransactionRecord transaction;
-  final TradeJournalEntry? entry;
-  final _TransactionPnL? pnl;
-  final _EditJournalCallback onEditJournal;
-  final double? width;
-  final double? buttonSize;
-  final EdgeInsetsGeometry? buttonPadding;
-
-  @override
-  Widget build(BuildContext context) {
-    final journalMemo = entry?.memo.trim() ?? '';
-    final note = journalMemo.isNotEmpty ? journalMemo : transaction.memo.trim();
-    final noteStyle = Theme.of(context).textTheme.bodySmall;
-    return SizedBox(
-      width: width,
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              note.isEmpty ? 'No note' : note,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: note.isEmpty
-                  ? noteStyle?.copyWith(color: AppTheme.textMuted)
-                  : noteStyle,
-            ),
-          ),
-          SizedBox.square(
-            dimension: buttonSize,
-            child: IconButton(
-              key: Key('transaction-journal-button-${transaction.id}'),
-              tooltip: 'Open trade journal',
-              visualDensity: VisualDensity.compact,
-              padding: buttonPadding,
-              onPressed: () => onEditJournal(transaction, entry, pnl),
-              icon: const Icon(Icons.note_alt_outlined, size: 18),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _CompactTransactionRow extends StatelessWidget {
-  const _CompactTransactionRow({
-    required this.transaction,
-    required this.entry,
-    required this.pnl,
-    required this.onEditJournal,
-  });
+  const _CompactTransactionRow({required this.transaction, required this.pnl});
 
   final TransactionRecord transaction;
-  final TradeJournalEntry? entry;
-  final _TransactionPnL? pnl;
-  final _EditJournalCallback onEditJournal;
+  final TransactionPnL? pnl;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final pnl = this.pnl;
     final assetLabel = _TransactionsTable._assetLabel(transaction);
-    final quantity = _TransactionsTable._formatQuantity(transaction);
-    final price = _TransactionsTable._formatPrice(transaction);
+    final quantity = formatTransactionQuantity(transaction);
+    final price = formatTransactionPrice(transaction);
     final amount = _TransactionsTable._formatAmount(transaction);
     return Semantics(
       container: true,
@@ -1106,19 +883,12 @@ class _CompactTransactionRow extends StatelessWidget {
                   Expanded(
                     child: CompactValueField(
                       label: 'P&L',
-                      value: _TransactionsTable.formatPnL(pnl),
+                      value: pnl.formatted,
                       valueColor: AppTheme.changeColor(pnl.amount),
                     ),
                   ),
                 ],
               ],
-            ),
-            const SizedBox(height: AppTheme.space8),
-            _TransactionNote(
-              transaction: transaction,
-              entry: entry,
-              pnl: pnl,
-              onEditJournal: onEditJournal,
             ),
           ],
         ),

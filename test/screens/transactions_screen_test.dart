@@ -150,7 +150,6 @@ void main() {
       'Price',
       'Amount',
       'P&L',
-      'Note',
     ]);
     final rowValues = {
       for (final row in table.rows)
@@ -193,7 +192,8 @@ void main() {
       '₩1,400',
       r'$2.00',
     ]);
-    expect(find.byTooltip('Open trade journal'), findsWidgets);
+    expect(find.byTooltip('Open trade journal'), findsNothing);
+    expect(table.rows.every((row) => row.onSelectChanged == null), isTrue);
   });
 
   testWidgets('shows realized P&L for sell transactions', (tester) async {
@@ -204,17 +204,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Sell for gain'), findsOneWidget);
+    expect(find.text('Sell for gain'), findsNothing);
     expect(find.text(r'+$98.00 (+98.0%)'), findsOneWidget);
-
-    await tester.tap(
-      find.byKey(const Key('transaction-journal-button-sell-profit')),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Trade journal'), findsOneWidget);
-    expect(find.text('P&L'), findsWidgets);
-    expect(find.text(r'+$98.00 (+98.0%)'), findsNWidgets(2));
   });
 
   testWidgets('transaction list stays within compact mobile width', (
@@ -230,6 +221,12 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byType(DataTable), findsNothing);
+    expect(find.byTooltip('Open trade journal'), findsNothing);
+    expect(find.text('No note'), findsNothing);
+    expect(
+      find.text('Position remains within concentration limit.'),
+      findsNothing,
+    );
     expect(find.text('Price / amount'), findsNothing);
     expect(find.text('Cash impact'), findsNothing);
     expect(find.text('Qty'), findsWidgets);
@@ -253,17 +250,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('1-20 of 25'), findsOneWidget);
-    expect(find.text('Ledger 25'), findsOneWidget);
-    expect(find.text('Ledger 6'), findsOneWidget);
-    expect(find.text('Ledger 5'), findsNothing);
+    expect(find.text('26-06-25'), findsOneWidget);
+    expect(find.text('26-06-06'), findsOneWidget);
+    expect(find.text('26-06-05'), findsNothing);
 
     await tester.tap(find.byKey(const Key('transaction-window-next-button')));
     await tester.pumpAndSettle();
 
     expect(find.text('21-25 of 25'), findsOneWidget);
-    expect(find.text('Ledger 25'), findsNothing);
-    expect(find.text('Ledger 5'), findsOneWidget);
-    expect(find.text('Ledger 1'), findsOneWidget);
+    expect(find.text('26-06-25'), findsNothing);
+    expect(find.text('26-06-05'), findsOneWidget);
+    expect(find.text('26-06-01'), findsOneWidget);
   });
 
   testWidgets('asset sort groups transactions behind collapsed headers', (
@@ -276,7 +273,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('transaction-asset-group-AAPL')), findsNothing);
-    expect(find.text('Apple grouped newer'), findsOneWidget);
+    expect(find.text('26-06-02'), findsOneWidget);
 
     await tester.tap(
       find.descendant(
@@ -294,15 +291,15 @@ void main() {
       find.byKey(const Key('transaction-asset-group-MSFT')),
       findsOneWidget,
     );
-    expect(find.text('Apple grouped newer'), findsNothing);
-    expect(find.text('Microsoft grouped'), findsNothing);
+    expect(find.text('26-06-02'), findsNothing);
+    expect(find.text('26-06-03'), findsNothing);
 
     await tester.tap(find.byKey(const Key('transaction-asset-group-AAPL')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Apple grouped newer'), findsOneWidget);
-    expect(find.text('Apple grouped older'), findsOneWidget);
-    expect(find.text('Microsoft grouped'), findsNothing);
+    expect(find.text('26-06-02'), findsOneWidget);
+    expect(find.text('26-06-01'), findsOneWidget);
+    expect(find.text('26-06-03'), findsNothing);
   });
 
   testWidgets('filters transactions by day and ticker search', (tester) async {
@@ -327,7 +324,7 @@ void main() {
 
     expect(find.text('1-1 of 1'), findsOneWidget);
     expect(find.text('Microsoft Corp.'), findsOneWidget);
-    expect(find.text('Microsoft exact day'), findsOneWidget);
+    expect(find.text('26-06-03'), findsOneWidget);
     expect(find.text('Apple Inc.'), findsNothing);
     expect(
       find.byKey(const Key('transaction-clear-filter-button')),
@@ -341,7 +338,7 @@ void main() {
     expect(dayField.controller!.text, '2026-06-03');
     await tester.tap(find.byKey(const Key('transaction-filter-apply-button')));
     await tester.pumpAndSettle();
-    expect(find.text('Microsoft exact day'), findsOneWidget);
+    expect(find.text('26-06-03'), findsOneWidget);
   });
 
   testWidgets('filters transactions by date range', (tester) async {
@@ -365,69 +362,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('1-2 of 2'), findsOneWidget);
-    expect(find.text('Apple range day'), findsOneWidget);
-    expect(find.text('Microsoft exact day'), findsOneWidget);
-    expect(find.text('Apple outside range'), findsNothing);
-  });
-
-  testWidgets('transaction note icon opens trade journal editor', (
-    tester,
-  ) async {
-    final repository = _JournalTransactionsRepository();
-    const longNote =
-        'This note is intentionally long enough to be clipped in the transaction table preview.';
-
-    await pumpScreen(
-      tester,
-      TransactionsScreen(repository: repository),
-      size: const Size(1280, 900),
-    );
-    await tester.pumpAndSettle();
-
-    final notePreview = tester.widget<Text>(find.text(longNote));
-    expect(notePreview.maxLines, 1);
-    expect(notePreview.overflow, TextOverflow.ellipsis);
-
-    await tester.tap(
-      find.byKey(const Key('transaction-journal-button-journal-target')),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Trade journal'), findsOneWidget);
-    expect(find.text('Apple Inc.'), findsWidgets);
-    expect(find.text('26-06-10'), findsWidgets);
-    expect(find.text('12'), findsWidgets);
-    expect(find.text(r'$123.45'), findsWidgets);
-    final noteTop = tester
-        .getTopLeft(find.byKey(const Key('transaction-journal-note-field')))
-        .dy;
-    final resultTop = tester.getTopLeft(find.text('Result')).dy;
-    final assessmentTop = tester
-        .getTopLeft(
-          find.byKey(const Key('transaction-journal-assessment-field')),
-        )
-        .dy;
-    expect(noteTop, lessThan(resultTop));
-    expect(resultTop, lessThan(assessmentTop));
-
-    await tester.enterText(
-      find.byKey(const Key('transaction-journal-note-field')),
-      'Updated transaction note',
-    );
-    await tester.tap(find.text('Bad'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('transaction-journal-assessment-field')),
-      'Follow-up assessment',
-    );
-    await tester.tap(find.byKey(const Key('transaction-journal-save-button')));
-    await tester.pumpAndSettle();
-
-    expect(repository.savedEntry?.transactionId, 'journal-target');
-    expect(repository.savedEntry?.memo, 'Updated transaction note');
-    expect(repository.savedEntry?.postTradeEvaluation, 'Follow-up assessment');
-    expect(repository.savedEntry?.rating, TradeJournalRating.bad);
-    expect(find.text('Updated transaction note'), findsOneWidget);
+    expect(find.text('26-06-02'), findsOneWidget);
+    expect(find.text('26-06-03'), findsOneWidget);
+    expect(find.text('26-05-30'), findsNothing);
   });
 
   testWidgets('validates required quantity and price before saving', (
@@ -590,10 +527,8 @@ void main() {
   });
 
   testWidgets('saves a dividend as a historical ledger entry', (tester) async {
-    await pumpScreen(
-      tester,
-      TransactionsScreen(repository: MockInvestmentRepository.seeded()),
-    );
+    final repository = MockInvestmentRepository.seeded();
+    await pumpScreen(tester, TransactionsScreen(repository: repository));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Add entry'));
@@ -624,7 +559,13 @@ void main() {
     expect(find.text('Dividend'), findsWidgets);
     expect(find.text(r'$1.25'), findsOneWidget);
     expect(find.text(r'$5.00'), findsOneWidget);
-    expect(find.text('Quarterly dividend'), findsOneWidget);
+    expect(find.text('Quarterly dividend'), findsNothing);
+    final dividend = (await repository.getTransactions()).firstWhere(
+      (transaction) =>
+          transaction.type == TransactionType.dividend &&
+          transaction.memo == 'Quarterly dividend',
+    );
+    expect(dividend.quantity, 4);
   });
 }
 
@@ -857,42 +798,5 @@ class _FilterTransactionsRepository extends MockInvestmentRepository {
         memo: 'Apple outside range',
       ),
     ];
-  }
-}
-
-class _JournalTransactionsRepository extends MockInvestmentRepository {
-  _JournalTransactionsRepository() : super.seeded();
-
-  final List<TradeJournalEntry> _entries = [];
-  TradeJournalEntry? savedEntry;
-
-  @override
-  Future<List<TransactionRecord>> getTransactions() async {
-    final apple = allAssets.firstWhere((asset) => asset.ticker == 'AAPL');
-    return [
-      testTransaction(
-        id: 'journal-target',
-        asset: apple,
-        date: DateTime(2026, 6, 10),
-        quantity: 12,
-        price: 123.45,
-        memo:
-            'This note is intentionally long enough to be clipped in the transaction table preview.',
-      ),
-    ];
-  }
-
-  @override
-  Future<List<TradeJournalEntry>> getEntries() async => List.of(_entries);
-
-  @override
-  Future<void> saveEntry(TradeJournalEntry entry) async {
-    savedEntry = entry;
-    final index = _entries.indexWhere((item) => item.id == entry.id);
-    if (index >= 0) {
-      _entries[index] = entry;
-    } else {
-      _entries.add(entry);
-    }
   }
 }
