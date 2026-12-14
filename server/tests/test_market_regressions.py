@@ -3,9 +3,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
-from test_asset_metadata_backfill import asset, ledger
 
-from app.asset_metadata_backfill import ProviderAssetMetadata, backfill_asset_metadata
 from app.market_data import (
     YFinanceMarketDataProvider,
     _daily_candle_time,
@@ -71,20 +69,3 @@ def test_quote_observation_is_not_fetch_time(monkeypatch, timestamp):
     assert result.quotes[0].market_time == loaded.market_time
     assert result.as_of == loaded.market_time
     assert result.fetched_at is not None
-
-
-def test_complete_stock_etf_correction_requires_focused_option():
-    document = ledger(asset("ETF", name="Complete Fund", sector="Complete Sector"))
-    calls = []
-
-    def loader(symbols):
-        calls.extend(symbols)
-        return {"ETF": ProviderAssetMetadata(provider_symbol="ETF", asset_type="etf")}
-
-    assert not backfill_asset_metadata(document, metadata_loader=loader).changes
-    assert calls == []
-    result = backfill_asset_metadata(
-        document, metadata_loader=loader, correct_asset_types=True
-    )
-    assert result.ledger["assets"][0]["type"] == "etf"
-    assert document["assets"][0]["type"] == "stock"

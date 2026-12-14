@@ -532,7 +532,7 @@ class _ServerCacheMetadata {
       portfolioId: state.portfolioId,
       revision: state.revision,
       updatedAt: state.updatedAt,
-      ledgerDigest: _ledgerDigest(cachedLedger),
+      ledgerDigest: ledgerSha256(cachedLedger),
     );
   }
 
@@ -573,8 +573,7 @@ class _ServerCacheMetadata {
       portfolioId == other.portfolioId;
 
   bool matchesLedger(Map<String, dynamic> ledger) =>
-      ledgerDigest == _ledgerDigest(ledger) ||
-      ledgerDigest == _legacyLedgerDigest(ledger);
+      ledgerDigest == ledgerSha256(ledger);
 
   Future<void> write(File file, {JsonWriteCheckpoint? checkpoint}) =>
       DurableJsonFile.write(file, {
@@ -585,16 +584,4 @@ class _ServerCacheMetadata {
         'updatedAt': updatedAt.toIso8601String(),
         'ledgerDigest': ledgerDigest,
       }, checkpoint: checkpoint);
-}
-
-String _ledgerDigest(Map<String, dynamic> ledger) => ledgerSha256(ledger);
-
-// Read compatibility for caches produced before SHA-256 metadata.
-String _legacyLedgerDigest(Map<String, dynamic> ledger) {
-  var hash = 0x811c9dc5;
-  for (final byte in utf8.encode(jsonEncode(ledger))) {
-    hash ^= byte;
-    hash = (hash * 0x01000193) & 0xffffffff;
-  }
-  return hash.toRadixString(16).padLeft(8, '0');
 }

@@ -4,7 +4,6 @@ import '../models/transaction_record.dart';
 import '../models/utc_timestamp.dart';
 
 /// Strict, lossless boundary for the canonical ledger shared with the server.
-/// Legacy local-file repairs belong to the local migration path, never here.
 class LedgerCodec {
   const LedgerCodec._();
 

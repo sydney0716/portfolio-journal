@@ -59,23 +59,33 @@ void main() {
   );
 
   test(
-    'legacy price/currency repair runs only for explicitly legacy files',
+    'rejects an unsupported local schema without promoting a valid backup',
     () async {
-      final legacy =
-          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      legacy['schemaVersion'] = 4;
-      (legacy['assets'] as List).first['currency'] = 'USD';
-      (legacy['transactions'] as List).first['asset']['currency'] = 'USD';
-      final oldFile = File('${directory.path}/legacy.json');
-      await oldFile.writeAsString(jsonEncode(legacy));
-      final migrated = await LocalJsonInvestmentRepository.open(
-        storageFile: oldFile,
-        marketDataService: _Quotes(),
-      );
-      final row = (await migrated.getTransactions()).single;
-      expect(row.price, 62100);
-      expect(row.asset.currency, 'KRW');
-      migrated.close();
+      final current = await file.readAsString();
+      final previous = File('${file.path}.previous');
+      await previous.writeAsString(current);
+      final document = jsonDecode(current) as Map<String, dynamic>;
+
+      for (final version in [4, null, 6]) {
+        if (version == null) {
+          document.remove('schemaVersion');
+        } else {
+          document['schemaVersion'] = version;
+        }
+        final bytes = utf8.encode(jsonEncode(document));
+        await file.writeAsBytes(bytes);
+
+        await expectLater(
+          LocalJsonInvestmentRepository.open(
+            storageFile: file,
+            marketDataService: _Quotes(),
+          ),
+          throwsFormatException,
+        );
+        expect(await file.readAsBytes(), bytes);
+        expect(await previous.readAsString(), current);
+        expect(await File('${file.path}.rejected').exists(), isFalse);
+      }
     },
   );
 

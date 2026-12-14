@@ -66,10 +66,6 @@ docker compose up -d api
 curl https://your-domain.example/health
 ```
 
-If asset names or sectors are missing, run
-`docker compose exec api python -m app.asset_metadata_backfill` as a dry-run,
-then repeat it with `--confirm-write`.
-
 ---
 
 # Portfolio Journal server (한국어)
@@ -138,10 +134,6 @@ docker compose run --rm --no-deps api python -m app.migrate
 docker compose up -d api
 curl https://your-domain.example/health
 ```
-
-자산 이름이나 섹터가 비어 있으면
-`docker compose exec api python -m app.asset_metadata_backfill`로 먼저 dry-run을
-확인하고, 적용할 때만 `--confirm-write`를 붙입니다.
 
 ## Development checks and dependency versions
 
@@ -219,9 +211,3 @@ is retained for compatibility but is not used to replay historical responses.
 Quote `marketTime` and snapshot/indicator `asOf` are provider observation times.
 They are `null` when unavailable. `fetchedAt` separately records retrieval time;
 it must not be interpreted as proof that a closed-market quote is current.
-
-Metadata backfill remains preview-only unless `--confirm-write` is supplied.
-Use `--correct-asset-types` to also inspect otherwise complete stock records for
-stock-to-ETF corrections. `--overwrite-existing` is broader and may replace
-currency/type metadata in historical asset snapshots; review a dry run and keep
-a backup before choosing it.

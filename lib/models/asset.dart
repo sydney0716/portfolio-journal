@@ -48,18 +48,6 @@ class Asset {
         normalizedTicker.endsWith('.KQ');
   }
 
-  double normalizeListedPrice(double price) {
-    if (type == AssetType.cash ||
-        !isKoreanListing ||
-        !price.isFinite ||
-        price <= 0 ||
-        price >= 1000) {
-      return price;
-    }
-    if (price == price.roundToDouble()) return price;
-    return price * 1000;
-  }
-
   String get chartLabel {
     if (isKoreanListing && name.trim().isNotEmpty) return name;
     return ticker;

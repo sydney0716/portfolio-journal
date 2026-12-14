@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import '../models/models.dart';
@@ -48,7 +47,7 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
         marketDataService: marketDataService ?? CompositeMarketDataService(),
         writeCheckpoint: writeCheckpoint,
       );
-      if (state.hasPendingMigration) {
+      if (state.needsExchangeRateWrite) {
         await repository._persist();
       }
       return repository;
@@ -67,103 +66,41 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
   static Future<File> defaultStorageFile({
     String fileName = _storageFileName,
   }) async {
-    final appDirectory = _defaultAppSupportDirectory();
-    return File('${appDirectory.path}${Platform.pathSeparator}$fileName');
-  }
-
-  static Directory _defaultAppSupportDirectory() {
-    final override = _nonEmptyEnv('PORTFOLIO_JOURNAL_LOCAL_DATA_DIR');
-    if (override != null) {
-      return Directory(override);
-    }
-
-    return _platformAppSupportDirectory(
-      directoryName: _appDataDirectoryName,
-      macOSBundleDirectoryName: _macOSBundleDirectoryName,
-      androidApplicationId: _androidApplicationId,
+    return File(
+      [_defaultAppSupportPath(), fileName].join(Platform.pathSeparator),
     );
   }
 
-  static Directory _platformAppSupportDirectory({
-    required String directoryName,
-    required String macOSBundleDirectoryName,
-    required String androidApplicationId,
-  }) {
+  static String _defaultAppSupportPath() {
+    final override = Platform.environment['PORTFOLIO_JOURNAL_LOCAL_DATA_DIR']
+        ?.trim();
+    if (override != null && override.isNotEmpty) {
+      return override;
+    }
+
     if (Platform.isMacOS) {
-      final home = _requiredEnv('HOME');
-      return Directory(
-        _join(
-          home,
-          'Library',
-          'Application Support',
-          macOSBundleDirectoryName,
-          directoryName,
-        ),
-      );
-    }
-
-    if (Platform.isIOS) {
-      final home = _requiredEnv('HOME');
-      return Directory(
-        _join(home, 'Library', 'Application Support', directoryName),
-      );
-    }
-
-    if (Platform.isLinux) {
-      final xdgDataHome = _nonEmptyEnv('XDG_DATA_HOME');
-      if (xdgDataHome != null) {
-        return Directory(_join(xdgDataHome, directoryName));
-      }
-      final home = _requiredEnv('HOME');
-      return Directory(_join(home, '.local', 'share', directoryName));
-    }
-
-    if (Platform.isWindows) {
-      final appData =
-          _nonEmptyEnv('APPDATA') ??
-          _nonEmptyEnv('LOCALAPPDATA') ??
-          _nonEmptyEnv('USERPROFILE');
-      if (appData == null) {
+      final home = Platform.environment['HOME']?.trim();
+      if (home == null || home.isEmpty) {
         throw StateError(
-          'Set PORTFOLIO_JOURNAL_LOCAL_DATA_DIR; no Windows profile directory was found.',
+          'Set PORTFOLIO_JOURNAL_LOCAL_DATA_DIR; HOME is not available.',
         );
       }
-      return Directory(_join(appData, directoryName));
+      return [
+        home,
+        'Library',
+        'Application Support',
+        _macOSBundleDirectoryName,
+        _appDataDirectoryName,
+      ].join(Platform.pathSeparator);
     }
 
     if (Platform.isAndroid) {
-      return Directory('/data/data/$androidApplicationId/files/$directoryName');
+      return '/data/data/$_androidApplicationId/files/$_appDataDirectoryName';
     }
 
     throw StateError(
       'Set PORTFOLIO_JOURNAL_LOCAL_DATA_DIR; unsupported platform ${Platform.operatingSystem}.',
     );
-  }
-
-  static String? _nonEmptyEnv(String name) {
-    final value = Platform.environment[name]?.trim();
-    return value == null || value.isEmpty ? null : value;
-  }
-
-  static String _requiredEnv(String name) {
-    final value = _nonEmptyEnv(name);
-    if (value == null) {
-      throw StateError(
-        'Set PORTFOLIO_JOURNAL_LOCAL_DATA_DIR; $name is not available.',
-      );
-    }
-    return value;
-  }
-
-  static String _join(
-    String first,
-    String second, [
-    String? third,
-    String? fourth,
-    String? fifth,
-  ]) {
-    final parts = [first, second, third, fourth, fifth].whereType<String>();
-    return parts.join(Platform.pathSeparator);
   }
 
   @override

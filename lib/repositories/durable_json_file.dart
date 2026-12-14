@@ -14,6 +14,10 @@ enum JsonWriteStep {
 
 typedef JsonWriteCheckpoint = Future<void> Function(JsonWriteStep step);
 
+class UnsupportedJsonSchemaException extends FormatException {
+  const UnsupportedJsonSchemaException(super.message);
+}
+
 class DurableJsonCandidate<T> {
   const DurableJsonCandidate(this.file, this.value);
 
@@ -28,8 +32,9 @@ class DurableJsonFile {
 
   static Future<List<DurableJsonCandidate<T>>> candidates<T>(
     File file,
-    T Function(Map<String, dynamic>) decode,
-  ) async {
+    T Function(Map<String, dynamic>) decode, {
+    bool rejectUnsupportedMain = false,
+  }) async {
     final result = <DurableJsonCandidate<T>>[];
     for (final path in [
       file.path,
@@ -42,12 +47,15 @@ class DurableJsonFile {
         final document = jsonDecode(utf8.decode(await candidate.readAsBytes()));
         if (document is! Map<String, dynamic>) continue;
         result.add(DurableJsonCandidate(candidate, decode(document)));
+      } on UnsupportedJsonSchemaException {
+        // A direct open must preserve a main file with an unsupported schema.
+        if (rejectUnsupportedMain && path == file.path) rethrow;
       } on FormatException {
         // An invalid candidate is never promoted or overwritten here.
       } on TypeError {
-        // Legacy casts may throw TypeError before validation finishes.
+        // A malformed field can fail a cast before validation finishes.
       } on ArgumentError {
-        // Legacy enum parsing reports malformed values as ArgumentError.
+        // Enum parsing can report malformed values as ArgumentError.
       } on PortfolioAccountingException {
         // A syntactically valid ledger must also be replayable.
       }
@@ -72,7 +80,7 @@ class DurableJsonFile {
     File file,
     T Function(Map<String, dynamic>) decode,
   ) async {
-    final valid = await candidates(file, decode);
+    final valid = await candidates(file, decode, rejectUnsupportedMain: true);
     if (valid.isEmpty) {
       if (await hasArtifacts(file)) {
         throw const FormatException(
