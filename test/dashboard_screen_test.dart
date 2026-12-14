@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/mock_investment_repository.dart';
+import 'support/pump_screen.dart';
 
 const _asset = Asset(
   ticker: 'ACME',
@@ -512,12 +513,7 @@ Future<void> _pumpDashboard(
   WidgetTester tester,
   MockInvestmentRepository repository,
 ) {
-  return tester.pumpWidget(
-    MaterialApp(
-      theme: AppTheme.dark(),
-      home: Scaffold(body: DashboardScreen(repository: repository)),
-    ),
-  );
+  return pumpScreen(tester, DashboardScreen(repository: repository));
 }
 
 PortfolioSnapshot _snapshot({

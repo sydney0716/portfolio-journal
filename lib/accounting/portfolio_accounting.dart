@@ -34,16 +34,20 @@ class PortfolioAccounting {
     };
 
     for (final holding in openingHoldings) {
-      _requirePositive(holding.quantity, 'Opening quantity', holding.asset);
-      _requireNonNegative(
-        holding.averagePrice,
-        'Opening average price',
-        holding.asset,
+      final ticker = holding.asset.ticker;
+      _requireAmount(
+        holding.quantity,
+        'Opening quantity is invalid for $ticker.',
       );
-      _requireNonNegative(
+      _requireAmount(
+        holding.averagePrice,
+        'Opening average price is invalid for $ticker.',
+        allowZero: true,
+      );
+      _requireAmount(
         holding.latestPrice,
-        'Opening latest price',
-        holding.asset,
+        'Opening latest price is invalid for $ticker.',
+        allowZero: true,
       );
       latestByTicker[holding.asset.ticker] = holding.latestPrice;
       final dayChangePercent = holding.dayChangePercent;
@@ -256,43 +260,35 @@ class PortfolioAccounting {
         'Transaction ${transaction.id} is missing an asset identity.',
       );
     }
-    if (!transaction.quantity.isFinite || transaction.quantity <= 0) {
-      throw PortfolioAccountingException(
-        'Transaction ${transaction.id} has invalid quantity.',
-      );
-    }
-    _requireRepresentablePositive(
+    final id = transaction.id;
+    _requireAmount(
       transaction.quantity,
-      'quantity',
-      transaction.id,
+      'Transaction $id has invalid quantity.',
     );
-    if (!transaction.price.isFinite || transaction.price < 0) {
-      throw PortfolioAccountingException(
-        'Transaction ${transaction.id} has invalid price or amount.',
-      );
-    }
-    if (!transaction.fees.isFinite || transaction.fees < 0) {
-      throw PortfolioAccountingException(
-        'Transaction ${transaction.id} has invalid fees.',
-      );
-    }
-    if (!transaction.tax.isFinite || transaction.tax < 0) {
-      throw PortfolioAccountingException(
-        'Transaction ${transaction.id} has invalid tax.',
-      );
-    }
-    if (transaction.price <= 0) {
-      throw PortfolioAccountingException(
-        'Transaction ${transaction.id} requires a positive price or amount.',
-      );
-    }
-    _requireRepresentablePositive(
+    _requireTransactionPrecision(transaction.quantity, 'quantity', id);
+    _requireAmount(
+      transaction.price,
+      'Transaction $id has invalid price or amount.',
+      allowZero: true,
+    );
+    _requireAmount(
+      transaction.fees,
+      'Transaction $id has invalid fees.',
+      allowZero: true,
+    );
+    _requireAmount(
+      transaction.tax,
+      'Transaction $id has invalid tax.',
+      allowZero: true,
+    );
+    _requireTransactionPrecision(
       transaction.price,
       'price or amount',
-      transaction.id,
+      id,
+      zeroMessage: 'Transaction $id requires a positive price or amount.',
     );
-    _requireRepresentableIfPositive(transaction.fees, 'fees', transaction.id);
-    _requireRepresentableIfPositive(transaction.tax, 'tax', transaction.id);
+    _requireTransactionPrecision(transaction.fees, 'fees', id);
+    _requireTransactionPrecision(transaction.tax, 'tax', id);
     if (!_allowsLinkedFeesAndTax(transaction.type) &&
         (transaction.fees != 0 || transaction.tax != 0)) {
       throw PortfolioAccountingException(
@@ -330,11 +326,16 @@ class PortfolioAccounting {
     };
   }
 
-  static void _requireRepresentablePositive(
+  static void _requireTransactionPrecision(
     double value,
     String label,
-    String transactionId,
-  ) {
+    String transactionId, {
+    String? zeroMessage,
+  }) {
+    if (value == 0) {
+      if (zeroMessage != null) throw PortfolioAccountingException(zeroMessage);
+      return;
+    }
     if (_Decimal.fromDouble(value) <= _Decimal.zero) {
       throw PortfolioAccountingException(
         'Transaction $transactionId has $label below supported precision.',
@@ -342,31 +343,13 @@ class PortfolioAccounting {
     }
   }
 
-  static void _requireRepresentableIfPositive(
+  static void _requireAmount(
     double value,
-    String label,
-    String transactionId,
-  ) {
-    if (value > 0 && _Decimal.fromDouble(value) <= _Decimal.zero) {
-      throw PortfolioAccountingException(
-        'Transaction $transactionId has $label below supported precision.',
-      );
-    }
-  }
-
-  static void _requirePositive(double value, String label, Asset asset) {
-    if (!value.isFinite || value <= 0) {
-      throw PortfolioAccountingException(
-        '$label is invalid for ${asset.ticker}.',
-      );
-    }
-  }
-
-  static void _requireNonNegative(double value, String label, Asset asset) {
-    if (!value.isFinite || value < 0) {
-      throw PortfolioAccountingException(
-        '$label is invalid for ${asset.ticker}.',
-      );
+    String message, {
+    bool allowZero = false,
+  }) {
+    if (!value.isFinite || (allowZero ? value < 0 : value <= 0)) {
+      throw PortfolioAccountingException(message);
     }
   }
 
@@ -500,8 +483,15 @@ class _Decimal implements Comparable<_Decimal> {
     if (!value.isFinite) {
       throw const PortfolioAccountingException('Value must be finite.');
     }
+    final magnitude = value.abs();
+    // At this magnitude toStringAsFixed switches to exponential notation.
+    if (magnitude >= 1e21) {
+      throw const PortfolioAccountingException(
+        'Value exceeds the supported decimal range.',
+      );
+    }
     final negative = value < 0;
-    final text = value.abs().toStringAsFixed(scaleDigits);
+    final text = magnitude.toStringAsFixed(scaleDigits);
     final parts = text.split('.');
     final whole = BigInt.parse(parts.first);
     final fraction = BigInt.parse(parts.last);

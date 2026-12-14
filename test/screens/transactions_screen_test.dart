@@ -1,18 +1,19 @@
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/screens/transactions_screen.dart';
-import 'package:portfolio_journal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/mock_investment_repository.dart';
+import '../support/pump_screen.dart';
 import '../transaction_test_helpers.dart';
 
 void main() {
   testWidgets('shows an empty state when there are no ledger entries', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: _EmptyTransactionsRepository())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: _EmptyTransactionsRepository()),
     );
     await tester.pumpAndSettle();
 
@@ -24,8 +25,9 @@ void main() {
   testWidgets('shows an error state when transactions cannot load', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: _FailingTransactionsRepository())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: _FailingTransactionsRepository()),
     );
     await tester.pumpAndSettle();
 
@@ -38,7 +40,7 @@ void main() {
     tester,
   ) async {
     final repository = _BlankTransactionsRepository();
-    await tester.pumpWidget(_wrap(TransactionsScreen(repository: repository)));
+    await pumpScreen(tester, TransactionsScreen(repository: repository));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Add entry'));
@@ -78,10 +80,9 @@ void main() {
   testWidgets(
     'reports repository validation errors without losing the screen',
     (tester) async {
-      await tester.pumpWidget(
-        _wrap(
-          TransactionsScreen(repository: _RejectingTransactionsRepository()),
-        ),
+      await pumpScreen(
+        tester,
+        TransactionsScreen(repository: _RejectingTransactionsRepository()),
       );
       await tester.pumpAndSettle();
 
@@ -128,8 +129,9 @@ void main() {
   testWidgets('transaction table uses shorter headers and hides cash columns', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: MockInvestmentRepository.seeded()),
     );
     await tester.pumpAndSettle();
 
@@ -155,11 +157,10 @@ void main() {
   });
 
   testWidgets('shows realized P&L for sell transactions', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(1280, 900));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: _SellPnLTransactionsRepository())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: _SellPnLTransactionsRepository()),
+      size: const Size(1280, 900),
     );
     await tester.pumpAndSettle();
 
@@ -179,11 +180,10 @@ void main() {
   testWidgets('transaction list stays within compact mobile width', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(390, 900));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: MockInvestmentRepository.seeded()),
+      size: const Size(390, 900),
     );
     await tester.pumpAndSettle();
 
@@ -196,8 +196,9 @@ void main() {
   });
 
   testWidgets('shows twenty transactions per window', (tester) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: _ManyTransactionsRepository())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: _ManyTransactionsRepository()),
     );
     await tester.pumpAndSettle();
 
@@ -218,8 +219,9 @@ void main() {
   testWidgets('asset sort groups transactions behind collapsed headers', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: _SortTransactionsRepository())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: _SortTransactionsRepository()),
     );
     await tester.pumpAndSettle();
 
@@ -254,8 +256,9 @@ void main() {
   });
 
   testWidgets('filters transactions by day and ticker search', (tester) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: _FilterTransactionsRepository())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: _FilterTransactionsRepository()),
     );
     await tester.pumpAndSettle();
 
@@ -283,8 +286,9 @@ void main() {
   });
 
   testWidgets('filters transactions by date range', (tester) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: _FilterTransactionsRepository())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: _FilterTransactionsRepository()),
     );
     await tester.pumpAndSettle();
 
@@ -310,14 +314,15 @@ void main() {
   testWidgets('transaction note icon opens trade journal editor', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(1280, 900));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-
     final repository = _JournalTransactionsRepository();
     const longNote =
         'This note is intentionally long enough to be clipped in the transaction table preview.';
 
-    await tester.pumpWidget(_wrap(TransactionsScreen(repository: repository)));
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: repository),
+      size: const Size(1280, 900),
+    );
     await tester.pumpAndSettle();
 
     final notePreview = tester.widget<Text>(find.text(longNote));
@@ -369,8 +374,9 @@ void main() {
   testWidgets('validates required quantity and price before saving', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: MockInvestmentRepository.seeded()),
     );
     await tester.pumpAndSettle();
 
@@ -398,8 +404,9 @@ void main() {
   });
 
   testWidgets('rejects non-finite numeric input before saving', (tester) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: MockInvestmentRepository.seeded()),
     );
     await tester.pumpAndSettle();
 
@@ -425,8 +432,9 @@ void main() {
   testWidgets('hides linked fee and tax fields for cash-only entries', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: MockInvestmentRepository.seeded()),
     );
     await tester.pumpAndSettle();
 
@@ -450,8 +458,9 @@ void main() {
   testWidgets('requires different source and target exchange currencies', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: MockInvestmentRepository.seeded()),
     );
     await tester.pumpAndSettle();
 
@@ -484,8 +493,9 @@ void main() {
   testWidgets('blocks sell entries above available local quantity', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: MockInvestmentRepository.seeded()),
     );
     await tester.pumpAndSettle();
 
@@ -521,8 +531,9 @@ void main() {
   });
 
   testWidgets('saves a dividend as a historical ledger entry', (tester) async {
-    await tester.pumpWidget(
-      _wrap(TransactionsScreen(repository: MockInvestmentRepository.seeded())),
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: MockInvestmentRepository.seeded()),
     );
     await tester.pumpAndSettle();
 
@@ -556,13 +567,6 @@ void main() {
     expect(find.text(r'$5.00'), findsNothing);
     expect(find.text('Quarterly dividend'), findsOneWidget);
   });
-}
-
-Widget _wrap(Widget child) {
-  return MaterialApp(
-    theme: AppTheme.dark(),
-    home: Scaffold(body: child),
-  );
 }
 
 class _EmptyTransactionsRepository extends MockInvestmentRepository {

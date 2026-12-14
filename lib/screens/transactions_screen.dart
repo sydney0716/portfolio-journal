@@ -847,11 +847,13 @@ class _TransactionsTable extends StatelessWidget {
                         ),
                       ),
                       DataCell(
-                        _TransactionNoteCell(
+                        _TransactionNote(
                           transaction: transaction,
                           entry: journalEntriesByTransactionId[transaction.id],
                           pnl: realizedPnLByTransactionId[transaction.id],
                           width: metrics.memoColumnWidth,
+                          buttonSize: AppTheme.space32,
+                          buttonPadding: EdgeInsets.zero,
                           onEditJournal: onEditJournal,
                         ),
                       ),
@@ -883,17 +885,6 @@ class _TransactionsTable extends StatelessWidget {
       currency: pnl.asset.currency,
     );
     return '$signedAmount (${formatSignedPercent(pnl.percent)})';
-  }
-
-  static String noteFor(
-    TransactionRecord transaction,
-    TradeJournalEntry? entry,
-  ) {
-    final journalMemo = entry?.memo.trim() ?? '';
-    if (journalMemo.isNotEmpty) return journalMemo;
-    final transactionMemo = transaction.memo.trim();
-    if (transactionMemo.isNotEmpty) return transactionMemo;
-    return 'No note';
   }
 }
 
@@ -947,24 +938,29 @@ class _CompactTransactionsList extends StatelessWidget {
   }
 }
 
-class _TransactionNoteCell extends StatelessWidget {
-  const _TransactionNoteCell({
+class _TransactionNote extends StatelessWidget {
+  const _TransactionNote({
     required this.transaction,
     required this.entry,
     required this.pnl,
-    required this.width,
     required this.onEditJournal,
+    this.width,
+    this.buttonSize,
+    this.buttonPadding,
   });
 
   final TransactionRecord transaction;
   final TradeJournalEntry? entry;
   final _TransactionPnL? pnl;
-  final double width;
   final _EditJournalCallback onEditJournal;
+  final double? width;
+  final double? buttonSize;
+  final EdgeInsetsGeometry? buttonPadding;
 
   @override
   Widget build(BuildContext context) {
-    final note = _TransactionsTable.noteFor(transaction, entry);
+    final journalMemo = entry?.memo.trim() ?? '';
+    final note = journalMemo.isNotEmpty ? journalMemo : transaction.memo.trim();
     final noteStyle = Theme.of(context).textTheme.bodySmall;
     return SizedBox(
       width: width,
@@ -972,21 +968,21 @@ class _TransactionNoteCell extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              note,
+              note.isEmpty ? 'No note' : note,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: note == 'No note'
+              style: note.isEmpty
                   ? noteStyle?.copyWith(color: AppTheme.textMuted)
                   : noteStyle,
             ),
           ),
           SizedBox.square(
-            dimension: AppTheme.space32,
+            dimension: buttonSize,
             child: IconButton(
               key: Key('transaction-journal-button-${transaction.id}'),
               tooltip: 'Open trade journal',
               visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
+              padding: buttonPadding,
               onPressed: () => onEditJournal(transaction, entry, pnl),
               icon: const Icon(Icons.note_alt_outlined, size: 18),
             ),
@@ -1014,7 +1010,6 @@ class _CompactTransactionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final pnl = this.pnl;
-    final note = _TransactionsTable.noteFor(transaction, entry);
     return Semantics(
       container: true,
       label:
@@ -1081,58 +1076,15 @@ class _CompactTransactionRow extends StatelessWidget {
               ),
             ],
             const SizedBox(height: AppTheme.space8),
-            _CompactTransactionNoteRow(
+            _TransactionNote(
               transaction: transaction,
               entry: entry,
               pnl: pnl,
-              note: note,
               onEditJournal: onEditJournal,
             ),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _CompactTransactionNoteRow extends StatelessWidget {
-  const _CompactTransactionNoteRow({
-    required this.transaction,
-    required this.entry,
-    required this.pnl,
-    required this.note,
-    required this.onEditJournal,
-  });
-
-  final TransactionRecord transaction;
-  final TradeJournalEntry? entry;
-  final _TransactionPnL? pnl;
-  final String note;
-  final _EditJournalCallback onEditJournal;
-
-  @override
-  Widget build(BuildContext context) {
-    final noteStyle = Theme.of(context).textTheme.bodySmall;
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            note,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: note == 'No note'
-                ? noteStyle?.copyWith(color: AppTheme.textMuted)
-                : noteStyle,
-          ),
-        ),
-        IconButton(
-          key: Key('transaction-journal-button-${transaction.id}'),
-          tooltip: 'Open trade journal',
-          visualDensity: VisualDensity.compact,
-          onPressed: () => onEditJournal(transaction, entry, pnl),
-          icon: const Icon(Icons.note_alt_outlined, size: 18),
-        ),
-      ],
     );
   }
 }

@@ -1,10 +1,10 @@
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/screens/portfolio_screen.dart';
-import 'package:portfolio_journal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/mock_investment_repository.dart';
+import 'support/pump_screen.dart';
 
 const _duplicateLabelAssetOne = Asset(
   ticker: '000001.KS',
@@ -314,15 +314,7 @@ Future<void> _pumpPortfolio(
   MockInvestmentRepository repository, {
   Size size = const Size(1280, 900),
 }) async {
-  await tester.binding.setSurfaceSize(size);
-  addTearDown(() => tester.binding.setSurfaceSize(null));
-
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: AppTheme.dark(),
-      home: Scaffold(body: PortfolioScreen(repository: repository)),
-    ),
-  );
+  await pumpScreen(tester, PortfolioScreen(repository: repository), size: size);
   await tester.pumpAndSettle();
 }
 
