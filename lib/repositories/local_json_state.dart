@@ -7,6 +7,7 @@ class _RepositoryState {
     required List<Holding> holdings,
     required List<TransactionRecord> transactions,
     required List<TradeJournalEntry> journalEntries,
+    required List<Note> notes,
     required List<MarketIndicator> marketIndicators,
     required Map<String, double> cashBalances,
     required Map<String, double> exchangeRates,
@@ -42,6 +43,7 @@ class _RepositoryState {
        holdings = List.of(holdings),
        transactions = List.of(transactions),
        journalEntries = List.of(journalEntries),
+       notes = List.of(notes),
        marketIndicators = List.of(marketIndicators);
 
   final Map<String, Asset> assets;
@@ -49,6 +51,7 @@ class _RepositoryState {
   final List<Holding> holdings;
   final List<TransactionRecord> transactions;
   final List<TradeJournalEntry> journalEntries;
+  final List<Note> notes;
   final List<MarketIndicator> marketIndicators;
   final Map<String, double> cashBalances;
   final Map<String, double> exchangeRates;
@@ -73,6 +76,7 @@ class _RepositoryState {
       holdings: const [],
       transactions: const [],
       journalEntries: const [],
+      notes: const [],
       marketIndicators: const [],
       cashBalances: const {'KRW': 0, 'USD': 0},
       exchangeRates: LocalJsonInvestmentRepository._fallbackExchangeRates,
@@ -114,6 +118,7 @@ class _RepositoryState {
       'holdings',
       'transactions',
       'journalEntries',
+      'notes',
       'marketIndicators',
     };
     if (json.keys.any((key) => !allowed.contains(key))) {
@@ -132,6 +137,7 @@ class _RepositoryState {
         'assetProfiles',
       ])
         key: json[key],
+      'notes': json.containsKey('notes') ? json['notes'] : const [],
     });
     final cashBalances = Map<String, double>.from(
       canonical['cashBalances'] as Map,
@@ -227,6 +233,7 @@ class _RepositoryState {
       journalEntries: _maps(
         canonical['journalEntries'],
       ).map(TradeJournalEntry.fromJson).toList(),
+      notes: _maps(canonical['notes']).map(Note.fromJson).toList(),
       marketIndicators: _marketIndicatorsFromJson(json),
       cashBalances: cashBalances,
       exchangeRates: exchangeRates.rates,
@@ -290,6 +297,7 @@ class _RepositoryState {
         for (final transaction in transactions) transaction.toJson(),
       ],
       'journalEntries': [for (final entry in journalEntries) entry.toJson()],
+      'notes': [for (final note in notes) note.toJson()],
       'marketIndicators': [
         for (final indicator in marketIndicators) indicator.toJson(),
       ],

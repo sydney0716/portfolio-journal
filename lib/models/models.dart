@@ -6,6 +6,7 @@ export 'exchange_rates.dart';
 export 'holding.dart';
 export 'market_indicator.dart';
 export 'market_refresh_preferences.dart';
+export 'note.dart';
 export 'portfolio_snapshot.dart';
 export 'transaction_record.dart';
 export 'trade_journal_entry.dart';

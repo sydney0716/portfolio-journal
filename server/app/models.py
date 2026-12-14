@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -139,6 +140,47 @@ class JournalEntryDocument(BaseModel):
         return value
 
 
+class NoteDocument(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=200)
+    asset: AssetDocument | None = None
+    date: datetime
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(max_length=20_000)
+    tags: list[str] = Field(max_length=100)
+
+    _identity = field_validator("id")(_trimmed_identity)
+
+    @field_validator("date", mode="before")
+    @classmethod
+    def require_offset_timestamp(cls, value: Any) -> Any:
+        if not (
+            isinstance(value, datetime)
+            or (
+                isinstance(value, str)
+                and re.fullmatch(
+                    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}"
+                    r"(?:\.[0-9]+)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2})",
+                    value,
+                )
+            )
+        ):
+            raise ValueError("Note date requires an ISO timestamp with a UTC offset.")
+        return value
+
+    @field_validator("date")
+    @classmethod
+    def require_utc_offset(cls, value: datetime) -> datetime:
+        if value.utcoffset() is None:
+            raise ValueError("Note date must include a UTC offset.")
+        try:
+            value.astimezone(UTC)
+        except OverflowError as error:
+            raise ValueError("Note date is out of range in UTC.") from error
+        return value
+
+
 class AssetProfileDocument(BaseModel):
     model_config = ConfigDict(
         alias_generator=lambda name: {
@@ -221,7 +263,7 @@ class LedgerDocument(BaseModel):
         extra="forbid",
     )
 
-    ledger_schema_version: Literal[1, 2]
+    ledger_schema_version: Literal[1, 2, 3]
     calculation_policy_version: Literal["financial-calculation-policy-v3"]
     base_currency: Literal["KRW"]
     cash_balances: dict[str, float]
@@ -230,6 +272,7 @@ class LedgerDocument(BaseModel):
     transactions: list[TransactionDocument]
     journal_entries: list[JournalEntryDocument]
     asset_profiles: list[AssetProfileDocument] | None = None
+    notes: list[NoteDocument] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -267,6 +310,8 @@ class LedgerDocument(BaseModel):
         if self.ledger_schema_version == 1:
             document.pop("assetProfiles", None)
             document.pop("asset_profiles", None)
+        if self.ledger_schema_version < 3:
+            document.pop("notes", None)
         return document
 
     @model_validator(mode="after")
@@ -276,7 +321,9 @@ class LedgerDocument(BaseModel):
             if "asset_profiles" in self.model_fields_set:
                 raise ValueError("Ledger schema v1 cannot contain assetProfiles.")
         elif self.asset_profiles is None:
-            raise ValueError("Ledger schema v2 requires assetProfiles.")
+            raise ValueError("Ledger schema v2 and later require assetProfiles.")
+        if (self.ledger_schema_version == 3) != ("notes" in self.model_fields_set):
+            raise ValueError("Only ledger schema v3 requires and permits notes.")
 
         if set(self.cash_balances) - {"KRW", "USD"}:
             raise ValueError("Only KRW and USD opening cash balances are supported.")
@@ -344,6 +391,14 @@ class LedgerDocument(BaseModel):
                     raise ValueError(
                         "Journal transaction link must match asset and side."
                     )
+        note_ids: set[str] = set()
+        for note in self.notes:
+            if note.id in note_ids:
+                raise ValueError("Note IDs must be unique.")
+            note_ids.add(note.id)
+            if note.asset is not None:
+                note.asset = canonical_asset(note.asset)
+
         if not self.cash_balances:
             raise ValueError("Opening cash balances cannot be empty.")
 

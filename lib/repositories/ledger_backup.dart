@@ -50,15 +50,21 @@ class LedgerBackup {
         backup['ledger'] is! Map<String, dynamic>) {
       throw const FormatException('Unsupported or malformed ledger backup.');
     }
-    final ledger = validateLedger(backup['ledger'] as Map<String, dynamic>);
+    final ledger = validateLedger(
+      backup['ledger'] as Map<String, dynamic>,
+      preserveVersion: true,
+    );
     if (ledgerSha256(ledger) != backup['sha256']) {
       throw const FormatException('Ledger backup integrity check failed.');
     }
     return ledger;
   }
 
-  static Map<String, dynamic> validateLedger(Map<String, dynamic> input) {
-    final ledger = LedgerCodec.decode(input);
+  static Map<String, dynamic> validateLedger(
+    Map<String, dynamic> input, {
+    bool preserveVersion = false,
+  }) {
+    final ledger = LedgerCodec.decode(input, preserveVersion: preserveVersion);
     // Structural validity alone cannot establish that the ledger can be
     // replayed (for example, a sell may exceed available inventory). These
     // unit rates are validation inputs only and are never stored as FX data.

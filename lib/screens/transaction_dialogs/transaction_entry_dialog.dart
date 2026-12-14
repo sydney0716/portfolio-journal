@@ -24,7 +24,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
   var _assetType = AssetType.stock;
   TransactionType _type = TransactionType.buy;
   late final TextEditingController _date = TextEditingController(
-    text: _formatDateInput(DateTime.now()),
+    text: formatDateInput(DateTime.now()),
   );
   final _assetTicker = TextEditingController();
   final _assetName = TextEditingController();
@@ -144,20 +144,12 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                         color: AppTheme.negative,
                       ),
                     ),
-                  TextFormField(
-                    key: const Key('transaction-date-field'),
+                  CalendarDateField(
+                    fieldKey: const Key('transaction-date-field'),
                     controller: _date,
-                    decoration: InputDecoration(
-                      labelText: 'Date',
-                      suffixIcon: IconButton(
-                        tooltip: 'Choose date',
-                        onPressed: _pickDate,
-                        icon: const Icon(Icons.calendar_today_outlined),
-                      ),
-                    ),
-                    readOnly: true,
+                    firstDate: DateTime(1970),
+                    lastDate: dateOnly(DateTime.now()),
                     validator: _validateDate,
-                    onTap: _pickDate,
                   ),
                   const SizedBox(height: AppTheme.space12),
                   DropdownButtonFormField<TransactionType>(
@@ -460,24 +452,6 @@ class _TransactionDialogState extends State<_TransactionDialog> {
     );
   }
 
-  Future<void> _pickDate() async {
-    final today = _dateOnly(DateTime.now());
-    final initialDate = _parseDateInput(_date.text);
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initialDate == null || initialDate.isAfter(today)
-          ? today
-          : initialDate,
-      firstDate: DateTime(1970),
-      lastDate: today,
-    );
-    if (picked != null && mounted) {
-      setState(() {
-        _date.text = _formatDateInput(picked);
-      });
-    }
-  }
-
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() {
@@ -509,7 +483,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
       id: 'txn-${DateTime.now().microsecondsSinceEpoch}',
       asset: targetAsset,
       type: _type,
-      date: _parseDateInput(_date.text)!,
+      date: parseDateInput(_date.text)!,
       quantity: _requiresQuantity ? _parseNumber(_quantity.text)! : 1,
       price: _parseNumber(_price.text)!,
       fees: _allowsLinkedFeesAndTax ? _parseNumber(_fees.text)! : 0,
@@ -545,9 +519,9 @@ class _TransactionDialogState extends State<_TransactionDialog> {
     if (value == null || value.trim().isEmpty) {
       return 'Date is required';
     }
-    final date = _parseDateInput(value);
+    final date = parseDateInput(value);
     if (date == null) return 'Use YYYY-MM-DD';
-    if (date.isAfter(_dateOnly(DateTime.now()))) {
+    if (date.isAfter(dateOnly(DateTime.now()))) {
       return 'Date cannot be in the future';
     }
     return null;

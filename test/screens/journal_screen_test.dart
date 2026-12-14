@@ -13,6 +13,141 @@ import '../support/pump_screen.dart';
 import '../transaction_test_helpers.dart';
 
 void main() {
+  testWidgets('switches tabs and combines note asset and tag filters', (
+    tester,
+  ) async {
+    final repository = _JournalRepository();
+    final apple = repository.allAssets.firstWhere((a) => a.ticker == 'AAPL');
+    final microsoft = repository.allAssets.firstWhere(
+      (a) => a.ticker == 'MSFT',
+    );
+    await repository.saveNote(_freeNote('Older', asset: apple, day: 1));
+    await repository.saveNote(_freeNote('General', day: 3));
+    await repository.saveNote(
+      _freeNote('Latest', asset: microsoft, day: 4, tag: 'earnings'),
+    );
+    await _pumpJournal(tester, repository);
+    expect(find.text('Needs a note'), findsOneWidget);
+    expect(find.text('New note'), findsNothing);
+
+    await _tapText(tester, 'Notes');
+    expect(find.text('Needs a note'), findsNothing);
+    expect(find.text('26-08-04 · Microsoft Corp. · earnings'), findsOneWidget);
+    expect(find.text('First line'), findsNWidgets(3));
+    expect(find.textContaining('Second line'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Latest')).dy,
+      lessThan(tester.getTopLeft(find.text('General')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('General')).dy,
+      lessThan(tester.getTopLeft(find.text('Older')).dy),
+    );
+
+    await _selectNoteFilter(tester, 'asset', 'None');
+    expect(find.text('General'), findsOneWidget);
+    expect(find.text('Latest'), findsNothing);
+    expect(find.text('Older'), findsNothing);
+
+    await _selectNoteFilter(tester, 'tag', 'earnings');
+    expect(find.text('No notes'), findsOneWidget);
+    await _selectNoteFilter(tester, 'asset', 'Microsoft Corp.');
+    expect(find.text('Latest'), findsOneWidget);
+
+    await _tapText(tester, 'Trades');
+    expect(find.text('Needs a note'), findsOneWidget);
+    await _tapText(tester, 'Notes');
+    expect(find.text('Latest'), findsOneWidget);
+    expect(find.text('Older'), findsNothing);
+  });
+
+  testWidgets('validates, saves, edits and confirms deletion in Notes', (
+    tester,
+  ) async {
+    final repository = _JournalRepository();
+    await _pumpJournal(tester, repository);
+    await _tapText(tester, 'Notes');
+    expect(find.text('No notes'), findsOneWidget);
+    await _tapText(tester, 'New note');
+    expect(find.byType(AlertDialog), findsOneWidget);
+    final title = find.byKey(const Key('note-editor-title'));
+    final body = find.byKey(const Key('note-editor-body'));
+    final tags = find.byKey(const Key('note-editor-tags'));
+    final date = find.byKey(const Key('note-editor-date'));
+    expect(
+      tester.widget<TextFormField>(date).controller!.text,
+      DateTime.now().toIso8601String().split('T').first,
+    );
+
+    await _tapText(tester, 'Save');
+    expect(find.text('Title is required'), findsOneWidget);
+    await tester.enterText(title, List.filled(201, '한').join());
+    await tester.enterText(body, List.filled(20001, 'x').join());
+    await tester.enterText(tags, List.generate(101, (i) => 'tag$i').join(','));
+    await _tapText(tester, 'Save');
+    expect(find.text('Use at most 200 characters'), findsOneWidget);
+    expect(find.text('Use at most 20000 characters'), findsOneWidget);
+    expect(find.text('Use at most 100 tags'), findsOneWidget);
+    expect(await repository.getNotes(), isEmpty);
+
+    await tester.enterText(title, 'Portfolio review');
+    await tester.enterText(body, '  Keep spacing\nSecond line');
+    await tester.enterText(tags, ' review , earnings, review, ');
+    await _tapText(tester, 'Save');
+    final saved = (await repository.getNotes()).single;
+    expect(saved.asset, isNull);
+    expect(saved.body, '  Keep spacing\nSecond line');
+    expect(saved.tags, ['review', 'earnings']);
+
+    await _tapText(tester, 'Portfolio review');
+    await tester.tap(find.byKey(const Key('note-editor-asset')));
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Apple Inc.');
+    await tester.enterText(title, 'Apple review');
+    await _tapText(tester, 'Save');
+    final updated = (await repository.getNotes()).single;
+    expect(updated.id, saved.id);
+    expect(updated.title, 'Apple review');
+    expect(updated.asset?.ticker, 'AAPL');
+
+    await _tapText(tester, 'Apple review');
+    await _tapText(tester, 'Delete');
+    expect(find.text('Delete note?'), findsOneWidget);
+    await _tapText(tester, 'Cancel');
+    expect(await repository.getNotes(), hasLength(1));
+    await _tapText(tester, 'Delete');
+    await _tapText(tester, 'Delete');
+    expect(await repository.getNotes(), isEmpty);
+    expect(find.text('No notes'), findsOneWidget);
+  });
+
+  testWidgets('compact Notes editor opens cached notes read-only', (
+    tester,
+  ) async {
+    final repository = _JournalRepository(
+      readOnly: true,
+      cachedNotes: [_freeNote('Cached note')],
+    );
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 750);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await pumpScreen(tester, JournalScreen(repository: repository));
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Notes');
+    expect(find.text('New note'), findsNothing);
+    await _tapText(tester, 'Cached note');
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.widgetWithText(AppBar, 'Note'), findsOneWidget);
+    expect(find.text('Save'), findsNothing);
+    expect(find.text('Delete'), findsNothing);
+    for (final field in tester.widgetList<TextField>(find.byType(TextField))) {
+      expect(field.enabled, isFalse);
+    }
+    await _tapText(tester, 'Cancel');
+    expect(find.text('Cached note'), findsOneWidget);
+  });
+
   testWidgets(
     'needs a note lists recent unjournaled buys and sells newest first',
     (tester) async {
@@ -41,7 +176,7 @@ void main() {
       );
       expect(
         tester.getTopLeft(find.text('Needs a note')).dy,
-        lessThan(tester.getTopLeft(find.text('Trades')).dy),
+        greaterThan(tester.getTopLeft(find.text('Trades')).dy),
       );
     },
   );
@@ -234,8 +369,39 @@ Future<void> _selectFilter(
   await tester.pumpAndSettle();
 }
 
+Note _freeNote(
+  String title, {
+  Asset? asset,
+  int day = 1,
+  String tag = 'review',
+}) => Note(
+  id: title,
+  asset: asset,
+  date: DateTime.utc(2026, 8, day),
+  title: title,
+  body: 'First line\nSecond line',
+  tags: [tag],
+);
+
+Future<void> _tapText(WidgetTester tester, String label) async {
+  final target = find.text(label).hitTestable().last;
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _selectNoteFilter(
+  WidgetTester tester,
+  String filter,
+  String option,
+) async {
+  await tester.tap(find.byKey(Key('notes-$filter-filter')));
+  await tester.pumpAndSettle();
+  await _tapText(tester, option);
+}
+
 class _JournalRepository extends MockInvestmentRepository {
-  _JournalRepository({this.readOnly = false}) : super.seeded() {
+  _JournalRepository({this.readOnly = false, this.cachedNotes})
+    : super.seeded() {
     final apple = allAssets.firstWhere((asset) => asset.ticker == 'AAPL');
     final microsoft = allAssets.firstWhere((asset) => asset.ticker == 'MSFT');
     final nvidia = allAssets.firstWhere((asset) => asset.ticker == 'NVDA');
@@ -301,6 +467,10 @@ class _JournalRepository extends MockInvestmentRepository {
   }
 
   final bool readOnly;
+  final List<Note>? cachedNotes;
+
+  @override
+  Future<List<Note>> getNotes() async => cachedNotes ?? await super.getNotes();
   final trades = <TransactionRecord>[];
   final entries = <TradeJournalEntry>[];
   int writes = 0;

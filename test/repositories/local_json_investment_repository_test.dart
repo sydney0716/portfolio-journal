@@ -129,7 +129,7 @@ void main() {
       );
       expect((await reopened.getAssetProfile('port'))?.revision, 2);
       final ledger = reopened.exportLedgerDocument();
-      expect(ledger['ledgerSchemaVersion'], 2);
+      expect(ledger['ledgerSchemaVersion'], 3);
       expect((ledger['assetProfiles'] as List<dynamic>), hasLength(1));
     },
   );
@@ -179,6 +179,72 @@ void main() {
     expect(await repository.getTransactions(), hasLength(1));
   });
 
+  test('upgrades v2 ledgers and opens v5 caches without notes', () async {
+    final repository = await LocalJsonInvestmentRepository.open(
+      storageFile: storageFile,
+      marketDataService: _FakeMarketDataService(const {}),
+    );
+    await repository.addTransaction(_buy(_asset, id: 'before-v3'));
+    final v2 = repository.exportLedgerDocument()
+      ..['ledgerSchemaVersion'] = 2
+      ..remove('notes');
+    await repository.replaceLedgerDocument(v2);
+    expect(repository.exportLedgerDocument(), {
+      ...v2,
+      'ledgerSchemaVersion': 3,
+      'notes': <dynamic>[],
+    });
+    final stored = jsonDecode(await storageFile.readAsString()) as Map
+      ..remove('notes');
+    await storageFile.writeAsString(jsonEncode(stored));
+    final reopened = await LocalJsonInvestmentRepository.open(
+      storageFile: storageFile,
+      marketDataService: _FakeMarketDataService(const {}),
+    );
+    expect(await reopened.getNotes(), isEmpty);
+    expect((await reopened.getTransactions()).single.id, 'before-v3');
+  });
+
+  test('persists note edits and deletes while preserving trades', () async {
+    Future<LocalJsonInvestmentRepository> open() =>
+        LocalJsonInvestmentRepository.open(
+          storageFile: storageFile,
+          marketDataService: _FakeMarketDataService(const {}),
+        );
+    final repository = await open();
+    await repository.addTransaction(_buy(_asset, id: 'note-test-buy'));
+    final before = repository.exportLedgerDocument();
+
+    Note note(String title, {Asset? asset}) => Note(
+      id: 'research',
+      asset: asset,
+      date: DateTime.utc(2035, 9, 2),
+      title: title,
+      body: '  Plain text\nNext line  ',
+      tags: const ['research'],
+    );
+
+    final authored = note('Earnings', asset: _asset);
+    await repository.saveNote(authored);
+    expect((await repository.getNotes()).single.toJson(), authored.toJson());
+    final invalid = note(
+      'Invalid',
+      asset: Asset.fromJson({..._asset.toJson(), 'ticker': 'MISSING'}),
+    );
+    await expectLater(repository.saveNote(invalid), throwsFormatException);
+    final edited = note('Review');
+    await repository.saveNote(edited);
+
+    final reopened = await open();
+    expect((await reopened.getNotes()).single.toJson(), edited.toJson());
+    expect(reopened.exportLedgerDocument(), {
+      ...before,
+      'notes': [edited.toJson()],
+    });
+    await reopened.deleteNote(edited.id);
+    expect((await open()).exportLedgerDocument(), before);
+  });
+
   test('reads legacy v1 ledgers and rejects profiles in them', () async {
     final repository = await LocalJsonInvestmentRepository.open(
       storageFile: storageFile,
@@ -187,7 +253,8 @@ void main() {
     await repository.addTransaction(_buy(_asset, id: 'legacy-ledger-buy'));
     final legacy = repository.exportLedgerDocument()
       ..['ledgerSchemaVersion'] = 1
-      ..remove('assetProfiles');
+      ..remove('assetProfiles')
+      ..remove('notes');
 
     await repository.replaceLedgerDocument(legacy);
     expect(await repository.getAssetProfile(_asset.ticker), isNull);

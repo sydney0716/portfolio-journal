@@ -19,7 +19,7 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
   });
 
   static const _schemaVersion = 5;
-  static const _ledgerSchemaVersion = 2;
+  static const _ledgerSchemaVersion = LedgerCodec.currentVersion;
   static const _baseCurrency = 'KRW';
   static const _storageFileName = 'investment_data_v1.json';
   static const _appDataDirectoryName = 'portfolio_journal';
@@ -368,11 +368,45 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
     );
   }
 
+  @override
+  Future<List<Note>> getNotes() async {
+    final notes = [..._state.notes]..sort((a, b) => b.date.compareTo(a.date));
+    return List.unmodifiable(notes);
+  }
+
+  @override
+  Future<void> saveNote(Note note) => _serializeOperation(
+    () => _replaceLedgerDocumentNow(buildLedgerWithNote(note)),
+  );
+
+  @override
+  Future<void> deleteNote(String id) => _serializeOperation(
+    () => _replaceLedgerDocumentNow(buildLedgerWithoutNote(id)),
+  );
+
+  Map<String, dynamic> buildLedgerWithNote(Note note) {
+    final notes = {for (final item in _state.notes) item.id: item};
+    notes[note.id] = note;
+    return {
+      ...exportLedgerDocument(),
+      'notes': [for (final item in notes.values) item.toJson()],
+    };
+  }
+
+  Map<String, dynamic> buildLedgerWithoutNote(String id) => {
+    ...exportLedgerDocument(),
+    'notes': [
+      for (final note in _state.notes)
+        if (note.id != id) note.toJson(),
+    ],
+  };
+
   Map<String, dynamic> exportLedgerDocument() {
     return _ledgerDocument(
       assets: _state.assets,
       transactions: _state.transactions,
       journalEntries: _state.journalEntries,
+      notes: _state.notes,
       cashBalances: _state.cashBalances,
       assetProfiles: _state.assetProfiles,
     );
@@ -394,6 +428,7 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
       assets: state.assets,
       transactions: state.transactions,
       journalEntries: state.journalEntries,
+      notes: state.notes,
       cashBalances: state.cashBalances,
       assetProfiles: state.assetProfiles,
     );
@@ -415,6 +450,7 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
       assets: assets,
       transactions: projectedTransactions,
       journalEntries: _state.journalEntries,
+      notes: _state.notes,
       cashBalances: _state.cashBalances,
       assetProfiles: _state.assetProfiles,
     );
@@ -434,6 +470,7 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
       assets: assets,
       transactions: _state.transactions,
       journalEntries: entries,
+      notes: _state.notes,
       cashBalances: _state.cashBalances,
       assetProfiles: _state.assetProfiles,
     );
@@ -470,6 +507,7 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
       assets: _state.assets,
       transactions: _state.transactions,
       journalEntries: _state.journalEntries,
+      notes: _state.notes,
       cashBalances: _state.cashBalances,
       assetProfiles: profiles,
     );
@@ -498,6 +536,7 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
     required Map<String, Asset> assets,
     required List<TransactionRecord> transactions,
     required List<TradeJournalEntry> journalEntries,
+    required List<Note> notes,
     required Map<String, double> cashBalances,
     required Map<String, AssetProfile> assetProfiles,
   }) {
@@ -516,6 +555,7 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
         for (final transaction in transactions) transaction.toJson(),
       ],
       'journalEntries': [for (final entry in journalEntries) entry.toJson()],
+      'notes': [for (final note in notes) note.toJson()],
       'assetProfiles': [for (final profile in sortedProfiles) profile.toJson()],
     };
   }
@@ -549,6 +589,9 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
       holdings: const [],
       transactions: transactions,
       journalEntries: journalEntries,
+      notes: (canonical['notes'] as List<dynamic>)
+          .map((row) => Note.fromJson(row as Map<String, dynamic>))
+          .toList(),
       marketIndicators: _state.marketIndicators,
       cashBalances: cashBalances,
       exchangeRates: _state.exchangeRates,

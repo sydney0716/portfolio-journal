@@ -101,6 +101,7 @@ class MockInvestmentRepository extends InvestmentRepository {
   final Map<String, double> _exchangeRates;
   final List<MarketIndicator> _marketIndicators;
   final Map<String, AssetProfile> _assetProfiles = {};
+  final Map<String, Note> _notes = {};
   DateTime _lastRefresh;
 
   @override
@@ -221,6 +222,22 @@ class MockInvestmentRepository extends InvestmentRepository {
       _journalEntries.add(entry);
     }
     _assets[entry.asset.ticker] = entry.asset;
+  }
+
+  @override
+  Future<List<Note>> getNotes() async =>
+      _notes.values.toList()..sort((a, b) => b.date.compareTo(a.date));
+
+  @override
+  Future<void> saveNote(Note note) async {
+    if (storageStatus.isReadOnlyCache) throw StateError('Read-only cache');
+    _notes[note.id] = note;
+  }
+
+  @override
+  Future<void> deleteNote(String id) async {
+    if (storageStatus.isReadOnlyCache) throw StateError('Read-only cache');
+    _notes.remove(id);
   }
 
   PortfolioAccountingResult _projectPortfolio({

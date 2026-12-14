@@ -107,6 +107,17 @@ def _request_hash(expected_revision: int, ledger: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _current_ledger(ledger: dict[str, Any]) -> dict[str, Any]:
+    if ledger.get("ledgerSchemaVersion") not in (1, 2):
+        return ledger
+    return {
+        **ledger,
+        "ledgerSchemaVersion": 3,
+        "assetProfiles": ledger.get("assetProfiles", []),
+        "notes": [],
+    }
+
+
 class PostgresPortfolioStore:
     def __init__(self, database_url: str) -> None:
         self._pool = ConnectionPool(
@@ -159,7 +170,9 @@ class PostgresPortfolioStore:
         ledger: dict[str, Any],
         idempotency_key: str,
     ) -> StoredPortfolio:
+        # Hash the submitted schema so retries of older writes still match.
         request_hash = _request_hash(expected_revision, ledger)
+        ledger = _current_ledger(ledger)
         with self._pool.connection() as connection, connection.transaction():
             connection.execute(
                 """

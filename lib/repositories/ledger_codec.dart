@@ -1,5 +1,6 @@
 import '../accounting/portfolio_accounting.dart';
 import '../models/asset_profile.dart';
+import '../models/note.dart';
 import '../models/transaction_record.dart';
 import '../models/utc_timestamp.dart';
 
@@ -7,9 +8,14 @@ import '../models/utc_timestamp.dart';
 class LedgerCodec {
   const LedgerCodec._();
 
-  static Map<String, dynamic> decode(Map<String, dynamic> input) {
+  static const currentVersion = 3;
+
+  static Map<String, dynamic> decode(
+    Map<String, dynamic> input, {
+    bool preserveVersion = false,
+  }) {
     final version = input['ledgerSchemaVersion'];
-    if (version is! int || (version != 1 && version != 2)) {
+    if (version is! int || (version < 1 || version > currentVersion)) {
       throw const FormatException('Unsupported ledger schema.');
     }
     final keys = {
@@ -21,7 +27,8 @@ class LedgerCodec {
       'assets',
       'transactions',
       'journalEntries',
-      if (version == 2) 'assetProfiles',
+      if (version >= 2) 'assetProfiles',
+      if (version >= 3) 'notes',
     };
     _fields(input, keys, keys, 'ledger');
     if (input['calculationPolicyVersion'] !=
@@ -199,7 +206,7 @@ class LedgerCodec {
       });
     }
     final profiles = <Map<String, dynamic>>[];
-    if (version == 2) {
+    if (version >= 2) {
       final ids = <String>{};
       final tickers = <String>{};
       for (final value in _list(input['assetProfiles'], 'assetProfiles')) {
@@ -214,8 +221,42 @@ class LedgerCodec {
         profiles.add(profile.toJson());
       }
     }
+    final notes = <Map<String, dynamic>>[];
+    if (version >= 3) {
+      final ids = <String>{};
+      for (final value in _list(input['notes'], 'notes')) {
+        final row = _map(value, 'note');
+        const required = {'id', 'date', 'title', 'body', 'tags'};
+        _fields(row, {...required, 'asset'}, required, 'note');
+        final id = _text(row['id'], 'note ID', 200, identity: true);
+        if (!ids.add(id)) {
+          throw const FormatException('Note IDs must be unique.');
+        }
+        final title = _text(row['title'], 'note title', Note.maxTitleLength);
+        if (title.isEmpty) {
+          throw const FormatException('Note title is required.');
+        }
+        final tags = _list(row['tags'], 'note tags');
+        if (tags.length > Note.maxTags || tags.any((tag) => tag is! String)) {
+          throw const FormatException('Note tags are malformed.');
+        }
+        final date = parseOffsetTimestamp(row['date'], field: 'note date');
+        if (date.year < 1 || date.year > 9999) {
+          throw const FormatException('Note date is out of range in UTC.');
+        }
+        notes.add({
+          'id': id,
+          if (row['asset'] != null) 'asset': nested(row['asset']),
+          'date': date.toIso8601String(),
+          'title': title,
+          'body': _text(row['body'], 'note body', Note.maxBodyLength),
+          'tags': List<String>.from(tags),
+        });
+      }
+    }
+    final outputVersion = preserveVersion ? version : currentVersion;
     return {
-      'ledgerSchemaVersion': version,
+      'ledgerSchemaVersion': outputVersion,
       'calculationPolicyVersion': PortfolioAccounting.policyVersion,
       'baseCurrency': 'KRW',
       'cashBalances': cashBalances,
@@ -223,7 +264,8 @@ class LedgerCodec {
       'assets': assets.values.toList(),
       'transactions': transactions,
       'journalEntries': journals,
-      if (version == 2) 'assetProfiles': profiles,
+      if (outputVersion >= 2) 'assetProfiles': profiles,
+      if (outputVersion >= 3) 'notes': notes,
     };
   }
 

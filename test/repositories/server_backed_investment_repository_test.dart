@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/models.dart';
+import 'package:portfolio_journal/repositories/ledger_backup.dart';
 import 'package:portfolio_journal/repositories/local_json_investment_repository.dart';
 import 'package:portfolio_journal/repositories/server_backed_investment_repository.dart';
 import 'package:portfolio_journal/services/market_data_service.dart';
@@ -324,6 +326,84 @@ void main() {
     expect(await repository.getTransactions(), hasLength(3));
     expect(api.state!.revision, 3);
     expect(api.expectedRevisions, [1, 2]);
+  });
+
+  test('round-trips note edits and reconciles a committed delete', () async {
+    final api = _FakePortfolioServerApi(initialLedger);
+    Future<ServerBackedInvestmentRepository> open() =>
+        ServerBackedInvestmentRepository.open(
+          client: api,
+          cacheFile: cacheFile,
+          metadataFile: metadataFile,
+          marketDataService: _NoMarketDataService(),
+        );
+    final online = await open();
+
+    Note note(String title, {Asset? asset}) => Note(
+      id: List.filled(200, '한').join(),
+      asset: asset,
+      date: DateTime.utc(2026, 9, 7),
+      title: title,
+      body: 'First line\nSecond line',
+      tags: const ['review'],
+    );
+
+    final original = note('Original', asset: online.allAssets.single);
+    await online.saveNote(original);
+    expect(api.state!.ledger['notes'], [original.toJson()]);
+    final edited = note('Edited');
+    await online.saveNote(edited);
+
+    api.fetchError = const PortfolioServerTransportException('Offline.');
+    final offline = await open();
+    expect(offline.storageStatus.isReadOnlyCache, isTrue);
+    expect((await offline.getNotes()).single.toJson(), edited.toJson());
+    await expectLater(
+      offline.saveNote(original),
+      throwsA(isA<PortfolioServerTransportException>()),
+    );
+    await expectLater(
+      offline.deleteNote(edited.id),
+      throwsA(isA<PortfolioServerTransportException>()),
+    );
+    expect((await offline.getNotes()).single.toJson(), edited.toJson());
+    expect(api.expectedRevisions, [1, 2]);
+
+    api.fetchError = null;
+    api.commitThenTransportError = true;
+    await online.deleteNote(edited.id);
+    expect(await online.getNotes(), isEmpty);
+    expect(api.state!.ledger, initialLedger);
+    expect(api.expectedRevisions, [1, 2, 3]);
+    expect(api.idempotencyKeys.toSet(), hasLength(3));
+    expect(await (await open()).getNotes(), isEmpty);
+  });
+
+  test('opens a matching pre-notes server cache offline', () async {
+    final api = _FakePortfolioServerApi(initialLedger);
+    Future<ServerBackedInvestmentRepository> open() =>
+        ServerBackedInvestmentRepository.open(
+          client: api,
+          cacheFile: cacheFile,
+          metadataFile: metadataFile,
+          marketDataService: _NoMarketDataService(),
+        );
+    await open();
+    final v2 = Map<String, dynamic>.of(initialLedger)
+      ..['ledgerSchemaVersion'] = 2
+      ..remove('notes');
+    final cache = jsonDecode(await cacheFile.readAsString()) as Map
+      ..remove('notes');
+    final metadata = jsonDecode(await metadataFile.readAsString()) as Map
+      ..['ledgerDigest'] = ledgerSha256(v2);
+    await cacheFile.writeAsString(jsonEncode(cache));
+    await metadataFile.writeAsString(jsonEncode(metadata));
+
+    api.fetchError = const PortfolioServerTransportException('Offline.');
+    final offline = await open();
+    expect(offline.storageStatus.isReadOnlyCache, isTrue);
+    expect(await offline.getNotes(), isEmpty);
+    expect((await offline.getTransactions()).single.id, 'remote-buy');
   });
 
   test('uses a new idempotency key for each journal revision', () async {

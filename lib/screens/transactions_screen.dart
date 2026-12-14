@@ -8,39 +8,15 @@ import '../utils/formatters.dart';
 import '../utils/transaction_pnl.dart';
 import '../widgets/section_panel.dart';
 import '../widgets/compact_value_field.dart';
+import '../widgets/calendar_date_field.dart';
 import '../widgets/data_state_views.dart';
 
 part 'transaction_dialogs/transaction_entry_dialog.dart';
 
 const _transactionsPageSize = 20;
 
-String _formatDateInput(DateTime? date) {
-  return date == null ? '' : date.toIso8601String().split('T').first;
-}
-
-DateTime _dateOnly(DateTime date) {
-  return DateTime(date.year, date.month, date.day);
-}
-
 bool _isSameDate(DateTime a, DateTime b) {
   return a.year == b.year && a.month == b.month && a.day == b.day;
-}
-
-DateTime? _parseDateInput(String value) {
-  final text = value.trim();
-  if (text.isEmpty) return null;
-  final parts = text.split('-');
-  if (parts.length != 3) return null;
-  final year = int.tryParse(parts[0]);
-  final month = int.tryParse(parts[1]);
-  final day = int.tryParse(parts[2]);
-  if (year == null || month == null || day == null) return null;
-
-  final date = DateTime(year, month, day);
-  if (date.year != year || date.month != month || date.day != day) {
-    return null;
-  }
-  return _dateOnly(date);
 }
 
 class TransactionsScreen extends StatefulWidget {
@@ -389,7 +365,7 @@ class _TransactionFilter {
   }
 
   bool matches(TransactionRecord transaction) {
-    final transactionDate = _dateOnly(transaction.date);
+    final transactionDate = dateOnly(transaction.date);
     if (exactDate != null && !_isSameDate(transactionDate, exactDate!)) {
       return false;
     }
@@ -915,13 +891,13 @@ class _TransactionFilterDialogState extends State<_TransactionFilterDialog> {
     text: widget.initialFilter.tickerQuery,
   );
   late final TextEditingController _exactDate = TextEditingController(
-    text: _formatDateInput(widget.initialFilter.exactDate),
+    text: formatDateInput(widget.initialFilter.exactDate),
   );
   late final TextEditingController _fromDate = TextEditingController(
-    text: _formatDateInput(widget.initialFilter.fromDate),
+    text: formatDateInput(widget.initialFilter.fromDate),
   );
   late final TextEditingController _toDate = TextEditingController(
-    text: _formatDateInput(widget.initialFilter.toDate),
+    text: formatDateInput(widget.initialFilter.toDate),
   );
 
   @override
@@ -1036,9 +1012,9 @@ class _TransactionFilterDialogState extends State<_TransactionFilterDialog> {
         tickerQuery: _ticker.text.trim(),
         tagQuery: _tag.text.trim(),
         rating: _rating,
-        exactDate: _parseDateInput(_exactDate.text),
-        fromDate: _parseDateInput(_fromDate.text),
-        toDate: _parseDateInput(_toDate.text),
+        exactDate: parseDateInput(_exactDate.text),
+        fromDate: parseDateInput(_fromDate.text),
+        toDate: parseDateInput(_toDate.text),
       ),
     );
   }
@@ -1046,14 +1022,14 @@ class _TransactionFilterDialogState extends State<_TransactionFilterDialog> {
   String? _validateOptionalDate(String? value) {
     final text = value?.trim() ?? '';
     if (text.isEmpty) return null;
-    return _parseDateInput(text) == null ? 'Use YYYY-MM-DD' : null;
+    return parseDateInput(text) == null ? 'Use YYYY-MM-DD' : null;
   }
 
   String? _validateToDate(String? value) {
     final dateError = _validateOptionalDate(value);
     if (dateError != null) return dateError;
-    final fromDate = _parseDateInput(_fromDate.text);
-    final toDate = _parseDateInput(value ?? '');
+    final fromDate = parseDateInput(_fromDate.text);
+    final toDate = parseDateInput(value ?? '');
     if (fromDate != null && toDate != null && toDate.isBefore(fromDate)) {
       return 'Before from date';
     }

@@ -142,6 +142,33 @@ void main() {
     expect(repository.exportLedgerDocument(), ledger);
   });
 
+  test('verifies a v2 backup digest and writes new backups as v3', () {
+    final v2 = <String, dynamic>{
+      'ledgerSchemaVersion': 2,
+      'calculationPolicyVersion': PortfolioAccounting.policyVersion,
+      'baseCurrency': 'KRW',
+      'cashBalances': {'KRW': 0.0, 'USD': 0.0},
+      'cashBalancesAreOpeningBalances': true,
+      'assets': [],
+      'transactions': [],
+      'journalEntries': [],
+      'assetProfiles': [],
+    };
+    final backup = {
+      'backupSchemaVersion': 1,
+      'createdAt': '2026-01-01T00:00:00Z',
+      'sha256': ledgerSha256(v2),
+      'ledger': v2,
+    };
+    final decoded = LedgerBackup.decode(backup);
+    expect(decoded, v2);
+    expect(LedgerBackup.create(decoded)['ledger'], {
+      ...v2,
+      'ledgerSchemaVersion': 3,
+      'notes': [],
+    });
+  });
+
   test('backup rejects unreplayable ledger before any restore', () {
     const asset = Asset(
       ticker: 'TEST',

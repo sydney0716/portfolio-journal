@@ -12,6 +12,17 @@ void main() {
     test('shared valid contract: ${row['name']}', () {
       final decoded = LedgerCodec.decode(row['ledger'] as Map<String, dynamic>);
       expect(LedgerCodec.decode(decoded), decoded);
+      expect(decoded['ledgerSchemaVersion'], 3);
+      final notes = decoded['notes'] as List<dynamic>;
+      if (row['ledger']['ledgerSchemaVersion'] != 3) {
+        expect(notes, isEmpty);
+      } else {
+        expect(notes, hasLength(2));
+        expect(notes.first['asset'], (decoded['assets'] as List).first);
+        expect(notes.first['date'], '2026-09-10T08:24:00.000Z');
+        expect(notes.last['asset'], isNull);
+        expect(notes.last['body'], isEmpty);
+      }
     });
   }
   for (final row in fixture['invalid'] as List<dynamic>) {

@@ -440,12 +440,14 @@ def test_initializes_and_reads_portfolio() -> None:
         assert response.json()["revision"] == 1
         assert response.json()["serverId"] == "test-server"
         assert response.json()["ledger"]["cashBalances"]["KRW"] == 1000
-        assert "assetProfiles" not in response.json()["ledger"]
+        assert response.json()["ledger"]["ledgerSchemaVersion"] == 3
+        assert response.json()["ledger"]["assetProfiles"] == []
+        assert response.json()["ledger"]["notes"] == []
 
         fetched = api.get("/v1/portfolio", headers=AUTHORIZATION)
         assert fetched.status_code == 200
         assert fetched.json()["revision"] == 1
-        assert "assetProfiles" not in fetched.json()["ledger"]
+        assert fetched.json()["ledger"] == response.json()["ledger"]
 
 
 def test_v2_asset_profiles_round_trip_and_advance_revision() -> None:

@@ -290,12 +290,7 @@ class _TransactionJournalDialogState extends State<TransactionJournalDialog> {
       memo: _note.text.trim(),
       investmentRationale: _rationale.text.trim(),
       postTradeEvaluation: _assessment.text.trim(),
-      tags: _tags.text
-          .split(',')
-          .map((tag) => tag.trim())
-          .where((tag) => tag.isNotEmpty)
-          .toSet()
-          .toList(),
+      tags: parseJournalTags(_tags.text),
       rating: _rating,
     );
   }

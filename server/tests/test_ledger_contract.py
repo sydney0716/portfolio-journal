@@ -16,11 +16,18 @@ FIXTURES = json.loads(
 
 @pytest.mark.parametrize("case", FIXTURES["valid"], ids=lambda case: case["name"])
 def test_shared_valid_contract(case):
-    ledger = LedgerDocument.model_validate(case["ledger"]).model_dump(
-        by_alias=True, mode="json"
-    )
+    model = LedgerDocument.model_validate(case["ledger"])
+    ledger = model.model_dump(by_alias=True, mode="json")
     assert ledger["transactions"][0]["price"] == 62.1
     assert ledger["transactions"][0]["asset"] == ledger["assets"][0]
+    if ledger["ledgerSchemaVersion"] < 3:
+        assert model.notes == []
+    else:
+        assert len(ledger["notes"]) == 2
+        assert ledger["notes"][0]["asset"] == ledger["assets"][0]
+        assert model.notes[0].date.isoformat() == "2026-09-10T17:24:00+09:00"
+        assert ledger["notes"][1]["asset"] is None
+        assert ledger["notes"][1]["body"] == ""
 
 
 @pytest.mark.parametrize("case", FIXTURES["invalid"], ids=lambda case: case["name"])
@@ -77,3 +84,41 @@ def test_same_effect_retry_returns_current_state_after_later_write():
         )
         assert retried.status_code == 200
         assert retried.json()["revision"] == 2
+
+
+def test_notes_write_round_trip_from_v2():
+    legacy = FIXTURES["valid"][1]["ledger"]
+    notes = FIXTURES["valid"][-1]["ledger"]["notes"]
+    with client() as api:
+        initialized = api.put(
+            "/v1/portfolio",
+            headers={**AUTHORIZATION, "Idempotency-Key": "legacy"},
+            json={"expectedRevision": 0, "ledger": legacy},
+        )
+        assert initialized.status_code == 200
+        document = initialized.json()["ledger"]
+        assert document["ledgerSchemaVersion"] == 3
+        assert document["notes"] == []
+
+        for revision, next_notes in enumerate(
+            (notes, [{**notes[0], "title": "Edited"}, notes[1]], []), start=1
+        ):
+            payload = {
+                "expectedRevision": revision,
+                "ledger": {**document, "notes": next_notes},
+            }
+            headers = {**AUTHORIZATION, "Idempotency-Key": f"notes-{revision}"}
+            response = api.put("/v1/portfolio", headers=headers, json=payload)
+            assert response.status_code == 200
+            assert response.json()["revision"] == revision + 1
+            assert (
+                api.put("/v1/portfolio", headers=headers, json=payload).json()
+                == response.json()
+            )
+            fetched = api.get("/v1/portfolio", headers=AUTHORIZATION).json()["ledger"]
+            assert [note["title"] for note in fetched.pop("notes")] == [
+                note["title"] for note in next_notes
+            ]
+            assert fetched == {
+                key: value for key, value in document.items() if key != "notes"
+            }

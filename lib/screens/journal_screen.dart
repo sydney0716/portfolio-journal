@@ -9,7 +9,10 @@ import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
 import '../utils/transaction_pnl.dart';
 import '../widgets/data_state_views.dart';
+import 'note_editor.dart';
 import 'transaction_dialogs/transaction_journal_dialog.dart';
+
+part 'journal_notes_tab.dart';
 
 class JournalScreen extends StatefulWidget {
   const JournalScreen({
@@ -97,6 +100,34 @@ class _JournalScreenState extends State<JournalScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        children: [
+          const TabBar(
+            tabs: [
+              Tab(text: 'Trades'),
+              Tab(text: 'Notes'),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              children: [
+                _buildTrades(),
+                _JournalNotesTab(
+                  repository: widget.repository,
+                  dataRevision: widget.dataRevision,
+                  onLedgerChanged: widget.onLedgerChanged,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTrades() {
     return FutureBuilder<_JournalData>(
       future: _future,
       builder: (context, snapshot) {
@@ -171,7 +202,6 @@ class _JournalScreenState extends State<JournalScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Trades', style: titleStyle),
                     if (data.entries.isNotEmpty) ...[
                       const SizedBox(height: AppTheme.space12),
                       Wrap(

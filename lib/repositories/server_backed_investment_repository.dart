@@ -8,8 +8,9 @@ import '../services/market_data_service.dart';
 import '../services/portfolio_server_client.dart';
 import '../services/serial_operation_queue.dart';
 import 'durable_json_file.dart';
-import 'ledger_backup.dart';
 import 'investment_repository.dart';
+import 'ledger_backup.dart';
+import 'ledger_codec.dart';
 import 'local_json_investment_repository.dart';
 
 class ServerBackedInvestmentRepository extends InvestmentRepository {
@@ -331,6 +332,27 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
   }
 
   @override
+  Future<List<Note>> getNotes() => _cache.getNotes();
+
+  @override
+  Future<void> saveNote(Note note) => _serializeOperation(
+    () => _replaceRemoteState(
+      LedgerCodec.decode(_cache.buildLedgerWithNote(note)),
+      collectionName: 'notes',
+      recordId: note.id,
+    ),
+  );
+
+  @override
+  Future<void> deleteNote(String id) => _serializeOperation(
+    () => _replaceRemoteState(
+      _cache.buildLedgerWithoutNote(id),
+      collectionName: 'notes',
+      recordId: id,
+    ),
+  );
+
+  @override
   Future<AssetProfile> saveAssetProfile({
     required String assetTicker,
     required String? nameOverride,
@@ -420,15 +442,22 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
       final remote = await _client.fetchState();
       if (remote == null || remote.revision <= expectedRevision) return false;
       final expectedRecord = _recordById(candidate, collectionName, recordId);
-      final remoteRecord = _recordById(remote.ledger, collectionName, recordId);
-      if (expectedRecord == null ||
-          remoteRecord == null ||
-          jsonEncode(expectedRecord) != jsonEncode(remoteRecord)) {
+      final remoteRecord = _recordById(
+        collectionName == 'notes'
+            ? LedgerCodec.decode(remote.ledger)
+            : remote.ledger,
+        collectionName,
+        recordId,
+      );
+      if ((expectedRecord == null && collectionName != 'notes') ||
+          canonicalJson(expectedRecord) != canonicalJson(remoteRecord)) {
         return false;
       }
       await _applyRemoteState(remote, minimumRevision: expectedRevision + 1);
       return true;
     } on PortfolioServerException {
+      return false;
+    } on FormatException {
       return false;
     }
   }
@@ -545,7 +574,10 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
     String recordId,
     int expectedRevision,
   ) {
-    final encodedId = base64Url.encode(utf8.encode(recordId));
+    final idBytes = utf8.encode(recordId);
+    final encodedId = kind == 'notes'
+        ? sha256.convert(idBytes).toString()
+        : base64Url.encode(idBytes);
     final key = '$kind-r$expectedRevision-$encodedId';
     if (key.length > 200) {
       throw ArgumentError.value(
@@ -619,8 +651,17 @@ class _ServerCacheMetadata {
       serverId == other.serverId &&
       portfolioId == other.portfolioId;
 
-  bool matchesLedger(Map<String, dynamic> ledger) =>
-      ledgerDigest == ledgerSha256(ledger);
+  bool matchesLedger(Map<String, dynamic> ledger) {
+    if (ledgerDigest == ledgerSha256(ledger)) return true;
+    // Old metadata hashed the same empty-notes cache as a version 2 ledger.
+    if (ledger['notes'] case final List<dynamic> notes when notes.isEmpty) {
+      final legacy = Map<String, dynamic>.of(ledger)
+        ..['ledgerSchemaVersion'] = 2
+        ..remove('notes');
+      return ledgerDigest == ledgerSha256(legacy);
+    }
+    return false;
+  }
 
   Future<void> write(File file, {JsonWriteCheckpoint? checkpoint}) =>
       DurableJsonFile.write(file, {

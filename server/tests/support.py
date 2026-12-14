@@ -10,6 +10,7 @@ from app.store import (
     StoredMarketCandle,
     StoredMarketCandleBatch,
     StoredPortfolio,
+    _current_ledger,
     _request_hash,
 )
 
@@ -61,7 +62,7 @@ class InMemoryPortfolioStore:
                 raise RevisionConflict(current_revision)
             stored = StoredPortfolio(
                 revision=current_revision + 1,
-                ledger=ledger,
+                ledger=_current_ledger(ledger),
                 updated_at=datetime.now(UTC),
             )
             self._items[owner_id] = stored

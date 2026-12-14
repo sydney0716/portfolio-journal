@@ -127,3 +127,10 @@ String formatTransactionPrice(TransactionRecord transaction) {
     currency: transaction.linkedAsset?.currency ?? transaction.asset.currency,
   );
 }
+
+List<String> parseJournalTags(String value) => value
+    .split(',')
+    .map((tag) => tag.trim())
+    .where((tag) => tag.isNotEmpty)
+    .toSet()
+    .toList();

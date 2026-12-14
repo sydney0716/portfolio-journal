@@ -53,5 +53,8 @@ abstract class InvestmentRepository {
   });
   Future<List<TradeJournalEntry>> getEntries();
   Future<void> saveEntry(TradeJournalEntry entry);
+  Future<List<Note>> getNotes();
+  Future<void> saveNote(Note note);
+  Future<void> deleteNote(String id);
   void close() {}
 }
