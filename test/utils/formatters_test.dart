@@ -2,6 +2,11 @@ import 'package:portfolio_journal/utils/formatters.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('formats dates with two digits per component', () {
+    expect(formatDate(DateTime(2026, 12, 14)), '26-12-14');
+    expect(formatDate(DateTime.utc(2004, 1, 9)), '04-01-09');
+  });
+
   test('precision-aware number formatting handles signs and rounding', () {
     expect(formatNumber(-1234567.891, decimals: 2), '-1,234,567.89');
     expect(formatNumber(0, decimals: 0), '0');

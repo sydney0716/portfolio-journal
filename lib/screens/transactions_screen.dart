@@ -14,8 +14,8 @@ part 'transaction_dialogs/transaction_entry_dialog.dart';
 
 const _transactionsPageSize = 20;
 
-String _formatOptionalDate(DateTime? date) {
-  return date == null ? '' : formatDate(date);
+String _formatDateInput(DateTime? date) {
+  return date == null ? '' : date.toIso8601String().split('T').first;
 }
 
 DateTime _dateOnly(DateTime date) {
@@ -817,6 +817,7 @@ class _TransactionsTable extends StatelessWidget {
                 DataColumn(label: Text('Asset')),
                 DataColumn(label: Text('Qty'), numeric: true),
                 DataColumn(label: Text('Price'), numeric: true),
+                DataColumn(label: Text('Amount'), numeric: true),
                 DataColumn(label: Text('P&L'), numeric: true),
                 DataColumn(label: Text('Note')),
               ],
@@ -838,9 +839,10 @@ class _TransactionsTable extends StatelessWidget {
                           ),
                         ),
                       ),
-                      DataCell(Text(transaction.asset.ticker)),
+                      DataCell(Text(_assetLabel(transaction))),
                       DataCell(Text(_formatQuantity(transaction))),
                       DataCell(Text(_formatPrice(transaction))),
+                      DataCell(Text(_formatAmount(transaction))),
                       DataCell(
                         _TransactionPnLText(
                           pnl: realizedPnLByTransactionId[transaction.id],
@@ -867,16 +869,33 @@ class _TransactionsTable extends StatelessWidget {
     );
   }
 
+  static String _assetLabel(TransactionRecord transaction) {
+    final asset = transaction.asset;
+    return asset.type == AssetType.cash ? asset.ticker : asset.name;
+  }
+
   static String _formatQuantity(TransactionRecord transaction) {
-    if (!transaction.hasQuantity) return '-';
+    if (!transaction.hasQuantity) return '';
     return formatQuantity(transaction.quantity);
   }
 
   static String _formatPrice(TransactionRecord transaction) {
+    if (!transaction.hasQuantity) return '';
     return formatCurrency(
       transaction.price,
       currency: transaction.linkedAsset?.currency ?? transaction.asset.currency,
     );
+  }
+
+  static String _formatAmount(TransactionRecord transaction) {
+    final amount = switch (transaction.type) {
+      TransactionType.buy => transaction.totalCost,
+      TransactionType.sell ||
+      TransactionType.dividend => transaction.cashImpact,
+      TransactionType.exchange => transaction.quantity,
+      _ => transaction.grossAmount,
+    };
+    return formatCurrency(amount, currency: transaction.asset.currency);
   }
 
   static String formatPnL(_TransactionPnL pnl) {
@@ -1010,10 +1029,18 @@ class _CompactTransactionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final pnl = this.pnl;
+    final assetLabel = _TransactionsTable._assetLabel(transaction);
+    final quantity = _TransactionsTable._formatQuantity(transaction);
+    final price = _TransactionsTable._formatPrice(transaction);
+    final amount = _TransactionsTable._formatAmount(transaction);
     return Semantics(
       container: true,
-      label:
-          '${transaction.typeLabel} ${transaction.asset.ticker}, ${formatDate(transaction.date)}, quantity ${_TransactionsTable._formatQuantity(transaction)}, price ${_TransactionsTable._formatPrice(transaction)}',
+      label: [
+        '${transaction.typeLabel} $assetLabel',
+        formatDate(transaction.date),
+        if (transaction.hasQuantity) ...['quantity $quantity', 'price $price'],
+        'amount $amount',
+      ].join(', '),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: AppTheme.space12),
         child: Column(
@@ -1023,7 +1050,7 @@ class _CompactTransactionRow extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    transaction.asset.ticker,
+                    assetLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: textTheme.titleMedium,
@@ -1050,7 +1077,7 @@ class _CompactTransactionRow extends StatelessWidget {
                   flex: 3,
                   child: CompactValueField(
                     label: 'Qty',
-                    value: _TransactionsTable._formatQuantity(transaction),
+                    value: quantity,
                     textAlign: TextAlign.right,
                     crossAxisAlignment: CrossAxisAlignment.end,
                   ),
@@ -1060,21 +1087,32 @@ class _CompactTransactionRow extends StatelessWidget {
                   flex: 4,
                   child: CompactValueField(
                     label: 'Price',
-                    value: _TransactionsTable._formatPrice(transaction),
+                    value: price,
                     textAlign: TextAlign.right,
                     crossAxisAlignment: CrossAxisAlignment.end,
                   ),
                 ),
               ],
             ),
-            if (pnl != null) ...[
-              const SizedBox(height: AppTheme.space8),
-              CompactValueField(
-                label: 'P&L',
-                value: _TransactionsTable.formatPnL(pnl),
-                valueColor: AppTheme.changeColor(pnl.amount),
-              ),
-            ],
+            const SizedBox(height: AppTheme.space8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: CompactValueField(label: 'Amount', value: amount),
+                ),
+                if (pnl != null) ...[
+                  const SizedBox(width: AppTheme.space8),
+                  Expanded(
+                    child: CompactValueField(
+                      label: 'P&L',
+                      value: _TransactionsTable.formatPnL(pnl),
+                      valueColor: AppTheme.changeColor(pnl.amount),
+                    ),
+                  ),
+                ],
+              ],
+            ),
             const SizedBox(height: AppTheme.space8),
             _TransactionNote(
               transaction: transaction,
@@ -1107,13 +1145,13 @@ class _TransactionFilterDialogState extends State<_TransactionFilterDialog> {
     text: widget.initialFilter.tickerQuery,
   );
   late final TextEditingController _exactDate = TextEditingController(
-    text: _formatOptionalDate(widget.initialFilter.exactDate),
+    text: _formatDateInput(widget.initialFilter.exactDate),
   );
   late final TextEditingController _fromDate = TextEditingController(
-    text: _formatOptionalDate(widget.initialFilter.fromDate),
+    text: _formatDateInput(widget.initialFilter.fromDate),
   );
   late final TextEditingController _toDate = TextEditingController(
-    text: _formatOptionalDate(widget.initialFilter.toDate),
+    text: _formatDateInput(widget.initialFilter.toDate),
   );
 
   @override

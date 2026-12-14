@@ -72,6 +72,11 @@ void main() {
 
     expect(repository.addedTransaction?.asset.ticker, 'ACME');
     expect(repository.addedTransaction?.asset.name, 'Acme Corp');
+    final today = DateTime.now();
+    expect(
+      repository.addedTransaction?.date,
+      DateTime(today.year, today.month, today.day),
+    );
     expect(repository.addedTransaction?.quantity, 2);
     expect(repository.addedTransaction?.price, 125.50);
     expect(repository.allAssets.single.ticker, 'ACME');
@@ -126,34 +131,69 @@ void main() {
     },
   );
 
-  testWidgets('transaction table uses shorter headers and hides cash columns', (
+  testWidgets('transaction table shows asset names and amounts for all types', (
     tester,
   ) async {
     await pumpScreen(
       tester,
-      TransactionsScreen(repository: MockInvestmentRepository.seeded()),
+      TransactionsScreen(repository: _AmountTransactionsRepository()),
+      size: const Size(1280, 900),
     );
     await tester.pumpAndSettle();
 
-    expect(find.byType(DataTable), findsOneWidget);
-    final table = find.byType(DataTable);
-    expect(
-      find.descendant(of: table, matching: find.text('Asset')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: table, matching: find.text('Price')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: table, matching: find.text('P&L')),
-      findsOneWidget,
-    );
-    expect(find.text('Asset / account'), findsNothing);
-    expect(find.text('Price / amount'), findsNothing);
-    expect(find.text('Fees'), findsNothing);
-    expect(find.text('Tax'), findsNothing);
-    expect(find.text('Cash impact'), findsNothing);
+    final table = tester.widget<DataTable>(find.byType(DataTable));
+    expect(table.columns.map((column) => (column.label as Text).data), [
+      'Date',
+      'Type',
+      'Asset',
+      'Qty',
+      'Price',
+      'Amount',
+      'P&L',
+      'Note',
+    ]);
+    final rowValues = {
+      for (final row in table.rows)
+        (row.cells[1].child as Text).data: [
+          for (final cell in row.cells.take(6)) (cell.child as Text).data,
+        ],
+    };
+    expect(rowValues['Buy'], [
+      '26-12-14',
+      'Buy',
+      'Apple Inc.',
+      '2',
+      r'$100.00',
+      r'$205.00',
+    ]);
+    expect(rowValues['Sell'], [
+      '26-12-14',
+      'Sell',
+      'Apple Inc.',
+      '2',
+      r'$100.00',
+      r'$195.00',
+    ]);
+    expect(rowValues['Dividend'], [
+      '26-12-14',
+      'Dividend',
+      'Apple Inc.',
+      '2',
+      r'$100.00',
+      r'$195.00',
+    ]);
+    for (final type in ['Deposit', 'Withdrawal', 'Fee', 'Tax', 'Interest']) {
+      expect(rowValues[type], ['26-12-14', type, 'KRW', '', '', '₩2,000']);
+    }
+    expect(rowValues['Exchange'], [
+      '26-12-14',
+      'Exchange',
+      'USD',
+      '2',
+      '₩1,400',
+      r'$2.00',
+    ]);
+    expect(find.byTooltip('Open trade journal'), findsWidgets);
   });
 
   testWidgets('shows realized P&L for sell transactions', (tester) async {
@@ -180,6 +220,7 @@ void main() {
   testWidgets('transaction list stays within compact mobile width', (
     tester,
   ) async {
+    final semantics = tester.ensureSemantics();
     await pumpScreen(
       tester,
       TransactionsScreen(repository: MockInvestmentRepository.seeded()),
@@ -193,6 +234,15 @@ void main() {
     expect(find.text('Cash impact'), findsNothing);
     expect(find.text('Qty'), findsWidgets);
     expect(find.text('Price'), findsWidgets);
+    expect(find.text('Amount'), findsWidgets);
+    expect(find.text('NVIDIA Corp.'), findsWidgets);
+    expect(find.text('NVDA'), findsNothing);
+    expect(find.text(r'$1,103.10'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp(r'Buy NVIDIA Corp\., 26-05-21, .*amount')),
+      findsOneWidget,
+    );
+    semantics.dispose();
   });
 
   testWidgets('shows twenty transactions per window', (tester) async {
@@ -276,13 +326,22 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('1-1 of 1'), findsOneWidget);
-    expect(find.text('MSFT'), findsOneWidget);
+    expect(find.text('Microsoft Corp.'), findsOneWidget);
     expect(find.text('Microsoft exact day'), findsOneWidget);
-    expect(find.text('AAPL'), findsNothing);
+    expect(find.text('Apple Inc.'), findsNothing);
     expect(
       find.byKey(const Key('transaction-clear-filter-button')),
       findsOneWidget,
     );
+    await tester.tap(find.byKey(const Key('transaction-filter-button')));
+    await tester.pumpAndSettle();
+    final dayField = tester.widget<TextFormField>(
+      find.byKey(const Key('transaction-filter-exact-date-field')),
+    );
+    expect(dayField.controller!.text, '2026-06-03');
+    await tester.tap(find.byKey(const Key('transaction-filter-apply-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Microsoft exact day'), findsOneWidget);
   });
 
   testWidgets('filters transactions by date range', (tester) async {
@@ -335,8 +394,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Trade journal'), findsOneWidget);
-    expect(find.text('Apple Inc.'), findsOneWidget);
-    expect(find.text('2026-06-10'), findsWidgets);
+    expect(find.text('Apple Inc.'), findsWidgets);
+    expect(find.text('26-06-10'), findsWidgets);
     expect(find.text('12'), findsWidgets);
     expect(find.text(r'$123.45'), findsWidgets);
     final noteTop = tester
@@ -564,7 +623,7 @@ void main() {
 
     expect(find.text('Dividend'), findsWidgets);
     expect(find.text(r'$1.25'), findsOneWidget);
-    expect(find.text(r'$5.00'), findsNothing);
+    expect(find.text(r'$5.00'), findsOneWidget);
     expect(find.text('Quarterly dividend'), findsOneWidget);
   });
 }
@@ -640,6 +699,68 @@ class _ManyTransactionsRepository extends MockInvestmentRepository {
           price: 100.0 + day,
           memo: 'Ledger $day',
         ),
+    ];
+  }
+}
+
+class _AmountTransactionsRepository extends MockInvestmentRepository {
+  _AmountTransactionsRepository() : super.seeded();
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() async {
+    const krw = Asset(
+      ticker: 'KRW',
+      name: 'Korean Won',
+      type: AssetType.cash,
+      market: 'KR',
+      sector: 'Cash',
+      currency: 'KRW',
+    );
+    const usd = Asset(
+      ticker: 'USD',
+      name: 'USD',
+      type: AssetType.cash,
+      market: 'US',
+      sector: 'Cash',
+    );
+    final date = DateTime(2026, 12, 14);
+    return [
+      for (final type in [
+        TransactionType.buy,
+        TransactionType.sell,
+        TransactionType.dividend,
+      ])
+        testTransaction(
+          id: type.name,
+          type: type,
+          date: date,
+          quantity: 2,
+          fees: 3,
+          tax: 2,
+        ),
+      for (final type in [
+        TransactionType.deposit,
+        TransactionType.withdrawal,
+        TransactionType.fee,
+        TransactionType.tax,
+        TransactionType.interest,
+      ])
+        testTransaction(
+          id: type.name,
+          type: type,
+          date: date,
+          asset: krw,
+          price: 2000,
+        ),
+      testTransaction(
+        id: 'exchange',
+        type: TransactionType.exchange,
+        date: date,
+        asset: usd,
+        linkedAsset: krw,
+        quantity: 2,
+        price: 1400,
+      ),
     ];
   }
 }

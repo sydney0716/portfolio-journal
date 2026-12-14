@@ -10,33 +10,54 @@ class PortfolioHeatmap extends StatelessWidget {
     super.key,
     required this.holdings,
     required this.exchangeRates,
+    this.cashBalances = const {},
     this.metric = PortfolioHeatmapMetric.dayChange,
     this.onHoldingSelected,
   });
 
   final List<Holding> holdings;
   final Map<String, double> exchangeRates;
+  final Map<String, double> cashBalances;
   final PortfolioHeatmapMetric metric;
   final ValueChanged<Holding>? onHoldingSelected;
 
   @override
   Widget build(BuildContext context) {
-    final items =
+    final holdingItems =
         [
             for (final holding in holdings)
-              _TreemapItem(
-                holding: holding,
-                value: holding.marketValueInBase(exchangeRates),
+              _TreemapItem.holding(
+                holding,
+                holding.marketValueInBase(exchangeRates),
               ),
           ].where((item) => item.value > 0).toList()
           ..sort((a, b) => b.value.compareTo(a.value));
-    final groups = _SectorGroup.fromItems(items);
+    final holdingsBySector = <String, List<_TreemapItem>>{};
+    for (final item in holdingItems) {
+      final sector = item.holding!.asset.sector.trim();
+      final label = sector.isEmpty ? 'Other' : sector;
+      holdingsBySector.putIfAbsent(label, () => []).add(item);
+    }
+    final cashItems = [
+      for (final entry in cashBalances.entries)
+        if (entry.value != 0)
+          _TreemapItem.cash(
+            entry.key.toUpperCase(),
+            entry.value.abs() *
+                ExchangeRateHelper.rateFor(entry.key, exchangeRates),
+          ),
+    ]..sort((a, b) => b.value.compareTo(a.value));
+    final groups = [
+      for (final entry in holdingsBySector.entries)
+        _HeatmapGroup(entry.key, entry.value),
+      if (cashItems.isNotEmpty) _HeatmapGroup('Cash', cashItems, isCash: true),
+    ]..sort((a, b) => b.value.compareTo(a.value));
 
-    return TreemapChart<_SectorGroup>(
+    return TreemapChart<_HeatmapGroup>(
       items: groups,
       valueOf: (group) => group.value,
       heightForWidth: (width) => width < 520 ? 420.0 : 380.0,
-      itemBuilder: (context, group) => _SectorHeatmapGroup(
+      itemBuilder: (context, group) => _HeatmapGroupView(
         group: group,
         metric: metric,
         onHoldingSelected: onHoldingSelected,
@@ -69,58 +90,41 @@ enum PortfolioHeatmapMetric {
 }
 
 class _TreemapItem {
-  const _TreemapItem({required this.holding, required this.value});
+  const _TreemapItem.holding(Holding this.holding, this.value)
+    : cashCurrency = null;
+  const _TreemapItem.cash(String this.cashCurrency, this.value)
+    : holding = null;
 
-  final Holding holding;
+  final Holding? holding;
+  final String? cashCurrency;
   final double value;
 }
 
-class _SectorGroup {
-  const _SectorGroup({
-    required this.sector,
-    required this.items,
-    required this.value,
-  });
+class _HeatmapGroup {
+  _HeatmapGroup(this.label, this.items, {this.isCash = false})
+    : value = items.fold<double>(0, (sum, item) => sum + item.value);
 
-  final String sector;
+  final String label;
+  final bool isCash;
   final List<_TreemapItem> items;
   final double value;
-
-  static List<_SectorGroup> fromItems(List<_TreemapItem> items) {
-    final groupsBySector = <String, List<_TreemapItem>>{};
-    for (final item in items) {
-      final sector = item.holding.asset.sector.trim();
-      final label = sector.isEmpty ? 'Other' : sector;
-      groupsBySector.putIfAbsent(label, () => <_TreemapItem>[]).add(item);
-    }
-
-    final groups = [
-      for (final entry in groupsBySector.entries)
-        _SectorGroup(
-          sector: entry.key,
-          items: [...entry.value]..sort((a, b) => b.value.compareTo(a.value)),
-          value: entry.value.fold<double>(0, (sum, item) => sum + item.value),
-        ),
-    ]..sort((a, b) => b.value.compareTo(a.value));
-    return groups;
-  }
 }
 
-class _SectorHeatmapGroup extends StatelessWidget {
-  const _SectorHeatmapGroup({
+class _HeatmapGroupView extends StatelessWidget {
+  const _HeatmapGroupView({
     required this.group,
     required this.metric,
     required this.onHoldingSelected,
   });
 
-  final _SectorGroup group;
+  final _HeatmapGroup group;
   final PortfolioHeatmapMetric metric;
   final ValueChanged<Holding>? onHoldingSelected;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: '${group.sector} sector',
+      label: group.isCash ? group.label : '${group.label} sector',
       child: Container(
         foregroundDecoration: BoxDecoration(
           border: Border.all(color: AppTheme.borderStrong),
@@ -155,7 +159,7 @@ class _SectorHeatmapGroup extends StatelessWidget {
                         child: Align(
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            group.sector,
+                            group.label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.labelMedium,
@@ -167,15 +171,45 @@ class _SectorHeatmapGroup extends StatelessWidget {
                 for (final cell in cells)
                   Positioned.fromRect(
                     rect: cell.rect,
-                    child: _HeatmapTile(
-                      holding: cell.item.holding,
-                      metric: metric,
-                      onSelected: onHoldingSelected,
-                    ),
+                    child: switch (cell.item.holding) {
+                      final Holding holding => _HeatmapTile(
+                        holding: holding,
+                        metric: metric,
+                        onSelected: onHoldingSelected,
+                      ),
+                      null => _CashHeatmapTile(
+                        currency: cell.item.cashCurrency!,
+                      ),
+                    },
                   ),
               ],
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+class _CashHeatmapTile extends StatelessWidget {
+  const _CashHeatmapTile({required this.currency});
+
+  final String currency;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceHover,
+        border: Border.all(color: AppTheme.borderStrong),
+      ),
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(AppTheme.space4),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          'Cash $currency',
+          style: Theme.of(context).textTheme.titleMedium,
         ),
       ),
     );

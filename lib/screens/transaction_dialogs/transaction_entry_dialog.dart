@@ -24,7 +24,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
   var _assetType = AssetType.stock;
   TransactionType _type = TransactionType.buy;
   late final TextEditingController _date = TextEditingController(
-    text: formatDate(DateTime.now()),
+    text: _formatDateInput(DateTime.now()),
   );
   final _assetTicker = TextEditingController();
   final _assetName = TextEditingController();
@@ -473,7 +473,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
     );
     if (picked != null && mounted) {
       setState(() {
-        _date.text = formatDate(picked);
+        _date.text = _formatDateInput(picked);
       });
     }
   }

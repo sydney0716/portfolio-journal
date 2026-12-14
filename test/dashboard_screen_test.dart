@@ -136,7 +136,8 @@ void main() {
     expect(find.text('₩50 KRW cash'), findsNothing);
     expect(find.text('Holdings'), findsOneWidget);
     expect(find.text('Invested'), findsNothing);
-    expect(find.text('Cash'), findsOneWidget);
+    expect(find.text('Cash'), findsWidgets);
+    expect(find.text('Cash KRW'), findsOneWidget);
     expect(find.text('Total'), findsNothing);
     expect(find.text('₩120'), findsOneWidget);
     expect(find.text('₩50'), findsOneWidget);
@@ -162,8 +163,30 @@ void main() {
     expect(find.text('No portfolio data yet'), findsOneWidget);
     expect(find.text('No allocation yet'), findsNothing);
     expect(find.text('No positions to map'), findsOneWidget);
+    expect(find.text('Cash KRW'), findsNothing);
     expect(find.text('No transactions recorded yet'), findsNothing);
     expect(find.text('₩0'), findsWidgets);
+  });
+
+  testWidgets('dashboard maps cash when there are no holdings', (tester) async {
+    final repository = _DashboardRepository(
+      () async => PortfolioSnapshot(
+        holdings: const [],
+        cashBalances: const {'KRW': 0, 'USD': 5},
+        exchangeRates: const {'USD': 1400},
+        refreshedAt: _refreshedAt,
+      ),
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+
+    expect(find.text('No positions to map'), findsNothing);
+    expect(find.text('Cash KRW'), findsNothing);
+    expect(find.text('Cash USD'), findsOneWidget);
+    await tester.tap(find.text('P/L'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cash USD'), findsOneWidget);
   });
 
   testWidgets('dashboard keeps allocation grouping control off the page', (
@@ -327,10 +350,49 @@ void main() {
     await tester.pump();
 
     expect(find.text('Loading portfolio'), findsOneWidget);
+    expect(find.text('Reading local portfolio records.'), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
 
     completer.complete(_snapshot());
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('dashboard refresh shows a spinner without shifting content', (
+    tester,
+  ) async {
+    final completer = Completer<PortfolioSnapshot>();
+    final repository = _DashboardRepository(
+      () async => _snapshot(cash: 50),
+      refreshLoader: () => completer.future,
+    );
+
+    await _pumpDashboard(tester, repository);
+    await tester.pumpAndSettle();
+    final refresh = find.byTooltip('Refresh latest prices');
+    final initialButton = tester.getRect(refresh);
+    final heatmap = find.text('Cash KRW');
+    final initialHeatmap = tester.getRect(heatmap);
+
+    await tester.tap(refresh);
+    await tester.pump();
+
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    final refreshing = find.byTooltip('Refreshing latest prices');
+    expect(
+      find.descendant(
+        of: refreshing,
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.getRect(refreshing), initialButton);
+    expect(tester.getRect(heatmap), initialHeatmap);
+
+    completer.complete(_snapshot(cash: 60));
+    await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(refresh, findsOneWidget);
+    expect(find.text('₩60'), findsWidgets);
   });
 
   testWidgets('dashboard shows retryable error state', (tester) async {

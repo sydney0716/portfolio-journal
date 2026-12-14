@@ -44,6 +44,91 @@ const _energyAsset = Asset(
 );
 
 void main() {
+  for (final metric in PortfolioHeatmapMetric.values) {
+    testWidgets(
+      'cash tiles use base values and stay neutral for ${metric.label}',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        Holding? selected;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: SizedBox(
+                width: 640,
+                child: PortfolioHeatmap(
+                  holdings: const [
+                    Holding(
+                      asset: _koreanAsset,
+                      quantity: 1,
+                      averagePrice: 90000,
+                      latestPrice: 99000,
+                      dayChangePercent: 0.025,
+                    ),
+                  ],
+                  cashBalances: const {'KRW': 70000, 'USD': -100},
+                  exchangeRates: const {'KRW': 1, 'USD': 1400},
+                  metric: metric,
+                  onHoldingSelected: (holding) => selected = holding,
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final krw = find.text('Cash KRW');
+        final usd = find.text('Cash USD');
+        expect(find.text('Cash'), findsOneWidget);
+        expect(
+          find.text(
+            metric == PortfolioHeatmapMetric.dayChange ? '+2.5%' : '+10.0%',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('%'), findsOneWidget);
+        final tiles = find.byWidgetPredicate(
+          (widget) =>
+              widget is Container &&
+              (widget.decoration as BoxDecoration?)?.color ==
+                  AppTheme.surfaceHover,
+        );
+        final krwSize = tester.getSize(find.ancestor(of: krw, matching: tiles));
+        final usdSize = tester.getSize(find.ancestor(of: usd, matching: tiles));
+        expect(
+          usdSize.width * usdSize.height,
+          closeTo(2 * krwSize.width * krwSize.height, 0.01),
+        );
+        final usdSemantics = tester.getSemantics(usd).getSemanticsData();
+        expect(usdSemantics.flagsCollection.isButton, isFalse);
+        expect(usdSemantics.hasAction(SemanticsAction.tap), isFalse);
+        await tester.tap(usd);
+        expect(selected, isNull);
+        await tester.tap(find.text('Samsung Electronics'));
+        expect(selected?.asset, _koreanAsset);
+        semantics.dispose();
+      },
+    );
+  }
+
+  testWidgets('zero cash balances do not create a group or need FX', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: PortfolioHeatmap(
+            holdings: [],
+            cashBalances: {'KRW': 0, 'USD': 0},
+            exchangeRates: {'KRW': 1},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.textContaining('Cash'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('heatmap reports the selected holding', (tester) async {
     Holding? selected;
     const holding = Holding(

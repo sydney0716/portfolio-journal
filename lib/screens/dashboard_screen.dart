@@ -158,10 +158,6 @@ class DashboardScreenState extends State<DashboardScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (isLoading) ...[
-                    const LinearProgressIndicator(),
-                    SizedBox(height: layout.sectionGap),
-                  ],
                   if (data.marketIndicators.isNotEmpty) ...[
                     _MarketIndicatorStrip(indicators: data.marketIndicators),
                     SizedBox(height: layout.sectionGap),
@@ -171,14 +167,14 @@ class DashboardScreenState extends State<DashboardScreen> {
                     isRefreshing: isLoading,
                     onRefresh: widget.onRefreshRequested ?? refreshPrices,
                   ),
-                  if (data.isPortfolioEmpty) ...[
+                  if (!data.hasHeatmapData) ...[
                     SizedBox(height: layout.sectionGap),
                     const _EmptyPortfolioState(),
                   ],
                   SizedBox(height: layout.sectionGap),
                   SectionPanel(
                     title: '',
-                    actions: data.snapshot.holdings.isEmpty
+                    actions: !data.hasHeatmapData
                         ? null
                         : [
                             _HeatmapMetricToggle(
@@ -188,7 +184,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                               },
                             ),
                           ],
-                    child: data.snapshot.holdings.isEmpty
+                    child: !data.hasHeatmapData
                         ? const _PanelEmptyState(
                             title: 'No positions to map',
                             message:
@@ -196,6 +192,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                           )
                         : PortfolioHeatmap(
                             holdings: data.snapshot.holdings,
+                            cashBalances: data.snapshot.cashBalances,
                             exchangeRates: data.snapshot.exchangeRates,
                             metric: _heatmapMetric,
                             onHoldingSelected: _openAsset,
@@ -432,9 +429,14 @@ class _DashboardValueHeader extends StatelessWidget {
           child: IconButton(
             onPressed: isRefreshing ? null : onRefresh,
             icon: isRefreshing
-                ? const SizedBox.square(
-                    dimension: AppTheme.space16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                ? SizedBox.square(
+                    dimension: IconTheme.of(context).size ?? AppTheme.space24,
+                    child: const Center(
+                      child: SizedBox.square(
+                        dimension: AppTheme.space16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
                   )
                 : const Icon(Icons.refresh),
             visualDensity: VisualDensity.compact,
@@ -526,11 +528,6 @@ class _DashboardLoadingState extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Loading portfolio', style: textTheme.titleLarge),
-              const SizedBox(height: AppTheme.space8),
-              Text(
-                'Reading local portfolio records.',
-                style: textTheme.bodySmall,
-              ),
               SizedBox(height: layout.sectionGap),
               const LinearProgressIndicator(),
               SizedBox(height: layout.sectionGap),
@@ -640,9 +637,9 @@ class _DashboardData {
 
   double get unrealizedGainLoss => snapshot.unrealizedGainLoss;
 
-  bool get isPortfolioEmpty {
-    return snapshot.holdings.isEmpty && snapshot.cashBalance <= 0;
-  }
+  bool get hasHeatmapData =>
+      snapshot.holdings.isNotEmpty ||
+      snapshot.cashBalances.values.any((balance) => balance != 0);
 }
 
 String _formatMarketIndicatorValue(MarketIndicator indicator) {

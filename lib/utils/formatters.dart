@@ -87,7 +87,8 @@ String formatQuantity(double value) {
 }
 
 String formatDate(DateTime date) {
+  final year = (date.year % 100).toString().padLeft(2, '0');
   final month = date.month.toString().padLeft(2, '0');
   final day = date.day.toString().padLeft(2, '0');
-  return '${date.year}-$month-$day';
+  return '$year-$month-$day';
 }
