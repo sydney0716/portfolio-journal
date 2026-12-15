@@ -27,6 +27,9 @@ services:
       PORTFOLIO_MARKET_INDEX_SYMBOLS: ${PORTFOLIO_MARKET_INDEX_SYMBOLS:-^GSPC,^IXIC,^KS11,^KQ11}
       TOSS_CLIENT_ID: ${TOSS_CLIENT_ID:-}
       TOSS_CLIENT_SECRET: ${TOSS_CLIENT_SECRET:-}
+      KIS_APP_KEY: ${KIS_APP_KEY:-}
+      KIS_APP_SECRET: ${KIS_APP_SECRET:-}
+      KIS_ACCOUNT: ${KIS_ACCOUNT:-}
     depends_on:
       database:
         condition: service_healthy

@@ -3,6 +3,172 @@ import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/services/broker_import.dart';
 
 void main() {
+  test(
+    'Toss transfer-in records a zero-cost acquisition with no reported price',
+    () {
+      final imported = BrokerImport(
+        records: [
+          record('SECURITIES_TRANSFER_IN', {'quantity': 0.125}),
+        ],
+        catalog: [],
+      );
+      final tx = imported.transactions.single;
+      expect(tx.type, TransactionType.buy);
+      expect(tx.price, 0);
+      expect(tx.memo, 'Transfer in');
+      expect(tx.quantity, 0.125);
+      final projection = PortfolioAccounting.project(
+        openingHoldings: [],
+        transactions: [tx],
+      );
+      expect(projection.holdings.single.quantity, 0.125);
+      expect(projection.holdings.single.averagePrice, 0);
+    },
+  );
+
+  test('orders both brokers before earlier and identical same-day sells', () {
+    final transactions = BrokerImport(
+      catalog: [],
+      records: [
+        record('SELL', {
+          'quantity': 2,
+          'price': 40,
+          'transactionTime': '2026-08-15T00:00:00+09:00',
+        }),
+        record('BUY', {
+          'quantity': 1,
+          'price': 20,
+          'transactionTime': '2026-08-15T00:00:00.018+09:00',
+        }),
+        record('BUY', {
+          'quantity': 1,
+          'price': 10,
+          'transactionTime': '2026-08-15T00:00:00+09:00',
+        }),
+        record('BUY', {
+          'quantity': 1,
+          'price': 50,
+          'transactionTime': '2026-08-16T00:00:00+09:00',
+        }),
+      ],
+      kisRecords: [
+        kisRecord('0001', 'SELL', 1, 1500, '09:00:00'),
+        kisRecord('0002', 'BUY', 1, 1000, '09:01:00'),
+      ],
+    ).transactions;
+    final sorted = orderBrokerTransactions(transactions);
+    final toss = sorted.where((item) => item.broker == Broker.toss).toList();
+    expect(toss.map((tx) => tx.price), [10, 20, 40, 50]);
+    expect(toss[0].date, toss[2].date);
+    expect(toss[1].date, toss[2].date);
+    expect(toss.last.date, DateTime.utc(2026, 8, 15, 15));
+    final kis = sorted.where((item) => item.broker == Broker.kis).toList();
+    expect(kis.map((tx) => tx.id), ['kis:20260815-0002', 'kis:20260815-0001']);
+    expect(kis.first.date, kis.last.date);
+    expect(kis.first.asset.type, AssetType.etf);
+    expect(kis.first.asset.currency, 'KRW');
+    final restored = sorted
+        .map((tx) => TransactionRecord.fromJson(tx.toJson()))
+        .toList();
+    final projected = PortfolioAccounting.project(
+      openingHoldings: [],
+      transactions: restored,
+      exchangeRates: const {'KRW': 1, 'USD': 1},
+    );
+    expect(projected.realizedEvents.map((event) => event.costBasis), [
+      10,
+      20,
+      1000,
+    ]);
+    expect(projected.holdings.single.quantity, 1);
+  });
+
+  test(
+    'maps KSD dividend with the reported KIS identity and per-share value',
+    () {
+      final tx = BrokerImport(
+        catalog: [],
+        records: [],
+        kisRecords: [
+          {
+            ...kisRecord('0003', 'DIVIDEND', 10, 361, '00:00:00'),
+            'id': 'kis:div:012340:20260813',
+            'tax': 550,
+            'memo': 'Dividend (KSD calc)',
+          },
+        ],
+      ).transactions.single;
+      expect(tx.id, 'kis:div:012340:20260813');
+      expect(tx.memo, 'Dividend (KSD calc)');
+      expect(tx.cashImpact, 3060);
+    },
+  );
+
+  test(
+    'an unavailable stock master preserves existing types and blocks new assets',
+    () {
+      final row = {
+        ...kisRecord('0003', 'BUY', 1, 361, '00:00:00'),
+        'securityType': null,
+      };
+      expect(
+        () => BrokerImport(catalog: [], records: [], kisRecords: [row]),
+        throwsA(
+          isA<BrokerImportException>().having(
+            (error) => error.message,
+            'message',
+            contains('Toss security metadata'),
+          ),
+        ),
+      );
+      const fund = Asset(
+        ticker: '012340',
+        name: 'My fund',
+        type: AssetType.etf,
+        market: 'KR',
+        sector: '',
+        currency: 'KRW',
+      );
+      final imported = BrokerImport(
+        catalog: [fund],
+        records: [],
+        kisRecords: [row],
+      );
+      expect(imported.transactions.single.asset, same(fund));
+    },
+  );
+
+  test('holdings comparison sums Korean aliases across broker accounts', () {
+    const stock = Asset(
+      ticker: '012340.KQ',
+      name: 'Fund',
+      type: AssetType.etf,
+      market: 'KR',
+      sector: '',
+      currency: 'KRW',
+    );
+    final result = const BrokerSyncResult(imported: 2, skipped: {})
+        .withHoldingsCheck(
+          [
+            const Holding(
+              asset: stock,
+              quantity: 7,
+              averagePrice: 1,
+              latestPrice: 1,
+            ),
+          ],
+          [
+            (ticker: '012340', market: 'KR', quantity: 3.0),
+            (ticker: '012340', market: 'KR', quantity: 2.0),
+            (ticker: 'OTHER', market: 'US', quantity: 1.0),
+          ],
+        );
+    expect(result.holdingsMismatches, [
+      (ticker: '012340', ledgerQuantity: 7.0, brokerQuantity: 5.0),
+      (ticker: 'OTHER', ledgerQuantity: 0.0, brokerQuantity: 1.0),
+    ]);
+  });
+
   test('maps trades and each cash type, including net dividend proceeds', () {
     const catalogAsset = Asset(
       ticker: '005930.KS',
@@ -44,7 +210,6 @@ void main() {
         record('WITHDRAWAL', {'netAmount': -29, 'currency': 'KRW'}),
         record('FEE', {'netAmount': 3}),
         record('INTEREST', {'netAmount': 4}),
-        record('SECURITIES_TRANSFER_IN'),
         record('SECURITIES_TRANSFER_OUT'),
         record('BUY', {'assetClass': 'OPTION'}),
         record('OTHER'),
@@ -83,7 +248,7 @@ void main() {
     expect(mapped[TransactionType.interest]!.cashImpact, 4);
     expect(imported.result.imported, 7);
     expect(imported.result.skipped, {
-      BrokerSkipReason.securitiesTransfer: 2,
+      BrokerSkipReason.securitiesTransfer: 1,
       BrokerSkipReason.unsupportedAsset: 1,
       BrokerSkipReason.unsupportedType: 1,
     });
@@ -153,4 +318,25 @@ Map<String, dynamic> record(
   'transactionTime': '2026-08-15T10:00:00',
   'settlementDate': '2026-08-16',
   ...fields,
+};
+
+Map<String, dynamic> kisRecord(
+  String id,
+  String type,
+  double qty,
+  double price,
+  String time,
+) => {
+  'id': 'kis:20260815-$id',
+  'type': type,
+  'marketCountry': 'KR',
+  'currency': 'KRW',
+  'symbol': '012340',
+  'name': 'KIS fund',
+  'securityType': 'ETF',
+  'quantity': qty,
+  'price': price,
+  'commission': 0,
+  'tax': 0,
+  'transactionTime': '2026-08-15T$time+09:00',
 };

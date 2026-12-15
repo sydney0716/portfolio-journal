@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import math
 import re
 import time
@@ -12,6 +11,8 @@ from threading import Lock, local
 from typing import Any, NamedTuple
 
 import requests
+
+from .broker_http import private_broker_request
 
 _BASE_URL = "https://openapi.tossinvest.com"
 _LIMITS = {
@@ -30,16 +31,6 @@ _BATCH_SIZE = 200
 _REFRESH_MARGIN = 300
 _sector_id_pattern = re.compile(r"[A-Za-z0-9_-]{1,40}")
 _bearer_pattern = re.compile(r"[A-Za-z0-9._~+/-]+=*")
-
-
-class _TossRequestLogFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        # urllib3 includes the full query string in its debug request logs.
-        return not getattr(_request_logging, "private", False)
-
-
-_request_logging = local()
-logging.getLogger("urllib3.connectionpool").addFilter(_TossRequestLogFilter())
 
 
 class TossUnavailable(RuntimeError):
@@ -374,16 +365,17 @@ class TossClient:
                 # Keep netrc credentials from overriding the explicit bearer token.
                 session.trust_env = False
                 self._sessions.http = session
-        previous = getattr(_request_logging, "private", False)
-        _request_logging.private = True
         try:
-            return session.request(
-                method, _BASE_URL + path, timeout=10, allow_redirects=False, **kwargs
-            )
+            with private_broker_request():
+                return session.request(
+                    method,
+                    _BASE_URL + path,
+                    timeout=10,
+                    allow_redirects=False,
+                    **kwargs,
+                )
         except requests.RequestException:
             pass
-        finally:
-            _request_logging.private = previous
         # Don't attach transport exceptions that can store the full request.
         raise TossUnavailable("network")
 

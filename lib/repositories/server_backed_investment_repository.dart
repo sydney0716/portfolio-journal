@@ -352,39 +352,55 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
       throw const BrokerImportException('Broker sync is unavailable.');
     }
     final brokerApi = client as PortfolioServerBrokerApi;
-    final BrokerHistory history;
+    final Map<Broker, BrokerHistory> histories;
     try {
-      history = await brokerApi.fetchTossRecords();
+      histories = await brokerApi.fetchBrokerRecords();
     } on PortfolioServerTransportException {
       _serverAvailable = false;
       rethrow;
     }
     final current = _cache.exportLedgerDocument();
     final existing = await _cache.getTransactions();
-    final firstSync = !existing.any(
-      (transaction) =>
-          BrokerImport.brokerPrefixes.any(transaction.id.startsWith),
-    );
+    final existingBrokers = existing
+        .map((transaction) => transaction.broker)
+        .whereType<Broker>()
+        .toSet();
+    for (final broker in existingBrokers.difference(histories.keys.toSet())) {
+      throw BrokerImportException(
+        'Broker history unavailable for ${broker.label}.',
+      );
+    }
+    final firstSync = existingBrokers.isEmpty;
+    final skipped = <BrokerSkipReason, int>{};
+    for (final history in histories.values) {
+      for (final entry in history.skipped.entries) {
+        skipped.update(
+          entry.key,
+          (count) => count + entry.value,
+          ifAbsent: () => entry.value,
+        );
+      }
+    }
     final imported = BrokerImport(
-      records: history.records,
+      records: histories[Broker.toss]?.records ?? const [],
+      kisRecords: histories[Broker.kis]?.records ?? const [],
       catalog: _cache.allAssets,
-      skipped: history.skipped,
+      skipped: skipped,
     );
-    final transactions =
-        [
-          if (!firstSync)
-            ...existing.where(
-              (transaction) =>
-                  !transaction.id.startsWith(BrokerImport.tossPrefix),
-            ),
-          ...imported.transactions,
-        ]..sort((a, b) {
-          final date = a.date.compareTo(b.date);
-          return date == 0 ? a.id.compareTo(b.id) : date;
-        });
+    final transactions = orderBrokerTransactions([
+      if (!firstSync)
+        ...existing.where((transaction) => transaction.broker == null),
+      ...imported.transactions,
+    ]);
     final ids = {for (final transaction in transactions) transaction.id};
     final candidate = <String, dynamic>{
       ...current,
+      if (firstSync)
+        'cashBalances': {
+          for (final key
+              in (current['cashBalances'] as Map<String, dynamic>).keys)
+            key: 0,
+        },
       'assets': [for (final asset in imported.assets) asset.toJson()],
       'transactions': [
         for (final transaction in transactions) transaction.toJson(),
@@ -438,7 +454,11 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
       collectionName: 'broker-import',
       recordId: ledgerSha256(validated),
     );
-    return imported.result;
+    final snapshot = await _cache.getSnapshot();
+    return imported.result.withHoldingsCheck(
+      snapshot.holdings,
+      histories.values.expand((history) => history.holdings),
+    );
   });
 
   static BrokerImportException _brokerValidationError(

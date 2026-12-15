@@ -1,5 +1,22 @@
 import 'asset.dart';
 
+enum Broker {
+  toss('Toss'),
+  kis('KIS');
+
+  const Broker(this.label);
+
+  final String label;
+  String get transactionPrefix => '$name:';
+
+  static Broker? fromTransactionId(String id) {
+    for (final broker in values) {
+      if (id.startsWith(broker.transactionPrefix)) return broker;
+    }
+    return null;
+  }
+}
+
 enum TransactionType {
   buy,
   sell,
@@ -74,6 +91,21 @@ class TransactionRecord {
   final double tax;
   final String memo;
   final Asset? linkedAsset;
+
+  Broker? get broker => Broker.fromTransactionId(id);
+
+  TransactionRecord withDate(DateTime date) => TransactionRecord(
+    id: id,
+    asset: asset,
+    type: type,
+    date: date,
+    quantity: quantity,
+    price: price,
+    fees: fees,
+    tax: tax,
+    memo: memo,
+    linkedAsset: linkedAsset,
+  );
 
   factory TransactionRecord.fromJson(Map<String, dynamic> json) {
     final asset = Asset.fromJson(json['asset'] as Map<String, dynamic>);

@@ -51,13 +51,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.text('Replace'));
       await tester.pumpAndSettle();
-      final result = find.text('Imported 4 · skipped 3');
+      final result = find.text('Imported 4 · skipped 3 · mismatches 1');
       expect(result, findsOneWidget);
       expect(successfulSyncs, 1);
 
       await tester.tap(result);
       await tester.pumpAndSettle();
       expect(find.textContaining('Unsettled · 2'), findsOneWidget);
+      expect(find.textContaining('Holdings mismatches'), findsOneWidget);
+      expect(
+        find.textContaining('PORT · ledger 2.0 · broker 3.0'),
+        findsOneWidget,
+      );
       expect(find.textContaining('Unpaired exchange rows · 1'), findsOneWidget);
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
@@ -245,6 +250,9 @@ class _SettingsBrokerRepository extends MockInvestmentRepository {
     imported = true;
     return const BrokerSyncResult(
       imported: 4,
+      holdingsMismatches: [
+        (ticker: 'PORT', ledgerQuantity: 2.0, brokerQuantity: 3.0),
+      ],
       skipped: {
         BrokerSkipReason.unsettled: 2,
         BrokerSkipReason.unpairedExchange: 1,

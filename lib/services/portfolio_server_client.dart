@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../models/asset.dart';
 import '../models/market_map.dart';
+import '../models/transaction_record.dart';
 import 'broker_import.dart';
 
 class PortfolioServerState {
@@ -411,7 +412,7 @@ abstract class PortfolioServerMarketDataApi {
 }
 
 abstract class PortfolioServerBrokerApi {
-  Future<BrokerHistory> fetchTossRecords();
+  Future<Map<Broker, BrokerHistory>> fetchBrokerRecords();
 }
 
 class PortfolioServerException implements Exception {
@@ -522,43 +523,99 @@ class HttpPortfolioServerClient
   }
 
   @override
-  Future<BrokerHistory> fetchTossRecords() async {
+  Future<Map<Broker, BrokerHistory>> fetchBrokerRecords() async {
     final response = await _request(
       'POST',
       uri: _endpointUri('/v1/brokers/records'),
-      body: const {
-        'brokers': ['toss'],
+      body: {
+        'brokers': [for (final broker in Broker.values) broker.name],
       },
-      requestTimeout: marketDataTimeout,
+      // Token issuance alone can include a 61 second KIS cooldown.
+      requestTimeout: const Duration(minutes: 5),
     );
     final body = await _decodeSuccess<List<dynamic>>(response);
-    if (body.length == 1 && body.single is Map<String, dynamic>) {
-      final result = _jsonMap(body.single);
-      if (result['broker'] == 'toss') {
-        if (result['error'] == 'unavailable') {
-          throw const PortfolioServerException('Toss history is unavailable.');
-        }
-        final records = result['records'];
-        final unsettled = result['skippedUnsettled'];
-        final cancellations = result['skippedCancellation'];
-        if (result['error'] == null &&
-            records is List &&
-            records.every((item) => item is Map<String, dynamic>) &&
-            unsettled is int &&
-            unsettled >= 0 &&
-            cancellations is int &&
-            cancellations >= 0) {
-          return (
-            records: records.cast<Map<String, dynamic>>(),
-            skipped: {
-              BrokerSkipReason.unsettled: unsettled,
-              BrokerSkipReason.cancellation: cancellations,
-            },
-          );
-        }
+    final histories = <Broker, BrokerHistory>{};
+    final seen = <Broker>{};
+    final failures = <String>[];
+    for (final row in body) {
+      final result = _jsonMap(row);
+      final broker = Broker.values
+          .where((item) => item.name == result['broker'])
+          .firstOrNull;
+      if (broker == null || !seen.add(broker)) {
+        throw const FormatException('Invalid broker history response.');
+      }
+      switch (result['error']) {
+        case 'not-configured':
+          continue;
+        case 'unavailable':
+          failures.add(broker.label);
+        case null:
+          histories[broker] = _brokerHistory(result);
+        default:
+          throw const FormatException('Invalid broker history response.');
       }
     }
-    throw const FormatException('Invalid broker history response.');
+    if (seen.length != Broker.values.length) {
+      throw const FormatException('Incomplete broker history response.');
+    }
+    if (failures.isNotEmpty) {
+      throw PortfolioServerException(
+        'Broker history unavailable for ${failures.join(', ')}.',
+      );
+    }
+    if (histories.isEmpty) {
+      throw const PortfolioServerException('No brokers are configured.');
+    }
+    return histories;
+  }
+
+  static BrokerHistory _brokerHistory(Map<String, dynamic> result) {
+    final records = result['records'];
+    final holdings = result['holdings'];
+    if (records is! List ||
+        holdings is! List ||
+        !records.every((item) => item is Map<String, dynamic>)) {
+      throw const FormatException('Invalid broker history response.');
+    }
+    const counts = {
+      BrokerSkipReason.unsettled: 'skippedUnsettled',
+      BrokerSkipReason.cancellation: 'skippedCancellation',
+      BrokerSkipReason.stockDividend: 'skippedStockDividend',
+    };
+    final skipped = <BrokerSkipReason, int>{};
+    for (final entry in counts.entries) {
+      final count = result[entry.value];
+      if (count is! int || count < 0) {
+        throw const FormatException('Invalid broker history response.');
+      }
+      if (count > 0) skipped[entry.key] = count;
+    }
+    return (
+      records: records.cast<Map<String, dynamic>>(),
+      skipped: skipped,
+      holdings: [for (final row in holdings) _brokerHolding(_jsonMap(row))],
+    );
+  }
+
+  static BrokerHolding _brokerHolding(Map<String, dynamic> data) {
+    final ticker = data['symbol'];
+    final market = data['marketCountry'];
+    final quantity = data['quantity'];
+    if (ticker is! String ||
+        ticker.trim().isEmpty ||
+        market is! String ||
+        (market != 'KR' && market != 'US') ||
+        quantity is! num ||
+        !quantity.isFinite ||
+        quantity < 0) {
+      throw const FormatException('Invalid broker holdings response.');
+    }
+    return (
+      ticker: ticker.trim(),
+      market: market,
+      quantity: quantity.toDouble(),
+    );
   }
 
   @override

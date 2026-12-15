@@ -1,4 +1,5 @@
 import logging
+from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -7,6 +8,7 @@ from test_toss import SECRET, FakeResponse, FakeSession, result, token_response
 
 from app import main
 from app.config import Settings
+from app.kis import KisUnavailable
 from app.toss import TossClient
 
 TOKEN = "app-test-token-that-is-at-least-32-characters"
@@ -14,10 +16,12 @@ AUTH = {"Authorization": f"Bearer {TOKEN}"}
 PATH = "/v1/brokers/records"
 
 
-def _api(monkeypatch, session=None):
+def _api(monkeypatch, session=None, kis=None):
     if session is not None:
         toss = TossClient(str(uuid4()), SECRET, session=session)
         monkeypatch.setattr(main, "TossClient", lambda *_: toss)
+    if kis is not None:
+        monkeypatch.setattr(main, "KisClient", lambda *_: kis)
     return TestClient(
         main.create_app(
             settings=Settings(
@@ -28,6 +32,9 @@ def _api(monkeypatch, session=None):
                 market_data_provider="disabled",
                 toss_client_id="broker-tests" if session is not None else "",
                 toss_client_secret=SECRET if session is not None else "",
+                kis_app_key="kis-key" if kis is not None else "",
+                kis_app_secret="kis-secret" if kis is not None else "",
+                kis_account="11111111-01" if kis is not None else "",
             ),
             store=InMemoryPortfolioStore(),
         )
@@ -132,6 +139,8 @@ def test_broker_route_pages_private_history_and_normalizes_rows(monkeypatch, cap
     assert data["fetchedAt"].endswith("Z")
     assert data["records"][0] == {
         "type": "BUY",
+        "id": None,
+        "memo": None,
         "symbol": "PRIVATE_FUND",
         "marketCountry": "US",
         "currency": "USD",
@@ -190,7 +199,9 @@ def test_broker_route_returns_only_unavailable_for_incomplete_history(monkeypatc
 def test_broker_route_returns_unavailable_when_unconfigured_or_denied(monkeypatch):
     request = {"brokers": ["toss"]}
     expected = [{"broker": "toss", "error": "unavailable"}]
-    assert _api(monkeypatch).post(PATH, headers=AUTH, json=request).json() == expected
+    assert _api(monkeypatch).post(PATH, headers=AUTH, json=request).json() == [
+        {"broker": "toss", "error": "not-configured"}
+    ]
     session = FakeSession(
         token_response(), FakeResponse({"accountNo": "private"}, status=403)
     )
@@ -198,3 +209,23 @@ def test_broker_route_returns_unavailable_when_unconfigured_or_denied(monkeypatc
         _api(monkeypatch, session).post(PATH, headers=AUTH, json=request).json()
         == expected
     )
+
+
+def test_broker_route_keeps_other_broker_records_when_kis_fails(monkeypatch):
+    def kis_failure():
+        raise KisUnavailable("private error")
+
+    toss = FakeSession(
+        token_response(),
+        result([{"accountType": "BROKERAGE", "accountSeq": 27}]),
+        result({"transactions": [], "hasNext": False}),
+        result({"items": []}),
+    )
+    api = _api(monkeypatch, toss, kis=SimpleNamespace(today=kis_failure))
+    response = api.post(PATH, headers=AUTH, json={"brokers": ["toss", "kis"]})
+    assert response.status_code == 200
+    by_broker = {item["broker"]: item for item in response.json()}
+    assert by_broker["kis"] == {"broker": "kis", "error": "unavailable"}
+    assert by_broker["toss"]["records"] == []
+    assert "error" not in by_broker["toss"]
+    assert "private error" not in response.text

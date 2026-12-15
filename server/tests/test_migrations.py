@@ -143,3 +143,34 @@ def test_cache_invalidation_runs_once_and_preserves_upbit(isolated_database, tmp
             ]
             == 2
         )
+
+
+def test_broker_token_is_reused_across_store_reopen(isolated_database):
+    from datetime import timedelta
+
+    from app.store import BrokerToken
+
+    assert "007_create_broker_tokens.sql" in apply_migrations(isolated_database)
+    expiry = datetime(2026, 12, 16, 13, tzinfo=UTC)
+    token = BrokerToken("test-only-bearer", expiry)
+    store = PostgresPortfolioStore(isolated_database)
+    store.open()
+    try:
+        assert store.broker_token("test-credential", lambda existing: token) == token
+    finally:
+        store.close()
+
+    reopened = PostgresPortfolioStore(isolated_database)
+    reopened.open()
+    try:
+
+        def verify(cached):
+            assert cached == token
+            return BrokerToken("new-test-only-bearer", expiry + timedelta(days=1))
+
+        refreshed = reopened.broker_token("test-credential", verify)
+        assert (
+            reopened.broker_token("test-credential", lambda cached: cached) == refreshed
+        )
+    finally:
+        reopened.close()

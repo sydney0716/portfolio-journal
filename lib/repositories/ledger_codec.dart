@@ -107,7 +107,12 @@ class LedgerCodec {
         }
         final asset = nested(row['asset']);
         final quantity = _number(row['quantity'], 'quantity', positive: true);
-        final price = _number(row['price'], 'price', positive: true);
+        final price = _number(
+          row['price'],
+          'price',
+          positive: type != 'buy',
+          nonNegative: true,
+        );
         final fees = _number(row['fees'], 'fees', nonNegative: true);
         final tax = _number(row['tax'], 'tax', nonNegative: true);
         if (!{'buy', 'sell', 'dividend', 'exchange'}.contains(type) &&

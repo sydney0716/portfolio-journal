@@ -84,6 +84,7 @@ class SettingsScreenState extends State<SettingsScreen> {
           context: context,
           builder: (context) => AlertDialog(
             title: Text('Replace all $count transactions with broker history?'),
+            content: const Text('Opening cash balances will be set to zero.'),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
@@ -103,11 +104,19 @@ class SettingsScreenState extends State<SettingsScreen> {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Skipped records'),
+        title: const Text('Broker sync'),
+        scrollable: true,
         content: Text(
           [
+            'Skipped records',
             for (final reason in BrokerSkipReason.values)
               '${reason.label} · ${result.skipped[reason] ?? 0}',
+            if (result.holdingsMismatches.isNotEmpty) ...[
+              '',
+              'Holdings mismatches',
+              for (final mismatch in result.holdingsMismatches)
+                '${mismatch.ticker} · ledger ${mismatch.ledgerQuantity} · broker ${mismatch.brokerQuantity}',
+            ],
           ].join('\n'),
         ),
         actions: [
@@ -189,7 +198,7 @@ class SettingsScreenState extends State<SettingsScreen> {
                 child: _SettingsList(
                   children: [
                     _SettingsTile(
-                      label: 'Toss',
+                      label: 'Toss and KIS',
                       control: FilledButton(
                         onPressed:
                             _syncingBrokers ||
@@ -214,7 +223,8 @@ class SettingsScreenState extends State<SettingsScreen> {
                         child: TextButton(
                           onPressed: () => _showBrokerDetails(result),
                           child: Text(
-                            'Imported ${result.imported} · skipped ${result.skippedCount}',
+                            'Imported ${result.imported} · skipped ${result.skippedCount}'
+                            '${result.holdingsMismatches.isEmpty ? '' : ' · mismatches ${result.holdingsMismatches.length}'}',
                           ),
                         ),
                       ),

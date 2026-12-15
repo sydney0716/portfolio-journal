@@ -71,14 +71,19 @@ class PortfolioAccounting {
       );
     }
 
-    final orderedTransactions = [...transactions]
+    // Imported buys may be clamped to a same-day sell timestamp. Preserve
+    // their ledger order there, including when the broker gave them one time.
+    final orderedTransactions = transactions.indexed.toList()
       ..sort((a, b) {
-        final dateComparison = a.date.compareTo(b.date);
+        final dateComparison = a.$2.date.compareTo(b.$2.date);
         if (dateComparison != 0) return dateComparison;
-        return a.id.compareTo(b.id);
+        final aBuy = _isBrokerBuy(a.$2);
+        final bBuy = _isBrokerBuy(b.$2);
+        if (aBuy != bBuy) return aBuy ? -1 : 1;
+        return aBuy ? a.$1.compareTo(b.$1) : a.$2.id.compareTo(b.$2.id);
       });
 
-    for (final transaction in orderedTransactions) {
+    for (final (index, transaction) in orderedTransactions) {
       try {
         _validateTransaction(transaction);
         final transactionCurrency = transaction.asset.currency.toUpperCase();
@@ -89,7 +94,8 @@ class PortfolioAccounting {
               transactionCurrency,
               _Decimal.fromDouble(transaction.cashImpact),
             );
-            if (!protectedLatestTickers.contains(transaction.asset.ticker)) {
+            if (transaction.price > 0 &&
+                !protectedLatestTickers.contains(transaction.asset.ticker)) {
               latestByTicker[transaction.asset.ticker] = transaction.price;
             }
             final quantity = _Decimal.fromDouble(transaction.quantity);
@@ -101,6 +107,7 @@ class PortfolioAccounting {
                 lotId: 'lot:${transaction.id}',
                 asset: transaction.asset,
                 acquiredAt: transaction.date,
+                brokerOrder: transaction.broker == null ? null : index,
                 quantityRemaining: quantity,
                 costBasisRemaining:
                     grossCost +
@@ -123,6 +130,13 @@ class PortfolioAccounting {
                       b.acquiredAt,
                     );
                     if (acquiredComparison != 0) return acquiredComparison;
+                    final aOrder = a.brokerOrder;
+                    final bOrder = b.brokerOrder;
+                    if (aOrder != null && bOrder != null) {
+                      return aOrder.compareTo(bOrder);
+                    }
+                    if (aOrder != null) return -1;
+                    if (bOrder != null) return 1;
                     return a.lotId.compareTo(b.lotId);
                   });
 
@@ -292,7 +306,9 @@ class PortfolioAccounting {
       transaction.price,
       'price or amount',
       id,
-      zeroMessage: 'Transaction $id requires a positive price or amount.',
+      zeroMessage: transaction.type == TransactionType.buy
+          ? null
+          : 'Transaction $id requires a positive price or amount.',
     );
     _requireTransactionPrecision(transaction.fees, 'fees', id);
     _requireTransactionPrecision(transaction.tax, 'tax', id);
@@ -318,6 +334,9 @@ class PortfolioAccounting {
       }
     }
   }
+
+  static bool _isBrokerBuy(TransactionRecord transaction) =>
+      transaction.type == TransactionType.buy && transaction.broker != null;
 
   static bool _allowsLinkedFeesAndTax(TransactionType type) {
     return switch (type) {
@@ -442,6 +461,7 @@ class _MutableLot {
     required this.lotId,
     required this.asset,
     required this.acquiredAt,
+    this.brokerOrder,
     required this.quantityRemaining,
     required this.costBasisRemaining,
   });
@@ -449,6 +469,7 @@ class _MutableLot {
   final String lotId;
   final Asset asset;
   final DateTime acquiredAt;
+  final int? brokerOrder;
   _Decimal quantityRemaining;
   _Decimal costBasisRemaining;
 

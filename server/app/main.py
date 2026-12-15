@@ -13,10 +13,11 @@ from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from .brokers import fetch_toss_records
+from .brokers import fetch_kis_records, fetch_toss_records
 from .config import Settings
 from .history import MarketHistoryService, MarketPreviousCloses
 from .history_archive import HistoryArchiveWorker
+from .kis import KisClient
 from .market_data import (
     MarketDataProvider,
     MarketDataUnavailable,
@@ -74,6 +75,16 @@ def create_app(
         else None
     )
     korean_symbols = KoreanYahooSymbols(toss_client) if toss_client else None
+    kis_client = (
+        KisClient(
+            resolved_settings.kis_app_key,
+            resolved_settings.kis_app_secret,
+            resolved_settings.kis_account,
+            resolved_store,
+        )
+        if resolved_settings.kis_enabled
+        else None
+    )
     previous_closes = (
         MarketPreviousCloses(resolved_store, now=market_history_now).load
         if toss_client
@@ -170,8 +181,9 @@ def create_app(
     ) -> list[BrokerRecords | BrokerRecordsUnavailable]:
         return [
             fetch_toss_records(toss_client)
-            for broker in request.brokers
             if broker == "toss"
+            else fetch_kis_records(kis_client, toss_client)
+            for broker in sorted(request.brokers)
         ]
 
     @app.get(

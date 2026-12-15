@@ -9,6 +9,7 @@ enum BrokerSkipReason {
   unsettled('Unsettled'),
   cancellation('Cancellations'),
   securitiesTransfer('Securities transfers'),
+  stockDividend('Stock dividends'),
   unpairedExchange('Unpaired exchange rows'),
   unsupportedAsset('Unsupported assets'),
   unsupportedType('Unsupported types');
@@ -20,15 +21,74 @@ enum BrokerSkipReason {
 typedef BrokerHistory = ({
   List<Map<String, dynamic>> records,
   Map<BrokerSkipReason, int> skipped,
+  List<BrokerHolding> holdings,
+});
+
+typedef BrokerHolding = ({String ticker, String market, double quantity});
+typedef BrokerHoldingMismatch = ({
+  String ticker,
+  double ledgerQuantity,
+  double brokerQuantity,
 });
 
 class BrokerSyncResult {
-  const BrokerSyncResult({required this.imported, required this.skipped});
+  const BrokerSyncResult({
+    required this.imported,
+    required this.skipped,
+    this.holdingsMismatches = const [],
+  });
 
   final int imported;
   final Map<BrokerSkipReason, int> skipped;
+  final List<BrokerHoldingMismatch> holdingsMismatches;
 
   int get skippedCount => skipped.values.fold(0, (sum, count) => sum + count);
+
+  BrokerSyncResult withHoldingsCheck(
+    Iterable<Holding> ledger,
+    Iterable<BrokerHolding> broker,
+  ) {
+    final quantities = <String, double>{};
+    final expected = <String, double>{};
+    for (final holding in ledger) {
+      final ticker = _holdingSymbol(holding.asset.ticker, holding.asset.market);
+      quantities.update(
+        ticker,
+        (value) => value + holding.quantity,
+        ifAbsent: () => holding.quantity,
+      );
+    }
+    for (final holding in broker) {
+      final ticker = _holdingSymbol(holding.ticker, holding.market);
+      expected.update(
+        ticker,
+        (value) => value + holding.quantity,
+        ifAbsent: () => holding.quantity,
+      );
+    }
+    final tickers = {...quantities.keys, ...expected.keys}.toList()..sort();
+    return BrokerSyncResult(
+      imported: imported,
+      skipped: skipped,
+      holdingsMismatches: List.unmodifiable([
+        for (final ticker in tickers)
+          if (((quantities[ticker] ?? 0) - (expected[ticker] ?? 0)).abs() >
+              1e-12)
+            (
+              ticker: ticker,
+              ledgerQuantity: quantities[ticker] ?? 0,
+              brokerQuantity: expected[ticker] ?? 0,
+            ),
+      ]),
+    );
+  }
+
+  static String _holdingSymbol(String ticker, String market) {
+    final symbol = ticker.toUpperCase();
+    return market.toUpperCase() == 'KR'
+        ? symbol.replaceFirst(RegExp(r'\.(KS|KQ)$'), '')
+        : symbol;
+  }
 }
 
 class BrokerImportException implements Exception {
@@ -51,11 +111,13 @@ class BrokerImportException implements Exception {
 class BrokerImport {
   BrokerImport({
     required List<Map<String, dynamic>> records,
+    List<Map<String, dynamic>> kisRecords = const [],
     required Iterable<Asset> catalog,
     Map<BrokerSkipReason, int> skipped = const {},
   }) {
-    final mapper = _TossMapper(catalog, skipped);
-    mapper.map(records);
+    final mapper = _BrokerMapper(catalog, skipped);
+    mapper.mapToss(records);
+    mapper.mapKis(kisRecords);
     assets = List.unmodifiable(mapper.assets.values);
     transactions = List.unmodifiable(mapper.transactions);
     result = BrokerSyncResult(
@@ -64,16 +126,63 @@ class BrokerImport {
     );
   }
 
-  static const tossPrefix = 'toss:';
-  static const brokerPrefixes = [tossPrefix, 'kis:'];
-
   late final List<Asset> assets;
   late final List<TransactionRecord> transactions;
   late final BrokerSyncResult result;
 }
 
-class _TossMapper {
-  _TossMapper(Iterable<Asset> catalog, Map<BrokerSkipReason, int> skipped)
+List<TransactionRecord> orderBrokerTransactions(
+  Iterable<TransactionRecord> transactions,
+) {
+  final firstSell = <(String, int), DateTime>{};
+  final ordered = transactions.toList();
+  for (final transaction in ordered) {
+    if (transaction.type != TransactionType.sell) continue;
+    final key = (transaction.asset.ticker, _kstDay(transaction.date));
+    final date = transaction.date;
+    firstSell.update(
+      key,
+      (existing) => date.isBefore(existing) ? date : existing,
+      ifAbsent: () => date,
+    );
+  }
+  DateTime effectiveDate(TransactionRecord transaction) {
+    if (transaction.type != TransactionType.buy || transaction.broker == null) {
+      return transaction.date;
+    }
+    final sell =
+        firstSell[(transaction.asset.ticker, _kstDay(transaction.date))];
+    return sell != null && transaction.date.isAfter(sell)
+        ? sell
+        : transaction.date;
+  }
+
+  final dated =
+      [
+        for (final transaction in ordered)
+          (transaction, effectiveDate(transaction)),
+      ]..sort((a, b) {
+        final dateOrder = a.$2.compareTo(b.$2);
+        if (dateOrder != 0) return dateOrder;
+        final aBuy = a.$1.broker != null && a.$1.type == TransactionType.buy;
+        final bBuy = b.$1.broker != null && b.$1.type == TransactionType.buy;
+        if (aBuy != bBuy) return aBuy ? -1 : 1;
+        final time = a.$1.date.compareTo(b.$1.date);
+        return time == 0 ? a.$1.id.compareTo(b.$1.id) : time;
+      });
+  return [
+    for (final (transaction, date) in dated)
+      date == transaction.date ? transaction : transaction.withDate(date),
+  ];
+}
+
+int _kstDay(DateTime date) {
+  final kst = date.toUtc().add(const Duration(hours: 9));
+  return DateTime.utc(kst.year, kst.month, kst.day).millisecondsSinceEpoch;
+}
+
+class _BrokerMapper {
+  _BrokerMapper(Iterable<Asset> catalog, Map<BrokerSkipReason, int> skipped)
     : assets = {for (final asset in catalog) asset.ticker.toUpperCase(): asset},
       skipped = Map.of(skipped);
 
@@ -82,27 +191,28 @@ class _TossMapper {
   final Map<BrokerSkipReason, int> skipped;
   final Map<String, int> _occurrences = {};
 
-  void map(List<Map<String, dynamic>> records) {
-    final exchanges = <DateTime, List<_TossRecord>>{};
+  void mapToss(List<Map<String, dynamic>> records) {
+    final exchanges = <DateTime, List<_BrokerRecord>>{};
     for (final json in records) {
       final type = json['type'];
       switch (type) {
-        case 'SECURITIES_TRANSFER_IN' || 'SECURITIES_TRANSFER_OUT':
+        case 'SECURITIES_TRANSFER_OUT':
           _skip(BrokerSkipReason.securitiesTransfer);
         case 'EXCHANGE_OUT' || 'EXCHANGE_IN':
-          final record = _TossRecord(json);
+          final record = _BrokerRecord(json);
           if (record.hasTransactionTime) {
             (exchanges[record.date] ??= []).add(record);
           } else {
             _skip(BrokerSkipReason.unpairedExchange);
           }
-        case 'BUY' || 'SELL' || 'DIVIDEND':
+        case 'BUY' || 'SELL' || 'DIVIDEND' || 'SECURITIES_TRANSFER_IN':
           if (json['assetClass'] != null && json['assetClass'] != 'STOCK') {
             _skip(BrokerSkipReason.unsupportedAsset);
             continue;
           }
-          final record = _TossRecord(json);
+          final record = _BrokerRecord(json);
           final isDividend = type == 'DIVIDEND';
+          final isTransfer = type == 'SECURITIES_TRANSFER_IN';
           final asset = isDividend && json['symbol'] == null
               ? _cash(record)
               : _security(record);
@@ -112,19 +222,22 @@ class _TossMapper {
             record,
             asset: asset,
             type: switch (type) {
-              'BUY' => TransactionType.buy,
+              'BUY' || 'SECURITIES_TRANSFER_IN' => TransactionType.buy,
               'SELL' => TransactionType.sell,
               _ => TransactionType.dividend,
             },
             quantity: isDividend ? 1 : record.number('quantity'),
             price: isDividend
                 ? record.number('netAmount') + tax + fees
+                : isTransfer
+                ? 0
                 : record.number('price'),
             fees: fees,
             tax: tax,
+            memo: isTransfer ? 'Transfer in' : '',
           );
         case 'DEPOSIT' || 'WITHDRAWAL' || 'FEE' || 'INTEREST':
-          final record = _TossRecord(json);
+          final record = _BrokerRecord(json);
           final amount = record.number('netAmount');
           _add(
             record,
@@ -178,10 +291,43 @@ class _TossMapper {
     }
   }
 
+  void mapKis(List<Map<String, dynamic>> records) {
+    for (final json in records) {
+      final record = _BrokerRecord(json);
+      final id = json['id'];
+      if (id is! String ||
+          id.length <= Broker.kis.transactionPrefix.length ||
+          !id.startsWith(Broker.kis.transactionPrefix)) {
+        record.fail('Invalid KIS record ID.');
+      }
+      final type = switch (json['type']) {
+        'BUY' => TransactionType.buy,
+        'SELL' => TransactionType.sell,
+        'DIVIDEND' => TransactionType.dividend,
+        _ => record.fail('Unsupported KIS transaction type.'),
+      };
+      final memo = json['memo'];
+      if (memo != null && memo is! String) record.fail('Invalid KIS memo.');
+      transactions.add(
+        TransactionRecord(
+          id: id,
+          asset: _security(record, requireSecurityType: true),
+          type: type,
+          date: record.date,
+          quantity: record.number('quantity'),
+          price: record.number('price'),
+          fees: record.number('commission'),
+          tax: record.number('tax'),
+          memo: memo as String? ?? '',
+        ),
+      );
+    }
+  }
+
   void _skip(BrokerSkipReason reason) =>
       skipped.update(reason, (count) => count + 1, ifAbsent: () => 1);
 
-  Asset _security(_TossRecord record) {
+  Asset _security(_BrokerRecord record, {bool requireSecurityType = false}) {
     final ticker = record.json['symbol'];
     final market = record.json['marketCountry'];
     if (ticker is! String ||
@@ -209,6 +355,9 @@ class _TossMapper {
       }
       return existing;
     }
+    if (requireSecurityType && record.json['securityType'] is! String) {
+      record.fail('Toss security metadata is unavailable.');
+    }
     final name = record.json['name'];
     if (name is! String || name.trim().isEmpty || name.length > 200) {
       record.fail('Broker security name is unavailable.');
@@ -225,7 +374,7 @@ class _TossMapper {
     );
   }
 
-  Asset _cash(_TossRecord record) {
+  Asset _cash(_BrokerRecord record) {
     final currency = record.currency;
     final existing = assets[currency];
     if (existing != null) {
@@ -245,7 +394,7 @@ class _TossMapper {
   }
 
   void _add(
-    _TossRecord record, {
+    _BrokerRecord record, {
     required Asset asset,
     required TransactionType type,
     required double quantity,
@@ -253,7 +402,8 @@ class _TossMapper {
     double fees = 0,
     double tax = 0,
     Asset? linkedAsset,
-    _TossRecord? exchangeSource,
+    _BrokerRecord? exchangeSource,
+    String memo = '',
   }) {
     final key = jsonEncode([
       record.stableKey,
@@ -267,7 +417,7 @@ class _TossMapper {
     final digest = sha256.convert(utf8.encode(jsonEncode([key, index])));
     transactions.add(
       TransactionRecord(
-        id: '${BrokerImport.tossPrefix}$digest',
+        id: '${Broker.toss.transactionPrefix}$digest',
         asset: asset,
         type: type,
         date: record.date,
@@ -275,15 +425,15 @@ class _TossMapper {
         price: price,
         fees: fees,
         tax: tax,
-        memo: '',
+        memo: memo,
         linkedAsset: linkedAsset,
       ),
     );
   }
 }
 
-class _TossRecord {
-  _TossRecord(this.json) {
+class _BrokerRecord {
+  _BrokerRecord(this.json) {
     final time = json['transactionTime'];
     final settlement = json['settlementDate'];
     hasTransactionTime = time != null;

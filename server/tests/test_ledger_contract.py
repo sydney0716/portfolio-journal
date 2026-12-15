@@ -18,7 +18,9 @@ FIXTURES = json.loads(
 def test_shared_valid_contract(case):
     model = LedgerDocument.model_validate(case["ledger"])
     ledger = model.model_dump(by_alias=True, mode="json")
-    assert ledger["transactions"][0]["price"] == 62.1
+    assert (
+        ledger["transactions"][0]["price"] == case["ledger"]["transactions"][0]["price"]
+    )
     assert ledger["transactions"][0]["asset"] == ledger["assets"][0]
     if ledger["ledgerSchemaVersion"] < 3:
         assert model.notes == []

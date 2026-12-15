@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from typing import Any, Literal, Protocol
 
@@ -18,6 +19,18 @@ class StoredPortfolio:
     revision: int
     ledger: dict[str, Any]
     updated_at: datetime
+
+
+@dataclass(frozen=True)
+class BrokerToken:
+    value: str = field(repr=False)
+    expires_at: datetime
+
+
+class BrokerTokenStore(Protocol):
+    def broker_token(
+        self, key: str, refresh: Callable[[BrokerToken | None], BrokerToken]
+    ) -> BrokerToken: ...
 
 
 @dataclass(frozen=True)
@@ -168,7 +181,7 @@ class MarketUniverseStore(Protocol):
 
 
 class ApplicationStore(
-    PortfolioStore, HistoryArchiveStore, MarketUniverseStore, Protocol
+    PortfolioStore, HistoryArchiveStore, MarketUniverseStore, BrokerTokenStore, Protocol
 ):
     """Storage required by the application composition."""
 
@@ -228,6 +241,7 @@ class PostgresPortfolioStore:
                     to_regclass('public.market_candle_fetches'),
                     to_regclass('public.market_history_coverage'),
                     to_regclass('public.market_universe'),
+                    to_regclass('public.broker_tokens'),
                     (SELECT attname FROM pg_attribute
                      WHERE attrelid = to_regclass('public.market_universe')
                        AND attname = 'source' AND NOT attisdropped)
@@ -235,6 +249,32 @@ class PostgresPortfolioStore:
             ).fetchone()
         if relations is None or any(item is None for item in relations):
             raise RuntimeError("Portfolio database migrations are missing.")
+
+    def broker_token(
+        self, key: str, refresh: Callable[[BrokerToken | None], BrokerToken]
+    ) -> BrokerToken:
+        with self._pool.connection() as connection, connection.transaction():
+            # Serialize issuance for this credential across API processes.
+            connection.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,)
+            )
+            row = connection.execute(
+                "SELECT token, expires_at FROM broker_tokens WHERE credential_key = %s",
+                (key,),
+            ).fetchone()
+            cached = BrokerToken(*row) if row else None
+            token = refresh(cached)
+            if token != cached:
+                connection.execute(
+                    """
+                    INSERT INTO broker_tokens (credential_key, token, expires_at)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (credential_key) DO UPDATE
+                    SET token = EXCLUDED.token, expires_at = EXCLUDED.expires_at
+                    """,
+                    (key, token.value, token.expires_at),
+                )
+            return token
 
     def get_market_universe(self, market: str) -> StoredMarketUniverse | None:
         with self._pool.connection() as connection:

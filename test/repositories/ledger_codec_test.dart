@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/repositories/ledger_codec.dart';
+import 'package:portfolio_journal/repositories/ledger_backup.dart';
 
 void main() {
   final fixture =
@@ -12,6 +13,13 @@ void main() {
     test('shared valid contract: ${row['name']}', () {
       final decoded = LedgerCodec.decode(row['ledger'] as Map<String, dynamic>);
       expect(LedgerCodec.decode(decoded), decoded);
+      expect(
+        decoded['transactions'][0]['price'],
+        row['ledger']['transactions'][0]['price'],
+      );
+      if (row['name'] == 'zero-price-buy') {
+        expect(LedgerBackup.validateLedger(decoded), decoded);
+      }
       expect(decoded['ledgerSchemaVersion'], 3);
       final notes = decoded['notes'] as List<dynamic>;
       if (row['ledger']['ledgerSchemaVersion'] != 3) {

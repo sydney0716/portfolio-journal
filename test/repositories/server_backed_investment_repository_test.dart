@@ -125,12 +125,19 @@ void main() {
         expect(prompts, [1]);
         expect(first!.imported, 1);
         expect(first.skippedCount, 2);
+        expect(api.state!.ledger['cashBalances'], {'KRW': 0, 'USD': 0});
+        expect(first.holdingsMismatches.single, (
+          ticker: 'PORT',
+          ledgerQuantity: 2.0,
+          brokerQuantity: 3.0,
+        ));
+
         final importedId = (await repository.getTransactions()).single.id;
         expect(importedId, startsWith('toss:'));
         final entry = (await repository.getEntries()).single;
         expect(entry.transactionId, isNull);
         expect(entry.memo, 'Keep this entry');
-        for (final key in ['assetProfiles', 'notes', 'cashBalances']) {
+        for (final key in ['assetProfiles', 'notes']) {
           expect(api.state!.ledger[key], original[key]);
         }
         expect(
@@ -176,6 +183,69 @@ void main() {
         expect(replaced.last.id, 'manual-buy');
       },
     );
+
+    test(
+      'sync imports KIS alongside Toss and preserves later opening cash edits',
+      () async {
+        api.kisRows.add({
+          'id': 'kis:20260815-0001',
+          'type': 'BUY',
+          'symbol': '005930',
+          'name': 'Test fund',
+          'securityType': 'STOCK',
+          'marketCountry': 'KR',
+          'currency': 'KRW',
+          'quantity': 1,
+          'price': 1000,
+          'commission': 1,
+          'tax': 0,
+          'transactionTime': '2026-08-15T09:00:00+09:00',
+        });
+        final first = await repository.syncBrokers(
+          confirmReplacement: (_) async => true,
+        );
+        expect(first!.imported, 2);
+        expect(
+          (await repository.getTransactions()).map((tx) => tx.broker),
+          unorderedEquals([Broker.toss, Broker.kis]),
+        );
+        await api.replaceState(
+          expectedRevision: 2,
+          ledger: {
+            ...api.state!.ledger,
+            'cashBalances': {'KRW': 250.0, 'USD': 10.0},
+          },
+          idempotencyKey: 'updated-opening-cash',
+        );
+        await repository.refresh();
+        await repository.syncBrokers(
+          confirmReplacement: (_) async => fail('Unexpected first sync'),
+        );
+        expect(api.state!.ledger['cashBalances'], {'KRW': 250.0, 'USD': 10.0});
+        expect(await backups.list().length, 1);
+      },
+    );
+
+    test('broker failure prevents a partial write or confirmation', () async {
+      api.brokerError = const PortfolioServerException(
+        'Broker history unavailable for KIS.',
+      );
+      await expectLater(
+        repository.syncBrokers(
+          confirmReplacement: (_) async => fail('Invalid sync must not prompt'),
+        ),
+        throwsA(
+          isA<PortfolioServerException>().having(
+            (error) => error.message,
+            'message',
+            contains('KIS'),
+          ),
+        ),
+      );
+      expect(api.expectedRevisions, isEmpty);
+      expect(await backups.exists(), isFalse);
+      expect((await repository.getTransactions()).single.id, 'remote-buy');
+    });
 
     test(
       'invalid inventory reports date and ticker before prompting or writing',
@@ -995,9 +1065,21 @@ class _BrokerApi extends _FakePortfolioServerApi
   ];
   Future<void> Function()? beforeReplace;
 
+  final kisRows = <Map<String, dynamic>>[];
+  PortfolioServerException? brokerError;
+
   @override
-  Future<BrokerHistory> fetchTossRecords() async =>
-      (records: rows, skipped: {BrokerSkipReason.unsettled: 2});
+  Future<Map<Broker, BrokerHistory>> fetchBrokerRecords() async {
+    if (brokerError case final error?) throw error;
+    return {
+      Broker.toss: (
+        records: rows,
+        skipped: {BrokerSkipReason.unsettled: 2},
+        holdings: [(ticker: 'PORT', market: 'US', quantity: 3.0)],
+      ),
+      Broker.kis: (records: kisRows, skipped: {}, holdings: []),
+    };
+  }
 
   @override
   Future<PortfolioServerState> replaceState({

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 
 _DEFAULT_MARKET_INDEX_SYMBOLS = ("^GSPC", "^IXIC", "^KS11", "^KQ11")
@@ -30,10 +31,17 @@ class Settings:
     market_index_symbols: tuple[str, ...] = _DEFAULT_MARKET_INDEX_SYMBOLS
     toss_client_id: str = field(default="", repr=False)
     toss_client_secret: str = field(default="", repr=False)
+    kis_app_key: str = field(default="", repr=False)
+    kis_app_secret: str = field(default="", repr=False)
+    kis_account: str = field(default="", repr=False)
 
     @property
     def toss_enabled(self) -> bool:
         return bool(self.toss_client_id and self.toss_client_secret)
+
+    @property
+    def kis_enabled(self) -> bool:
+        return bool(self.kis_app_key and self.kis_app_secret and self.kis_account)
 
     @classmethod
     def from_environment(cls) -> Settings:
@@ -60,12 +68,22 @@ class Settings:
             ),
             toss_client_id=toss_client_id,
             toss_client_secret=toss_client_secret,
+            kis_app_key=os.environ.get("KIS_APP_KEY", "").strip(),
+            kis_app_secret=os.environ.get("KIS_APP_SECRET", "").strip(),
+            kis_account=os.environ.get("KIS_ACCOUNT", "").strip(),
         )
         settings.validate()
         return settings
 
     def validate(self) -> None:
         validate_toss_credentials(self.toss_client_id, self.toss_client_secret)
+        if any((self.kis_app_key, self.kis_app_secret, self.kis_account)):
+            if not self.kis_enabled:
+                raise RuntimeError(
+                    "Set all three KIS configuration values or leave them empty."
+                )
+            if not re.fullmatch(r"[0-9]{8}-[0-9]{2}", self.kis_account):
+                raise RuntimeError("KIS_ACCOUNT must have the format ########-##.")
         if not self.database_url:
             raise RuntimeError("DATABASE_URL is required.")
         if len(self.api_token) < 32:

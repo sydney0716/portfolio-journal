@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 from app.store import (
     HISTORY_ARCHIVE_RANGE,
+    BrokerToken,
     HistoryCoverage,
     HistoryStatus,
     HistoryTarget,
@@ -34,6 +36,7 @@ class InMemoryPortfolioStore:
             dict[datetime, tuple[StoredMarketCandle, datetime]],
         ] = {}
         self._lock = threading.RLock()
+        self._broker_tokens: dict[str, BrokerToken] = {}
         self._universes: dict[str, StoredMarketUniverse] = {}
         self._history_coverage: dict[tuple[str, str, bool], HistoryCoverage] = {}
         self._history_targets: set[tuple[str, str, bool]] = set()
@@ -46,6 +49,14 @@ class InMemoryPortfolioStore:
 
     def healthcheck(self) -> None:
         return None
+
+    def broker_token(
+        self, key: str, refresh: Callable[[BrokerToken | None], BrokerToken]
+    ) -> BrokerToken:
+        with self._lock:
+            token = refresh(self._broker_tokens.get(key))
+            self._broker_tokens[key] = token
+            return token
 
     def get(self, owner_id: str) -> StoredPortfolio | None:
         return self._items.get(owner_id)

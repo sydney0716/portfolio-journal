@@ -34,8 +34,11 @@ TransactionTypeName = Literal[
 ]
 
 
+BrokerName = Literal["toss", "kis"]
+
+
 class BrokerRecordsRequest(BaseModel):
-    brokers: set[Literal["toss"]] = Field(min_length=1)
+    brokers: set[BrokerName] = Field(min_length=1)
 
 
 class BrokerRecord(BaseModel):
@@ -55,6 +58,8 @@ class BrokerRecord(BaseModel):
     exchangeRate: FiniteFloat | None
     settlementDate: date | None
     transactionTime: str | None
+    id: str | None = None
+    memo: str | None = None
 
 
 class BrokerHolding(BaseModel):
@@ -66,17 +71,18 @@ class BrokerHolding(BaseModel):
 
 
 class BrokerRecords(BaseModel):
-    broker: Literal["toss"] = "toss"
+    broker: BrokerName = "toss"
     records: list[BrokerRecord]
     holdings: list[BrokerHolding]
     fetchedAt: datetime
     skippedUnsettled: int
     skippedCancellation: int
+    skippedStockDividend: int = 0
 
 
 class BrokerRecordsUnavailable(BaseModel):
-    broker: Literal["toss"] = "toss"
-    error: Literal["unavailable"] = "unavailable"
+    broker: BrokerName = "toss"
+    error: Literal["unavailable", "not-configured"] = "unavailable"
 
 
 def _reject_non_finite(value: Any) -> None:
@@ -126,7 +132,7 @@ class TransactionDocument(BaseModel):
     type: TransactionTypeName
     date: datetime
     quantity: float = Field(gt=0)
-    price: float = Field(gt=0)
+    price: float = Field(ge=0)
     fees: float = Field(ge=0)
     tax: float = Field(ge=0)
     memo: str = Field(max_length=10_000)
@@ -137,6 +143,12 @@ class TransactionDocument(BaseModel):
 
     _identity = field_validator("id")(_trimmed_identity)
     _date_type = field_validator("date", mode="before")(_date_input)
+
+    @model_validator(mode="after")
+    def require_positive_price_except_buy(self) -> TransactionDocument:
+        if self.price == 0 and self.type != "buy":
+            raise ValueError("Only buys may have a zero price.")
+        return self
 
     @field_validator("date")
     @classmethod
