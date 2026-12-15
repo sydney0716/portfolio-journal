@@ -31,6 +31,7 @@ enum DataFreshnessStatus {
 class DataFreshness {
   const DataFreshness({
     this.asOf,
+    this.fetchedAt,
     this.source,
     this.status = DataFreshnessStatus.fresh,
     this.message,
@@ -40,6 +41,7 @@ class DataFreshness {
   });
 
   final DateTime? asOf;
+  final DateTime? fetchedAt;
   final String? source;
   final DataFreshnessStatus status;
   final String? message;
@@ -47,12 +49,14 @@ class DataFreshness {
   final int failedCount;
   final int skippedCount;
 
-  /// Daily observations remain current across a normal market weekend. An old
-  /// stored "fresh" flag is insufficient without a recent observation time.
+  DateTime? get freshnessTime => asOf ?? (source == 'toss' ? fetchedAt : null);
+
+  /// Daily data stays current across a normal market weekend. Toss values
+  /// without an observation time can be aged by their server fetch time.
   bool isFreshAt(DateTime now, {Duration maxAge = const Duration(days: 3)}) {
-    final observedAt = asOf;
-    if (isProblem || observedAt == null) return false;
-    final age = now.toUtc().difference(observedAt.toUtc());
+    final time = freshnessTime;
+    if (isProblem || time == null) return false;
+    final age = now.toUtc().difference(time.toUtc());
     return age >= const Duration(minutes: -5) && age <= maxAge;
   }
 
@@ -153,9 +157,16 @@ class PortfolioSnapshot {
   final DataFreshness fxFreshness;
   final RefreshOutcome? refreshOutcome;
 
-  bool get hasStaleValuation {
+  bool get hasStaleValuation => hasStaleValuationAt(DateTime.now());
+
+  bool hasStaleValuationAt(DateTime now) {
     if (holdings.isNotEmpty && priceFreshness.isProblem) return true;
-    if (!fxFreshness.isProblem) return false;
+    final usesFetchTime =
+        fxFreshness.asOf == null && fxFreshness.freshnessTime != null;
+    if (!fxFreshness.isProblem &&
+        !(usesFetchTime && !fxFreshness.isFreshAt(now))) {
+      return false;
+    }
 
     final base = baseCurrency.toUpperCase();
     return holdings.any(

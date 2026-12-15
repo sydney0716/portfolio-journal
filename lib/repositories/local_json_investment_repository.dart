@@ -136,12 +136,7 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
       realizedGainLoss: projection.realizedGainLoss,
       calculationPolicyVersion: PortfolioAccounting.policyVersion,
       priceFreshness: priceFreshness ?? _state.priceFreshness,
-      fxFreshness: DataFreshness(
-        asOf: _state.exchangeRatesRefreshedAt,
-        source: _state.exchangeRatesSource,
-        status: _state.exchangeRatesStatus,
-        message: _state.exchangeRatesMessage,
-      ),
+      fxFreshness: _state.exchangeRatesFreshness,
       refreshOutcome: refreshOutcome,
     );
   }
@@ -625,10 +620,7 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
       marketDayChanges: _state.marketDayChanges,
       lastRefresh: _state.lastRefresh,
       priceFreshness: _state.priceFreshness,
-      exchangeRatesRefreshedAt: _state.exchangeRatesRefreshedAt,
-      exchangeRatesSource: _state.exchangeRatesSource,
-      exchangeRatesStatus: _state.exchangeRatesStatus,
-      exchangeRatesMessage: _state.exchangeRatesMessage,
+      exchangeRatesFreshness: _state.exchangeRatesFreshness,
       localStoreId: _state.localStoreId,
       createdAt: _state.createdAt,
       updatedAt: _state.updatedAt,
@@ -766,21 +758,19 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
     final hasUsdRate =
         snapshot.exchangeRates['USD']?.isFinite == true &&
         (snapshot.exchangeRates['USD'] ?? 0) > 0;
-    if (hasUsdRate) {
-      state.exchangeRatesRefreshedAt =
-          snapshot.exchangeRatesFreshness.asOf ?? DateTime.now().toUtc();
-      state.exchangeRatesSource =
-          snapshot.exchangeRatesFreshness.source ?? 'local-cache';
-      state.exchangeRatesStatus = snapshot.exchangeRatesFreshness.status;
-      state.exchangeRatesMessage = snapshot.exchangeRatesFreshness.message;
-      return;
-    }
-    state.exchangeRatesStatus = DataFreshnessStatus.stale;
-    state.exchangeRatesMessage =
-        snapshot.exchangeRatesFreshness.message ??
-        'USD/KRW refresh unavailable; using the previous exchange rate.';
-    state.exchangeRatesSource =
-        snapshot.exchangeRatesFreshness.source ?? state.exchangeRatesSource;
+    final freshness = snapshot.exchangeRatesFreshness;
+    final previous = state.exchangeRatesFreshness;
+    state.exchangeRatesFreshness = hasUsdRate
+        ? freshness
+        : DataFreshness(
+            asOf: previous.asOf,
+            fetchedAt: previous.fetchedAt,
+            source: freshness.source ?? previous.source,
+            status: DataFreshnessStatus.stale,
+            message:
+                freshness.message ??
+                'USD/KRW refresh unavailable; using the previous exchange rate.',
+          );
   }
 
   void _applyMarketIndicators(

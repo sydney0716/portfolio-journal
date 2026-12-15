@@ -236,7 +236,7 @@ void main() {
       checkBar('sector', [
         'Custom sector ₩4,000 · 40.0%',
         'Cash ₩2,400 · 24.0%',
-        'Funds ₩2,000 · 20.0%',
+        'ETF ₩2,000 · 20.0%',
         'Unknown ₩1,500 · 15.0%',
         'Other ₩100 · 1.0%',
       ]);
@@ -248,6 +248,24 @@ void main() {
       expect(_tableRows(tester)['Apple Inc.']![8], '+₩1,400');
     },
   );
+
+  testWidgets('an ETF sector override takes precedence over ETF grouping', (
+    tester,
+  ) async {
+    await _pumpPortfolio(
+      tester,
+      _KnownPortfolioRepository(fundSectorOverride: 'Bonds'),
+    );
+    final bar = find.byKey(const ValueKey('allocation-sector'));
+    expect(
+      find.descendant(of: bar, matching: find.text('Bonds ₩2,000 · 20.0%')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: bar, matching: find.textContaining('ETF')),
+      findsNothing,
+    );
+  });
 
   testWidgets('group totals, position weights and realized sales reconcile', (
     tester,
@@ -436,7 +454,9 @@ Map<String, List<String>> _tableRows(WidgetTester tester) {
 }
 
 class _KnownPortfolioRepository extends MockInvestmentRepository {
-  _KnownPortfolioRepository() : super.seeded();
+  _KnownPortfolioRepository({this.fundSectorOverride}) : super.seeded();
+
+  final String? fundSectorOverride;
 
   static const apple = Asset(
     ticker: 'AAPL',
@@ -494,15 +514,21 @@ class _KnownPortfolioRepository extends MockInvestmentRepository {
   );
 
   @override
-  Future<AssetProfile?> getAssetProfile(String assetTicker) async =>
-      assetTicker == apple.ticker
-      ? AssetProfile.create(
-          assetTicker: assetTicker,
-          nameOverride: null,
-          sectorOverride: 'Custom sector',
-          memo: '',
-        )
-      : null;
+  Future<AssetProfile?> getAssetProfile(String assetTicker) async {
+    final sectorOverride = switch (assetTicker) {
+      'AAPL' => 'Custom sector',
+      'FUND' => fundSectorOverride,
+      _ => null,
+    };
+    return sectorOverride == null
+        ? null
+        : AssetProfile.create(
+            assetTicker: assetTicker,
+            nameOverride: null,
+            sectorOverride: sectorOverride,
+            memo: '',
+          );
+  }
 
   @override
   Future<List<TransactionRecord>> getTransactions() async => [

@@ -100,6 +100,48 @@ void main() {
       );
     });
   }
+  for (final age in [Duration.zero, const Duration(days: 4)]) {
+    testWidgets(
+      'Toss fetch age controls indicator and valuation markers ($age)',
+      (tester) async {
+        final fetchedAt = DateTime.now().toUtc().subtract(age);
+        await _pumpDashboard(
+          tester,
+          _DashboardRepository(
+            () async => PortfolioSnapshot(
+              holdings: const [],
+              cashBalances: const {'USD': 5},
+              exchangeRates: const {'USD': 1400},
+              refreshedAt: _refreshedAt,
+              fxFreshness: DataFreshness(source: 'toss', fetchedAt: fetchedAt),
+            ),
+            marketIndicatorsLoader: () async => [
+              for (final (id, label) in [
+                ('KOSPI', 'KOSPI'),
+                ('KOSDAQ', 'KOSDAQ'),
+                ('USD_KRW', 'USD/KRW'),
+              ])
+                MarketIndicator(
+                  id: id,
+                  label: label,
+                  value: 1400,
+                  dayChangePercent: 0,
+                  source: 'toss',
+                  fetchedAt: fetchedAt,
+                ),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Stale'),
+          age == Duration.zero ? findsNothing : findsNWidgets(4),
+        );
+      },
+    );
+  }
+
   testWidgets('dashboard shows compact portfolio summary', (tester) async {
     final holding = Holding(
       asset: _asset,
@@ -137,7 +179,7 @@ void main() {
     expect(find.text('Holdings'), findsOneWidget);
     expect(find.text('Invested'), findsNothing);
     expect(find.text('Cash'), findsWidgets);
-    expect(find.text('Cash KRW'), findsOneWidget);
+    expect(find.text('Cash KRW'), findsNothing);
     expect(find.text('Total'), findsNothing);
     expect(find.text('₩120'), findsOneWidget);
     expect(find.text('₩50'), findsOneWidget);
@@ -168,7 +210,9 @@ void main() {
     expect(find.text('₩0'), findsWidgets);
   });
 
-  testWidgets('dashboard maps cash when there are no holdings', (tester) async {
+  testWidgets('dashboard keeps cash in the total and shows an empty treemap', (
+    tester,
+  ) async {
     final repository = _DashboardRepository(
       () async => PortfolioSnapshot(
         holdings: const [],
@@ -181,12 +225,10 @@ void main() {
     await _pumpDashboard(tester, repository);
     await tester.pumpAndSettle();
 
-    expect(find.text('No positions to map'), findsNothing);
-    expect(find.text('Cash KRW'), findsNothing);
-    expect(find.text('Cash USD'), findsOneWidget);
-    await tester.tap(find.text('P/L'));
-    await tester.pumpAndSettle();
-    expect(find.text('Cash USD'), findsOneWidget);
+    expect(find.text('No positions to map'), findsOneWidget);
+    expect(find.text('₩7,000'), findsWidgets);
+    expect(find.text('Cash USD'), findsNothing);
+    expect(find.text('P/L'), findsNothing);
   });
 
   testWidgets('dashboard keeps allocation grouping control off the page', (
@@ -361,8 +403,14 @@ void main() {
     tester,
   ) async {
     final completer = Completer<PortfolioSnapshot>();
+    const holding = Holding(
+      asset: _asset,
+      quantity: 10,
+      averagePrice: 8,
+      latestPrice: 12,
+    );
     final repository = _DashboardRepository(
-      () async => _snapshot(cash: 50),
+      () async => _snapshot(holdings: [holding], cash: 50),
       refreshLoader: () => completer.future,
     );
 
@@ -370,7 +418,7 @@ void main() {
     await tester.pumpAndSettle();
     final refresh = find.byTooltip('Refresh latest prices');
     final initialButton = tester.getRect(refresh);
-    final heatmap = find.text('Cash KRW');
+    final heatmap = find.text(_asset.name);
     final initialHeatmap = tester.getRect(heatmap);
 
     await tester.tap(refresh);
@@ -388,7 +436,7 @@ void main() {
     expect(tester.getRect(refreshing), initialButton);
     expect(tester.getRect(heatmap), initialHeatmap);
 
-    completer.complete(_snapshot(cash: 60));
+    completer.complete(_snapshot(holdings: [holding], cash: 60));
     await tester.pumpAndSettle();
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(refresh, findsOneWidget);

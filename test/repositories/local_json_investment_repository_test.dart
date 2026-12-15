@@ -429,6 +429,51 @@ void main() {
     );
   });
 
+  test(
+    'Toss fetch timestamps survive reopening and age independently of observations',
+    () async {
+      final fetchedAt = DateTime.now().toUtc();
+      final repository = await LocalJsonInvestmentRepository.open(
+        storageFile: storageFile,
+        marketDataService: _IndicatorMarketDataService(
+          tossFetchedAt: fetchedAt,
+        ),
+      );
+      await repository.addTransaction(_buy(_asset, id: 'usd-buy'));
+      await repository.refresh();
+
+      final decoded = await _readJson(storageFile);
+      final fxJson = decoded['exchangeRatesFreshness'] as Map<String, dynamic>;
+      final indicatorJson =
+          (decoded['marketIndicators'] as List<dynamic>).single
+              as Map<String, dynamic>;
+      for (final json in [fxJson, indicatorJson]) {
+        expect(json['asOf'], isNull);
+        expect(json['fetchedAt'], fetchedAt.toIso8601String());
+      }
+
+      final reopened = await LocalJsonInvestmentRepository.open(
+        storageFile: storageFile,
+        marketDataService: _FailingMarketDataService(),
+      );
+      final boundary = fetchedAt.add(const Duration(days: 3));
+      final expired = boundary.add(const Duration(seconds: 1));
+      for (final repo in [repository, reopened]) {
+        final indicator = (await repo.getMarketIndicators()).single;
+        final snapshot = await repo.getSnapshot();
+        expect(snapshot.holdings.single.asset.currency, 'USD');
+        expect(snapshot.fxFreshness.asOf, isNull);
+        expect(snapshot.fxFreshness.fetchedAt, fetchedAt);
+        expect(indicator.asOf, isNull);
+        expect(indicator.fetchedAt, fetchedAt);
+        expect(indicator.isFreshAt(boundary), isTrue);
+        expect(indicator.isFreshAt(expired), isFalse);
+        expect(snapshot.hasStaleValuationAt(boundary), isFalse);
+        expect(snapshot.hasStaleValuationAt(expired), isTrue);
+      }
+    },
+  );
+
   test('category refresh requests only matching current holdings', () async {
     final marketData = _TrackingMarketDataService();
     final repository = await LocalJsonInvestmentRepository.open(
@@ -648,29 +693,43 @@ class _FailingMarketDataService extends MarketDataService {
 }
 
 class _IndicatorMarketDataService extends MarketDataService {
+  _IndicatorMarketDataService({this.tossFetchedAt});
+
+  final DateTime? tossFetchedAt;
   @override
   Future<MarketDataSnapshot> fetchSnapshot(
     Iterable<Asset> assets, {
     bool includeExchangeRates = true,
     bool includeIndices = false,
   }) async {
+    final fetchedAt = tossFetchedAt;
+    final source = fetchedAt == null ? 'yfinance' : 'toss';
+    final asOf = fetchedAt == null ? DateTime.utc(2026, 7, 28) : null;
     return MarketDataSnapshot(
-      quotes: const {'PORT': MarketQuote(symbol: 'PORT', price: 130)},
+      quotes: {
+        'PORT': MarketQuote(
+          symbol: 'PORT',
+          price: 130,
+          marketTime: fetchedAt ?? asOf,
+        ),
+      },
       exchangeRates: const {'KRW': 1, 'USD': 1380},
       marketIndicators: [
         MarketIndicator(
-          id: 'SP500',
-          label: 'S&P 500',
+          id: fetchedAt == null ? 'SP500' : 'KOSPI',
+          label: fetchedAt == null ? 'S&P 500' : 'KOSPI',
           value: 6400,
           dayChangePercent: 0.005,
-          source: 'yfinance',
-          asOf: DateTime.utc(2026, 7, 28),
+          source: source,
+          asOf: asOf,
+          fetchedAt: fetchedAt,
         ),
       ],
-      source: 'yfinance',
+      source: source,
       exchangeRatesFreshness: DataFreshness(
-        asOf: DateTime.utc(2026, 7, 28),
-        source: 'yfinance',
+        asOf: asOf,
+        fetchedAt: fetchedAt,
+        source: source,
       ),
     );
   }

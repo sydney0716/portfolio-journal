@@ -112,6 +112,87 @@ void main() {
     expect(snapshot.source, 'yfinance');
   });
 
+  test(
+    'server ages Toss values by fetch time only without observation time',
+    () async {
+      final now = DateTime.now().toUtc();
+      final old = now.subtract(const Duration(days: 4));
+      for (final (source, asOf, fetchedAt, expected) in [
+        ('toss', null, now, DataFreshnessStatus.fresh),
+        ('toss', null, old, DataFreshnessStatus.stale),
+        ('toss', old, now, DataFreshnessStatus.stale),
+        ('toss', null, null, DataFreshnessStatus.unavailable),
+        ('yfinance', null, now, DataFreshnessStatus.unavailable),
+      ]) {
+        final service = ServerMarketDataService(
+          _FakeServerMarketDataApi(
+            marketSnapshot: PortfolioServerMarketSnapshot.fromJson({
+              'provider': 'toss',
+              'quotes': [],
+              'exchangeRates': {'KRW': 1, 'USD': 1400},
+              'asOf': now.toIso8601String(),
+              'fetchedAt': now.toIso8601String(),
+              'failedSymbols': [],
+              'indicators': [
+                for (final (id, type) in [
+                  ('KOSPI', 'equityIndex'),
+                  ('KOSDAQ', 'equityIndex'),
+                  ('USD_KRW', 'exchangeRate'),
+                ])
+                  {
+                    'id': id,
+                    'label': id,
+                    'value': 1400,
+                    'dayChangePercent': .01,
+                    'type': type,
+                    'source': source,
+                    'asOf': asOf?.toIso8601String(),
+                    'fetchedAt': fetchedAt?.toIso8601String(),
+                  },
+              ],
+            }),
+          ),
+        );
+        final snapshot = await service.fetchSnapshot([], includeIndices: true);
+        expect(snapshot.exchangeRatesFreshness.status, expected);
+        expect(snapshot.exchangeRatesFreshness.asOf, asOf);
+        expect(snapshot.exchangeRatesFreshness.fetchedAt, fetchedAt);
+        for (final indicator in snapshot.marketIndicators) {
+          expect(
+            indicator.isFreshAt(now),
+            expected == DataFreshnessStatus.fresh,
+          );
+          expect(indicator.asOf, asOf);
+          expect(indicator.fetchedAt, fetchedAt);
+        }
+      }
+    },
+  );
+
+  test(
+    'Toss FX without an indicator uses the server snapshot fetch time',
+    () async {
+      final fetchedAt = DateTime.now().toUtc();
+      final service = ServerMarketDataService(
+        _FakeServerMarketDataApi(
+          marketSnapshot: PortfolioServerMarketSnapshot(
+            provider: 'toss',
+            quotes: const [],
+            exchangeRates: const {'KRW': 1, 'USD': 1400},
+            indicators: const [],
+            asOf: fetchedAt.subtract(const Duration(days: 4)),
+            fetchedAt: fetchedAt,
+            failedSymbols: const [],
+          ),
+        ),
+      );
+      final snapshot = await service.fetchSnapshot([]);
+      expect(snapshot.exchangeRatesFreshness.status, DataFreshnessStatus.fresh);
+      expect(snapshot.exchangeRatesFreshness.asOf, isNull);
+      expect(snapshot.exchangeRatesFreshness.fetchedAt, fetchedAt);
+    },
+  );
+
   test('server provider maps daily candle history and freshness', () async {
     final api = _FakeServerMarketDataApi();
     final service = ServerMarketDataService(api);
@@ -203,7 +284,12 @@ class _FakeServerMarketDataApi implements PortfolioServerMarketDataApi {
   @override
   Future<List<Asset>> searchMarketAssets(String query) async => const [];
 
-  _FakeServerMarketDataApi({this.historyFreshnessStatus = 'stale'});
+  _FakeServerMarketDataApi({
+    this.historyFreshnessStatus = 'stale',
+    this.marketSnapshot,
+  });
+
+  final PortfolioServerMarketSnapshot? marketSnapshot;
 
   List<PortfolioServerMarketAsset> assets = const [];
   bool? includeExchangeRates;
@@ -222,32 +308,33 @@ class _FakeServerMarketDataApi implements PortfolioServerMarketDataApi {
     this.assets = assets.toList();
     this.includeExchangeRates = includeExchangeRates;
     this.includeIndices = includeIndices;
-    return PortfolioServerMarketSnapshot(
-      provider: 'yfinance',
-      quotes: [
-        PortfolioServerMarketQuote(
-          symbol: 'AAPL',
-          price: 200,
-          currency: 'USD',
-          dayChangePercent: 0.01,
-          marketTime: DateTime.utc(2026, 7, 28),
-        ),
-      ],
-      exchangeRates: const {'KRW': 1, 'USD': 1380},
-      indicators: [
-        PortfolioServerMarketIndicator(
-          id: 'SP500',
-          label: 'S&P 500',
-          value: 6400,
-          dayChangePercent: 0.005,
-          type: 'equityIndex',
-          source: 'yfinance',
+    return marketSnapshot ??
+        PortfolioServerMarketSnapshot(
+          provider: 'yfinance',
+          quotes: [
+            PortfolioServerMarketQuote(
+              symbol: 'AAPL',
+              price: 200,
+              currency: 'USD',
+              dayChangePercent: 0.01,
+              marketTime: DateTime.utc(2026, 7, 28),
+            ),
+          ],
+          exchangeRates: const {'KRW': 1, 'USD': 1380},
+          indicators: [
+            PortfolioServerMarketIndicator(
+              id: 'SP500',
+              label: 'S&P 500',
+              value: 6400,
+              dayChangePercent: 0.005,
+              type: 'equityIndex',
+              source: 'yfinance',
+              asOf: DateTime.utc(2026, 7, 28),
+            ),
+          ],
           asOf: DateTime.utc(2026, 7, 28),
-        ),
-      ],
-      asOf: DateTime.utc(2026, 7, 28),
-      failedSymbols: const [],
-    );
+          failedSymbols: const [],
+        );
   }
 
   @override

@@ -19,10 +19,7 @@ class _RepositoryState {
       source: 'local-cache',
       message: 'Provider observation time is unknown.',
     ),
-    DateTime? exchangeRatesRefreshedAt,
-    this.exchangeRatesSource = 'local-cache',
-    this.exchangeRatesStatus = DataFreshnessStatus.fresh,
-    this.exchangeRatesMessage,
+    required this.exchangeRatesFreshness,
     required this.localStoreId,
     required this.createdAt,
     required this.updatedAt,
@@ -32,7 +29,6 @@ class _RepositoryState {
        exchangeRates = Map.of(exchangeRates),
        marketPrices = Map.of(marketPrices),
        marketDayChanges = Map.of(marketDayChanges),
-       exchangeRatesRefreshedAt = exchangeRatesRefreshedAt ?? lastRefresh,
        assets = _collectAssets(
          assets: assets,
          holdings: holdings,
@@ -63,10 +59,7 @@ class _RepositoryState {
   int revision;
   DateTime lastRefresh;
   DataFreshness priceFreshness;
-  DateTime exchangeRatesRefreshedAt;
-  String? exchangeRatesSource;
-  DataFreshnessStatus exchangeRatesStatus;
-  String? exchangeRatesMessage;
+  DataFreshness exchangeRatesFreshness;
   final bool needsExchangeRateWrite;
 
   static _RepositoryState empty() {
@@ -81,11 +74,13 @@ class _RepositoryState {
       cashBalances: const {'KRW': 0, 'USD': 0},
       exchangeRates: LocalJsonInvestmentRepository._fallbackExchangeRates,
       lastRefresh: DateTime.now().toUtc(),
-      exchangeRatesRefreshedAt: DateTime.now().toUtc(),
-      exchangeRatesSource: 'built-in fallback',
-      exchangeRatesStatus: DataFreshnessStatus.fallback,
-      exchangeRatesMessage:
-          'USD/KRW has not been refreshed; using a built-in fallback rate.',
+      exchangeRatesFreshness: DataFreshness(
+        asOf: DateTime.now().toUtc(),
+        source: 'built-in fallback',
+        status: DataFreshnessStatus.fallback,
+        message:
+            'USD/KRW has not been refreshed; using a built-in fallback rate.',
+      ),
       localStoreId: _newLocalStoreId(),
       createdAt: DateTime.now().toUtc(),
       updatedAt: DateTime.now().toUtc(),
@@ -241,10 +236,7 @@ class _RepositoryState {
       marketDayChanges: _marketDayChangesFromJson(json['marketDayChanges']),
       lastRefresh: lastRefresh,
       priceFreshness: _priceFreshnessFromJson(json['priceFreshness']),
-      exchangeRatesRefreshedAt: exchangeRatesFreshness.asOf,
-      exchangeRatesSource: exchangeRatesFreshness.source,
-      exchangeRatesStatus: exchangeRatesFreshness.status,
-      exchangeRatesMessage: exchangeRatesFreshness.message,
+      exchangeRatesFreshness: exchangeRatesFreshness,
       localStoreId: metadata['localStoreId'] as String,
       createdAt: _parseDate(metadata['createdAt'])!,
       updatedAt: _parseDate(metadata['updatedAt'])!,
@@ -276,10 +268,12 @@ class _RepositoryState {
       'cashBalancesAreOpeningBalances': true,
       'exchangeRates': exchangeRates,
       'exchangeRatesFreshness': {
-        'asOf': exchangeRatesRefreshedAt.toIso8601String(),
-        'source': exchangeRatesSource,
-        'status': exchangeRatesStatus.label,
-        if (exchangeRatesMessage != null) 'message': exchangeRatesMessage,
+        'asOf': exchangeRatesFreshness.asOf?.toIso8601String(),
+        if (exchangeRatesFreshness.fetchedAt case final fetchedAt?)
+          'fetchedAt': fetchedAt.toIso8601String(),
+        'source': exchangeRatesFreshness.source,
+        'status': exchangeRatesFreshness.status.label,
+        'message': ?exchangeRatesFreshness.message,
       },
       'marketPrices': marketPrices,
       'marketDayChanges': marketDayChanges,
@@ -408,7 +402,10 @@ class _RepositoryState {
     final value = json['exchangeRatesFreshness'];
     if (value is Map<String, dynamic>) {
       return DataFreshness(
-        asOf: _parseDate(value['asOf']) ?? fallbackAsOf,
+        asOf: value.containsKey('asOf')
+            ? _parseDate(value['asOf'])
+            : fallbackAsOf,
+        fetchedAt: _parseDate(value['fetchedAt']),
         source: value['source'] as String? ?? 'local-cache',
         status:
             _freshnessStatus(value['status']) ??

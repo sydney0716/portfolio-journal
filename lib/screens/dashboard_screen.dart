@@ -192,7 +192,6 @@ class DashboardScreenState extends State<DashboardScreen> {
                           )
                         : PortfolioHeatmap(
                             holdings: data.snapshot.holdings,
-                            cashBalances: data.snapshot.cashBalances,
                             exchangeRates: data.snapshot.exchangeRates,
                             metric: _heatmapMetric,
                             onHoldingSelected: _openAsset,
@@ -641,6 +640,5 @@ class _DashboardData {
   double get unrealizedGainLoss => snapshot.unrealizedGainLoss;
 
   bool get hasHeatmapData =>
-      snapshot.holdings.isNotEmpty ||
-      snapshot.cashBalances.values.any((balance) => balance != 0);
+      snapshot.holdings.any((holding) => holding.asset.type != AssetType.cash);
 }

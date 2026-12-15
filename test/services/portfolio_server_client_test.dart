@@ -6,6 +6,22 @@ import 'package:portfolio_journal/models/market_map.dart';
 import 'package:portfolio_journal/services/portfolio_server_client.dart';
 
 void main() {
+  test('decodes a Toss indicator fetch timestamp separately from asOf', () {
+    final indicator = PortfolioServerMarketIndicator.fromJson({
+      'id': 'KOSPI',
+      'label': 'KOSPI',
+      'value': 3100,
+      'dayChangePercent': 0.01,
+      'type': 'equityIndex',
+      'source': 'toss',
+      'asOf': null,
+      'fetchedAt': '2026-12-15T15:30:00+09:00',
+    });
+
+    expect(indicator.asOf, isNull);
+    expect(indicator.fetchedAt, DateTime.utc(2026, 12, 15, 6, 30));
+  });
+
   test(
     'fetches server state with bearer authentication and base path',
     () async {

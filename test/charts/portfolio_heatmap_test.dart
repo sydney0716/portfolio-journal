@@ -1,10 +1,9 @@
-import 'dart:ui' show SemanticsAction;
-
 import 'package:portfolio_journal/charts/portfolio_heatmap.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _koreanAsset = Asset(
@@ -44,89 +43,139 @@ const _energyAsset = Asset(
 );
 
 void main() {
-  for (final metric in PortfolioHeatmapMetric.values) {
-    testWidgets(
-      'cash tiles use base values and stay neutral for ${metric.label}',
-      (tester) async {
-        final semantics = tester.ensureSemantics();
-        Holding? selected;
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: AppTheme.dark(),
-            home: Scaffold(
-              body: SizedBox(
-                width: 640,
-                child: PortfolioHeatmap(
-                  holdings: const [
-                    Holding(
-                      asset: _koreanAsset,
-                      quantity: 1,
-                      averagePrice: 90000,
-                      latestPrice: 99000,
-                      dayChangePercent: 0.025,
-                    ),
-                  ],
-                  cashBalances: const {'KRW': 70000, 'USD': -100},
-                  exchangeRates: const {'KRW': 1, 'USD': 1400},
-                  metric: metric,
-                  onHoldingSelected: (holding) => selected = holding,
-                ),
-              ),
-            ),
-          ),
-        );
+  const tiger = Asset(
+    ticker: 'TIGER',
+    name: 'TIGER 차이나AI소프트웨어',
+    type: AssetType.etf,
+    market: 'KR',
+    sector: 'Technology',
+    currency: 'KRW',
+  );
+  const kodex = Asset(
+    ticker: 'KODEX',
+    name: 'KODEX 미국나스닥100',
+    type: AssetType.etf,
+    market: 'KR',
+    sector: 'Growth',
+    currency: 'KRW',
+  );
 
-        final krw = find.text('Cash KRW');
-        final usd = find.text('Cash USD');
-        expect(find.text('Cash'), findsOneWidget);
-        expect(
-          find.text(
-            metric == PortfolioHeatmapMetric.dayChange ? '+2.5%' : '+10.0%',
-          ),
-          findsOneWidget,
-        );
-        expect(find.textContaining('%'), findsOneWidget);
-        final tiles = find.byWidgetPredicate(
-          (widget) =>
-              widget is Container &&
-              (widget.decoration as BoxDecoration?)?.color ==
-                  AppTheme.surfaceHover,
-        );
-        final krwSize = tester.getSize(find.ancestor(of: krw, matching: tiles));
-        final usdSize = tester.getSize(find.ancestor(of: usd, matching: tiles));
-        expect(
-          usdSize.width * usdSize.height,
-          closeTo(2 * krwSize.width * krwSize.height, 0.01),
-        );
-        final usdSemantics = tester.getSemantics(usd).getSemanticsData();
-        expect(usdSemantics.flagsCollection.isButton, isFalse);
-        expect(usdSemantics.hasAction(SemanticsAction.tap), isFalse);
-        await tester.tap(usd);
-        expect(selected, isNull);
-        await tester.tap(find.text('Samsung Electronics'));
-        expect(selected?.asset, _koreanAsset);
-        semantics.dispose();
-      },
-    );
-  }
-
-  testWidgets('zero cash balances do not create a group or need FX', (
+  testWidgets('ETFs with different saved sectors share one group', (
     tester,
   ) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
           body: PortfolioHeatmap(
-            holdings: [],
-            cashBalances: {'KRW': 0, 'USD': 0},
+            holdings: [
+              Holding(
+                asset: tiger,
+                quantity: 2,
+                averagePrice: 9000,
+                latestPrice: 10000,
+              ),
+              Holding(
+                asset: kodex,
+                quantity: 1,
+                averagePrice: 12000,
+                latestPrice: 13000,
+              ),
+            ],
             exchangeRates: {'KRW': 1},
           ),
         ),
       ),
     );
 
-    expect(find.textContaining('Cash'), findsNothing);
-    expect(tester.takeException(), isNull);
+    expect(find.text('ETF'), findsOneWidget);
+    expect(find.text('Technology'), findsNothing);
+    expect(find.text('Growth'), findsNothing);
+    expect(find.text(tiger.name), findsOneWidget);
+    expect(find.text(kodex.name), findsOneWidget);
+  });
+
+  testWidgets('Korean tile names wrap, shrink and finally truncate', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    Holding? selected;
+    for (final (width, detailCount, truncated) in [
+      (360.0, 3, false),
+      (360.0, 2, false),
+      (96.0, 1, false),
+      (40.0, 0, true),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(
+            body: SizedBox(
+              width: width,
+              child: PortfolioHeatmap(
+                holdings: [
+                  const Holding(
+                    asset: tiger,
+                    quantity: 2,
+                    averagePrice: 9000,
+                    latestPrice: 9900,
+                    dayChangePercent: 0.025,
+                  ),
+                  if (detailCount == 2)
+                    const Holding(
+                      asset: kodex,
+                      quantity: 10,
+                      averagePrice: 12000,
+                      latestPrice: 13000,
+                    ),
+                ],
+                exchangeRates: const {'KRW': 1},
+                onHoldingSelected: (holding) => selected = holding,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final name = find.text(tiger.name);
+      final percent = find.text('+2.5%');
+      final price = find.text('₩9,900');
+      final value = find.text('₩19,800');
+      final paragraph = tester.renderObject<RenderParagraph>(name);
+      expect(paragraph.didExceedMaxLines, truncated);
+      final nameText = tester.widget<Text>(name);
+      expect(nameText.maxLines, 2);
+      expect(nameText.style!.fontSize, inInclusiveRange(9, 15));
+      if (width == 96) {
+        expect(nameText.style!.fontSize, lessThan(15));
+        expect(tester.getSize(name).height, greaterThan(20));
+      }
+      if (truncated) expect(nameText.style!.fontSize, 9);
+      expect(percent, detailCount >= 1 ? findsOneWidget : findsNothing);
+      expect(price, detailCount >= 2 ? findsOneWidget : findsNothing);
+      expect(value, detailCount >= 3 ? findsOneWidget : findsNothing);
+      if (detailCount == 3) {
+        expect(tester.getTopLeft(name).dx, tester.getTopLeft(percent).dx);
+        expect(tester.getTopLeft(name).dx, tester.getTopLeft(value).dx);
+        expect(
+          tester.getBottomLeft(name).dy,
+          lessThan(tester.getTopLeft(percent).dy),
+        );
+        expect(
+          tester.getTopLeft(price).dx,
+          greaterThan(tester.getTopRight(percent).dx),
+        );
+        expect(tester.getBottomLeft(value).dy, 412);
+      }
+      expect(tester.takeException(), isNull);
+      final label =
+          '${tiger.name}, holding value ₩19,800, current price ₩9,900, day change +2.5%';
+      final tileSemantics = tester.getSemantics(name).getSemanticsData();
+      expect(tileSemantics.label, contains(label));
+      expect(tileSemantics.hasAction(SemanticsAction.tap), isTrue);
+      await tester.tap(name);
+      expect(selected?.asset, tiger);
+    }
+    semantics.dispose();
   });
 
   testWidgets('heatmap reports the selected holding', (tester) async {

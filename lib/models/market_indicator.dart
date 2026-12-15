@@ -12,6 +12,7 @@ class MarketIndicator {
     this.type = MarketIndicatorType.equityIndex,
     this.source,
     this.asOf,
+    this.fetchedAt,
     this.status = DataFreshnessStatus.fresh,
     this.message,
   });
@@ -23,11 +24,16 @@ class MarketIndicator {
   final MarketIndicatorType type;
   final String? source;
   final DateTime? asOf;
+  final DateTime? fetchedAt;
   final DataFreshnessStatus status;
   final String? message;
 
-  bool isFreshAt(DateTime now) =>
-      DataFreshness(asOf: asOf, status: status).isFreshAt(now);
+  bool isFreshAt(DateTime now) => DataFreshness(
+    asOf: asOf,
+    fetchedAt: fetchedAt,
+    source: source,
+    status: status,
+  ).isFreshAt(now);
 
   /// Display metadata for the shared price history model.
   Asset get historyAsset => Asset(
@@ -58,6 +64,7 @@ class MarketIndicator {
             ),
       source: json['source'] as String?,
       asOf: _dateTime(json['asOf']),
+      fetchedAt: _dateTime(json['fetchedAt']),
       status: statusName == null
           ? DataFreshnessStatus.fresh
           : DataFreshnessStatus.values.firstWhere(
@@ -78,6 +85,7 @@ class MarketIndicator {
       'type': type.name,
       if (source != null) 'source': source,
       if (asOf != null) 'asOf': asOf!.toIso8601String(),
+      if (fetchedAt != null) 'fetchedAt': fetchedAt!.toIso8601String(),
       'status': status.label,
       if (message != null) 'message': message,
     };

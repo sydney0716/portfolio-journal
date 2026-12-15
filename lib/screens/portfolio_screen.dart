@@ -243,15 +243,15 @@ enum _AllocationMode {
     return switch (this) {
       type => asset.displayType,
       market => asset.type == AssetType.cash ? 'Cash' : _marketFor(asset),
-      sector =>
-        asset.type == AssetType.cash
-            ? 'Cash'
-            : switch ((sectorOverrides[asset.ticker.toUpperCase()] ??
-                      asset.sector)
-                  .trim()) {
-                '' => 'Unknown',
-                final sector => sector,
-              },
+      sector => switch ((
+        asset.type,
+        sectorOverrides[asset.ticker.toUpperCase()],
+      )) {
+        (AssetType.cash, _) => 'Cash',
+        (_, final override?) => override,
+        (AssetType.etf, null) => 'ETF',
+        _ => asset.sector.trim().isEmpty ? 'Unknown' : asset.sector.trim(),
+      },
       currency => asset.currency.toUpperCase(),
     };
   }

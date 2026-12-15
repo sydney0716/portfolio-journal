@@ -298,44 +298,64 @@ class ServerMarketDataService extends MarketDataService {
     final fxIndicators = response.indicators.where(
       (indicator) => indicator.type == 'exchangeRate',
     );
-    final fxAsOf = fxIndicators.isEmpty
-        ? response.asOf
-        : fxIndicators.first.asOf;
-    final fxIsCurrent = DataFreshness(asOf: fxAsOf).isFreshAt(now);
+    final fxIndicator = fxIndicators.firstOrNull;
+    final fxSource = fxIndicator?.source ?? response.provider;
+    // The server can return a Toss FX rate without an indicator when no
+    // previous close is available. The snapshot still dates that fetch.
+    final fxFreshness = DataFreshness(
+      asOf: fxIndicator == null && fxSource != 'toss'
+          ? response.asOf
+          : fxIndicator?.asOf,
+      fetchedAt:
+          fxIndicator == null &&
+              fxSource == 'toss' &&
+              response.exchangeRates.containsKey('USD')
+          ? response.fetchedAt
+          : fxIndicator?.fetchedAt,
+      source: fxSource,
+    );
     return MarketDataSnapshot(
       quotes: _quotesFromServer(response),
       exchangeRates: response.exchangeRates,
-      marketIndicators: [
-        for (final indicator in response.indicators)
-          MarketIndicator(
-            id: indicator.id,
-            label: indicator.label,
-            value: indicator.value,
-            dayChangePercent: indicator.dayChangePercent,
-            type: indicator.type == 'exchangeRate'
-                ? MarketIndicatorType.exchangeRate
-                : MarketIndicatorType.equityIndex,
-            source: indicator.source,
-            asOf: indicator.asOf,
-            status: DataFreshness(asOf: indicator.asOf).isFreshAt(now)
-                ? DataFreshnessStatus.fresh
-                : DataFreshnessStatus.stale,
-            message: indicator.asOf == null
-                ? 'Provider observation time is unknown.'
-                : null,
-          ),
-      ],
+      marketIndicators: response.indicators.map((indicator) {
+        final freshness = DataFreshness(
+          asOf: indicator.asOf,
+          fetchedAt: indicator.fetchedAt,
+          source: indicator.source,
+        );
+        return MarketIndicator(
+          id: indicator.id,
+          label: indicator.label,
+          value: indicator.value,
+          dayChangePercent: indicator.dayChangePercent,
+          type: indicator.type == 'exchangeRate'
+              ? MarketIndicatorType.exchangeRate
+              : MarketIndicatorType.equityIndex,
+          source: indicator.source,
+          asOf: indicator.asOf,
+          fetchedAt: indicator.fetchedAt,
+          status: freshness.isFreshAt(now)
+              ? DataFreshnessStatus.fresh
+              : DataFreshnessStatus.stale,
+          message: freshness.freshnessTime == null
+              ? 'Provider observation time is unknown.'
+              : null,
+        );
+      }).toList(),
       source: response.provider,
       exchangeRatesFreshness: DataFreshness(
-        asOf: fxAsOf,
-        source: response.provider,
-        status: !hasRequestedExchangeRate || fxAsOf == null
+        asOf: fxFreshness.asOf,
+        fetchedAt: fxFreshness.fetchedAt,
+        source: fxSource,
+        status: !hasRequestedExchangeRate || fxFreshness.freshnessTime == null
             ? DataFreshnessStatus.unavailable
-            : fxIsCurrent
+            : fxFreshness.isFreshAt(now)
             ? DataFreshnessStatus.fresh
             : DataFreshnessStatus.stale,
         message: hasRequestedExchangeRate
-            ? (fxAsOf == null ? 'Provider observation time is unknown.' : null)
+            ? (fxFreshness.freshnessTime == null
+                  ? 'Provider observation time is unknown.'
+                  : null)
             : 'USD/KRW was unavailable from the server market provider.',
         skippedCount: hasRequestedExchangeRate ? 0 : 1,
       ),

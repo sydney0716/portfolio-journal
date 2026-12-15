@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'heatmap_treemap.dart';
@@ -10,14 +12,12 @@ class PortfolioHeatmap extends StatelessWidget {
     super.key,
     required this.holdings,
     required this.exchangeRates,
-    this.cashBalances = const {},
     this.metric = PortfolioHeatmapMetric.dayChange,
     this.onHoldingSelected,
   });
 
   final List<Holding> holdings;
   final Map<String, double> exchangeRates;
-  final Map<String, double> cashBalances;
   final PortfolioHeatmapMetric metric;
   final ValueChanged<Holding>? onHoldingSelected;
 
@@ -26,31 +26,23 @@ class PortfolioHeatmap extends StatelessWidget {
     final holdingItems =
         [
             for (final holding in holdings)
-              _TreemapItem.holding(
-                holding,
-                holding.marketValueInBase(exchangeRates),
-              ),
+              if (holding.asset.type != AssetType.cash)
+                _TreemapItem(holding, holding.marketValueInBase(exchangeRates)),
           ].where((item) => item.value > 0).toList()
           ..sort((a, b) => b.value.compareTo(a.value));
     final holdingsBySector = <String, List<_TreemapItem>>{};
     for (final item in holdingItems) {
-      final sector = item.holding!.asset.sector.trim();
-      final label = sector.isEmpty ? 'Other' : sector;
+      final asset = item.holding.asset;
+      final label = switch (asset) {
+        Asset(type: AssetType.etf) => 'ETF',
+        Asset(:final sector) when sector.trim().isNotEmpty => sector.trim(),
+        _ => 'Other',
+      };
       holdingsBySector.putIfAbsent(label, () => []).add(item);
     }
-    final cashItems = [
-      for (final entry in cashBalances.entries)
-        if (entry.value != 0)
-          _TreemapItem.cash(
-            entry.key.toUpperCase(),
-            entry.value.abs() *
-                ExchangeRateHelper.rateFor(entry.key, exchangeRates),
-          ),
-    ]..sort((a, b) => b.value.compareTo(a.value));
     final groups = [
       for (final entry in holdingsBySector.entries)
         _HeatmapGroup(entry.key, entry.value),
-      if (cashItems.isNotEmpty) _HeatmapGroup('Cash', cashItems, isCash: true),
     ]..sort((a, b) => b.value.compareTo(a.value));
 
     return TreemapChart<_HeatmapGroup>(
@@ -90,22 +82,17 @@ enum PortfolioHeatmapMetric {
 }
 
 class _TreemapItem {
-  const _TreemapItem.holding(Holding this.holding, this.value)
-    : cashCurrency = null;
-  const _TreemapItem.cash(String this.cashCurrency, this.value)
-    : holding = null;
+  const _TreemapItem(this.holding, this.value);
 
-  final Holding? holding;
-  final String? cashCurrency;
+  final Holding holding;
   final double value;
 }
 
 class _HeatmapGroup {
-  _HeatmapGroup(this.label, this.items, {this.isCash = false})
+  _HeatmapGroup(this.label, this.items)
     : value = items.fold<double>(0, (sum, item) => sum + item.value);
 
   final String label;
-  final bool isCash;
   final List<_TreemapItem> items;
   final double value;
 }
@@ -124,7 +111,7 @@ class _HeatmapGroupView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: group.isCash ? group.label : '${group.label} sector',
+      label: '${group.label} sector',
       child: Container(
         foregroundDecoration: BoxDecoration(
           border: Border.all(color: AppTheme.borderStrong),
@@ -171,45 +158,15 @@ class _HeatmapGroupView extends StatelessWidget {
                 for (final cell in cells)
                   Positioned.fromRect(
                     rect: cell.rect,
-                    child: switch (cell.item.holding) {
-                      final Holding holding => _HeatmapTile(
-                        holding: holding,
-                        metric: metric,
-                        onSelected: onHoldingSelected,
-                      ),
-                      null => _CashHeatmapTile(
-                        currency: cell.item.cashCurrency!,
-                      ),
-                    },
+                    child: _HeatmapTile(
+                      holding: cell.item.holding,
+                      metric: metric,
+                      onSelected: onHoldingSelected,
+                    ),
                   ),
               ],
             );
           },
-        ),
-      ),
-    );
-  }
-}
-
-class _CashHeatmapTile extends StatelessWidget {
-  const _CashHeatmapTile({required this.currency});
-
-  final String currency;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceHover,
-        border: Border.all(color: AppTheme.borderStrong),
-      ),
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(AppTheme.space4),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Text(
-          'Cash $currency',
-          style: Theme.of(context).textTheme.titleMedium,
         ),
       ),
     );
@@ -260,152 +217,167 @@ class _HeatmapTile extends StatelessWidget {
           onTap: onSelected == null ? null : () => onSelected!(holding),
           child: DecoratedBox(
             decoration: BoxDecoration(border: Border.all(color: tone.border)),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppTheme.space8,
-                AppTheme.space8,
-                AppTheme.space4,
-                AppTheme.space8,
-              ),
+            child: ExcludeSemantics(
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final tiny =
-                      constraints.maxWidth < 72 || constraints.maxHeight < 64;
-                  final compact =
-                      constraints.maxWidth < 124 || constraints.maxHeight < 92;
-                  final percentStyle =
-                      (compact ? textTheme.labelMedium : textTheme.bodyLarge)
-                          ?.copyWith(color: tone.color);
-
-                  if (tiny) {
-                    return Center(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              assetLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.titleMedium,
-                            ),
-                            Text(percentText, maxLines: 1, style: percentStyle),
-                          ],
-                        ),
-                      ),
-                    );
-                  }
-
-                  if (compact) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                assetLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.titleMedium,
-                              ),
-                            ),
-                            const SizedBox(width: AppTheme.space8),
-                            Flexible(
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerRight,
-                                child: Text(
-                                  currentPriceText,
-                                  maxLines: 1,
-                                  textAlign: TextAlign.right,
-                                  style: textTheme.bodySmall,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: AppTheme.space4),
-                        Text(
-                          percentText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: percentStyle,
-                        ),
-                        const Spacer(),
-                        SizedBox(
-                          width: double.infinity,
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              holdingValueText,
-                              style: textTheme.bodyMedium,
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  }
-
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              assetLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.titleMedium,
-                            ),
-                          ),
-                          const SizedBox(width: AppTheme.space8),
-                          Flexible(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerRight,
-                              child: Text(
-                                currentPriceText,
-                                maxLines: 1,
-                                textAlign: TextAlign.right,
-                                style: textTheme.bodyMedium?.copyWith(
-                                  color: AppTheme.textMuted,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: AppTheme.space4),
-                      Text(
-                        percentText,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: percentStyle,
-                      ),
-                      const Spacer(),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            holdingValueText,
-                            style: textTheme.titleMedium,
-                          ),
-                        ),
-                      ),
-                    ],
+                  final width = constraints.maxWidth;
+                  final height = constraints.maxHeight;
+                  final horizontal = math.min(AppTheme.space8, width / 10);
+                  final vertical = math.min(AppTheme.space8, height / 10);
+                  final compact = width < 124 || height < 92;
+                  return Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: horizontal,
+                      vertical: vertical,
+                    ),
+                    child: _buildLabels(
+                      context,
+                      width: width - 2 * horizontal,
+                      height: height - 2 * vertical,
+                      name: assetLabel,
+                      percent: percentText,
+                      price: currentPriceText,
+                      value: holdingValueText,
+                      nameStyle: textTheme.titleMedium!,
+                      percentStyle:
+                          (compact
+                                  ? textTheme.labelMedium!
+                                  : textTheme.bodyLarge!)
+                              .copyWith(color: tone.color),
+                      priceStyle:
+                          (compact
+                                  ? textTheme.bodySmall!
+                                  : textTheme.bodyMedium!)
+                              .copyWith(color: AppTheme.textMuted),
+                      valueStyle: compact
+                          ? textTheme.bodyMedium!
+                          : textTheme.titleMedium!,
+                    ),
                   );
                 },
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildLabels(
+    BuildContext context, {
+    required double width,
+    required double height,
+    required String name,
+    required String percent,
+    required String price,
+    required String value,
+    required TextStyle nameStyle,
+    required TextStyle percentStyle,
+    required TextStyle priceStyle,
+    required TextStyle valueStyle,
+  }) {
+    const gap = AppTheme.space4;
+    const minFontSize = 9.0;
+    final defaultStyle = DefaultTextStyle.of(context).style;
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+    );
+
+    Size measure(String label, TextStyle style, {int lines = 1}) {
+      painter
+        ..text = TextSpan(text: label, style: defaultStyle.merge(style))
+        ..maxLines = lines
+        ..layout(maxWidth: lines == 1 ? double.infinity : width);
+      return painter.size;
+    }
+
+    final percentSize = measure(percent, percentStyle);
+    final priceSize = measure(price, priceStyle);
+    final valueSize = measure(value, valueStyle);
+    final rowHeight = math.max(percentSize.height, priceSize.height);
+    final detailHeights = [
+      0.0,
+      gap + percentSize.height,
+      gap + rowHeight,
+      gap + rowHeight + gap + valueSize.height,
+    ];
+    final maxDetails = percentSize.width > width
+        ? 0
+        : percentSize.width + gap + priceSize.width > width
+        ? 1
+        : valueSize.width > width
+        ? 2
+        : 3;
+
+    var details = -1;
+    var nameSize = minFontSize;
+    var nameLines = 2;
+    var nameHeight = height;
+    for (
+      var size = math.max(minFontSize, nameStyle.fontSize ?? 14);
+      ;
+      size = math.max(minFontSize, size - 1)
+    ) {
+      final measured = measure(
+        name,
+        nameStyle.copyWith(fontSize: size),
+        lines: 2,
+      );
+      if (!painter.didExceedMaxLines &&
+          painter.computeLineMetrics().every((line) => line.width <= width)) {
+        for (var count = maxDetails; count > details; count--) {
+          if (measured.height + detailHeights[count] <= height) {
+            details = count;
+            nameSize = size;
+            nameHeight = measured.height;
+            break;
+          }
+        }
+      }
+      if (details == maxDetails || size <= minFontSize) break;
+    }
+
+    if (details < 0) {
+      measure(name, nameStyle.copyWith(fontSize: minFontSize), lines: 2);
+      if (painter.height > height) nameLines = 1;
+    }
+    painter.dispose();
+
+    return ClipRect(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: nameHeight,
+            child: Text(
+              name,
+              maxLines: nameLines,
+              overflow: TextOverflow.ellipsis,
+              style: nameStyle.copyWith(fontSize: nameSize),
+            ),
+          ),
+          if (details >= 1) ...[
+            const SizedBox(height: gap),
+            Row(
+              children: [
+                Text(percent, maxLines: 1, style: percentStyle),
+                if (details >= 2) ...[
+                  const SizedBox(width: gap),
+                  Text(price, maxLines: 1, style: priceStyle),
+                ],
+              ],
+            ),
+          ],
+          if (details == 3) ...[
+            const Spacer(),
+            Padding(
+              padding: const EdgeInsets.only(top: gap),
+              child: Text(value, maxLines: 1, style: valueStyle),
+            ),
+          ],
+        ],
       ),
     );
   }
