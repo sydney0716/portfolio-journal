@@ -182,6 +182,58 @@ def test_broker_route_pages_private_history_and_normalizes_rows(monkeypatch, cap
     )
 
 
+def test_broker_route_uses_isin_for_toss_stocks_without_symbols(monkeypatch):
+    trade = {
+        "transactionType": "BUY",
+        "assetClass": "STOCK",
+        "symbol": None,
+        "currency": "USD",
+        "settled": True,
+        "isCancellation": False,
+    }
+    session = FakeSession(
+        token_response(),
+        result([{"accountType": "BROKERAGE", "accountSeq": 27}]),
+        result(
+            {
+                "transactions": [
+                    {**trade, "isinCode": "US9314271084"},
+                    {**trade, "isinCode": "US0378331005", "symbol": ""},
+                    trade,
+                    {**trade, "isinCode": "US931427108A"},
+                    {**trade, "isinCode": "US931427108"},
+                    {**trade, "isinCode": 9314271084},
+                    {**trade, "isinCode": "US9314271084", "assetClass": None},
+                    {**trade, "isinCode": "US0378331005", "symbol": "AAPL"},
+                ],
+                "hasNext": False,
+            }
+        ),
+        result({"items": []}),
+        result([{"symbol": "AAPL", "name": "Apple", "currency": "USD"}]),
+    )
+    response = _api(monkeypatch, session).post(
+        PATH, headers=AUTH, json={"brokers": ["toss"]}
+    )
+    assert response.status_code == 200
+    (data,) = response.json()
+    assert [(row["symbol"], row["name"]) for row in data["records"]] == [
+        ("US9314271084", "Walgreens Boots Alliance"),
+        ("US0378331005", "US0378331005"),
+        (None, None),
+        (None, None),
+        (None, None),
+        (None, None),
+        (None, None),
+        ("AAPL", "Apple"),
+    ]
+    assert [
+        request["params"]
+        for _, path, request in session.calls
+        if path == "/api/v1/stocks"
+    ] == [{"symbols": "AAPL"}]
+
+
 def test_broker_route_returns_only_unavailable_for_incomplete_history(monkeypatch):
     session = FakeSession(
         token_response(),

@@ -15,6 +15,8 @@ from .kis import KST, KisClient, KisUnavailable
 from .models import BrokerHolding, BrokerRecord, BrokerRecords, BrokerRecordsUnavailable
 from .toss import TossClient, TossUnavailable
 
+_TOSS_NAMES_BY_ISIN = {"US9314271084": "Walgreens Boots Alliance"}
+
 
 def fetch_toss_records(
     client: TossClient | None,
@@ -87,6 +89,15 @@ def _fetch_toss_records(client: TossClient) -> BrokerRecords:
         record["price"] = row.get("filledPrice")
         record["name"] = stock.get("name")
         record["securityType"] = stock.get("securityType")
+        isin = row.get("isinCode")
+        if (
+            not symbol
+            and row.get("assetClass") == "STOCK"
+            and isinstance(isin, str)
+            and re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin)
+        ):
+            record["symbol"] = isin
+            record["name"] = _TOSS_NAMES_BY_ISIN.get(isin, isin)
         records.append(BrokerRecord.model_validate(record))
 
     return BrokerRecords(
