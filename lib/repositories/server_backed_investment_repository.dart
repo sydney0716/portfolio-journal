@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import '../models/models.dart';
+import '../services/broker_import.dart';
 import '../services/market_data_service.dart';
 import '../services/portfolio_server_client.dart';
 import '../services/serial_operation_queue.dart';
@@ -17,6 +18,7 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
   ServerBackedInvestmentRepository._({
     required this._client,
     required this._cache,
+    required this._backupDirectory,
     required this._metadataFile,
     required this._metadata,
     required this._serverAvailable,
@@ -29,6 +31,7 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
 
   final PortfolioServerApi _client;
   final LocalJsonInvestmentRepository _cache;
+  final Directory _backupDirectory;
   final File _metadataFile;
   _ServerCacheMetadata _metadata;
   bool _serverAvailable;
@@ -54,6 +57,9 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
             : await LocalJsonInvestmentRepository.defaultStorageFile(
                 fileName: cacheFileName,
               ));
+    final backupDirectory = Directory.fromUri(
+      resolvedCacheFile.uri.resolve('backups/'),
+    );
     var resolvedMetadataFile =
         metadataFile ??
         File.fromUri(resolvedCacheFile.uri.resolve(metadataFileName));
@@ -144,6 +150,7 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
         return ServerBackedInvestmentRepository._(
           client: client,
           cache: cache,
+          backupDirectory: backupDirectory,
           metadataFile: resolvedMetadataFile,
           metadata: savedMetadata,
           serverAvailable: false,
@@ -164,6 +171,7 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
       return ServerBackedInvestmentRepository._(
         client: client,
         cache: cache,
+        backupDirectory: backupDirectory,
         metadataFile: resolvedMetadataFile,
         metadata: metadata,
         serverAvailable: true,
@@ -331,6 +339,127 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
   }
 
   @override
+  Future<BrokerSyncResult?> syncBrokers({
+    required Future<bool> Function(int transactionCount) confirmReplacement,
+  }) => _serializeOperation(() async {
+    if (!_serverAvailable) {
+      throw const BrokerImportException(
+        'Connect to the server to sync brokers.',
+      );
+    }
+    final client = _client;
+    if (client is! PortfolioServerBrokerApi) {
+      throw const BrokerImportException('Broker sync is unavailable.');
+    }
+    final brokerApi = client as PortfolioServerBrokerApi;
+    final BrokerHistory history;
+    try {
+      history = await brokerApi.fetchTossRecords();
+    } on PortfolioServerTransportException {
+      _serverAvailable = false;
+      rethrow;
+    }
+    final current = _cache.exportLedgerDocument();
+    final existing = await _cache.getTransactions();
+    final firstSync = !existing.any(
+      (transaction) =>
+          BrokerImport.brokerPrefixes.any(transaction.id.startsWith),
+    );
+    final imported = BrokerImport(
+      records: history.records,
+      catalog: _cache.allAssets,
+      skipped: history.skipped,
+    );
+    final transactions =
+        [
+          if (!firstSync)
+            ...existing.where(
+              (transaction) =>
+                  !transaction.id.startsWith(BrokerImport.tossPrefix),
+            ),
+          ...imported.transactions,
+        ]..sort((a, b) {
+          final date = a.date.compareTo(b.date);
+          return date == 0 ? a.id.compareTo(b.id) : date;
+        });
+    final ids = {for (final transaction in transactions) transaction.id};
+    final candidate = <String, dynamic>{
+      ...current,
+      'assets': [for (final asset in imported.assets) asset.toJson()],
+      'transactions': [
+        for (final transaction in transactions) transaction.toJson(),
+      ],
+      'journalEntries': [
+        for (final entry
+            in (current['journalEntries'] as List).cast<Map<String, dynamic>>())
+          if (ids.contains(entry['transactionId']) ||
+              entry['transactionId'] == null)
+            entry
+          else
+            {...entry, 'transactionId': null},
+      ],
+    };
+    final Map<String, dynamic> validated;
+    try {
+      validated = LedgerBackup.validateLedger(candidate);
+    } on LedgerTransactionFormatException catch (error) {
+      throw _brokerValidationError(
+        transactions,
+        error.transactionId,
+        error.message,
+      );
+    } on PortfolioAccountingException catch (error) {
+      throw _brokerValidationError(
+        transactions,
+        error.transactionId,
+        error.message,
+      );
+    }
+
+    if (firstSync) {
+      if (!await confirmReplacement(existing.length)) return null;
+      final now = DateTime.now().toUtc();
+      final file = File.fromUri(
+        _backupDirectory.uri.resolve(
+          'before-broker-sync-${now.microsecondsSinceEpoch}.json',
+        ),
+      );
+      try {
+        await DurableJsonFile.write(
+          file,
+          LedgerBackup.create(current, createdAt: now),
+        );
+      } on FileSystemException {
+        throw const BrokerImportException('Could not back up the ledger.');
+      }
+    }
+    await _replaceRemoteState(
+      validated,
+      collectionName: 'broker-import',
+      recordId: ledgerSha256(validated),
+    );
+    return imported.result;
+  });
+
+  static BrokerImportException _brokerValidationError(
+    List<TransactionRecord> transactions,
+    String? id,
+    String message,
+  ) {
+    for (final transaction in transactions) {
+      if (transaction.id == id) {
+        final detail = message.replaceFirst('Transaction $id ', '');
+        return BrokerImportException.transaction(
+          transaction.date,
+          transaction.asset.ticker,
+          detail,
+        );
+      }
+    }
+    return BrokerImportException(message);
+  }
+
+  @override
   Future<void> saveEntry(TradeJournalEntry entry) {
     return _serializeOperation(() async {
       final candidate = _cache.buildLedgerWithEntry(entry);
@@ -455,6 +584,14 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
     try {
       final remote = await _client.fetchState();
       if (remote == null || remote.revision <= expectedRevision) return false;
+      if (collectionName == 'broker-import') {
+        if (ledgerSha256(candidate) !=
+            ledgerSha256(LedgerCodec.decode(remote.ledger))) {
+          return false;
+        }
+        await _applyRemoteState(remote, minimumRevision: expectedRevision + 1);
+        return true;
+      }
       final expectedRecord = _recordById(candidate, collectionName, recordId);
       final remoteLedger = collectionName == 'notes'
           ? LedgerCodec.decode(remote.ledger)

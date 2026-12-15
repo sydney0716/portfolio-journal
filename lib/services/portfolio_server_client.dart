@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../models/asset.dart';
 import '../models/market_map.dart';
+import 'broker_import.dart';
 
 class PortfolioServerState {
   const PortfolioServerState({
@@ -409,6 +410,10 @@ abstract class PortfolioServerMarketDataApi {
   });
 }
 
+abstract class PortfolioServerBrokerApi {
+  Future<BrokerHistory> fetchTossRecords();
+}
+
 class PortfolioServerException implements Exception {
   const PortfolioServerException(this.message, {this.statusCode});
 
@@ -438,7 +443,10 @@ class PortfolioServerConflictException extends PortfolioServerException {
 }
 
 class HttpPortfolioServerClient
-    implements PortfolioServerApi, PortfolioServerMarketDataApi {
+    implements
+        PortfolioServerApi,
+        PortfolioServerMarketDataApi,
+        PortfolioServerBrokerApi {
   factory HttpPortfolioServerClient({
     required Uri baseUrl,
     required String bearerToken,
@@ -511,6 +519,46 @@ class HttpPortfolioServerClient
     }
     final body = await _decodeSuccess<Map<String, dynamic>>(response);
     return PortfolioServerState.fromJson(body);
+  }
+
+  @override
+  Future<BrokerHistory> fetchTossRecords() async {
+    final response = await _request(
+      'POST',
+      uri: _endpointUri('/v1/brokers/records'),
+      body: const {
+        'brokers': ['toss'],
+      },
+      requestTimeout: marketDataTimeout,
+    );
+    final body = await _decodeSuccess<List<dynamic>>(response);
+    if (body.length == 1 && body.single is Map<String, dynamic>) {
+      final result = _jsonMap(body.single);
+      if (result['broker'] == 'toss') {
+        if (result['error'] == 'unavailable') {
+          throw const PortfolioServerException('Toss history is unavailable.');
+        }
+        final records = result['records'];
+        final unsettled = result['skippedUnsettled'];
+        final cancellations = result['skippedCancellation'];
+        if (result['error'] == null &&
+            records is List &&
+            records.every((item) => item is Map<String, dynamic>) &&
+            unsettled is int &&
+            unsettled >= 0 &&
+            cancellations is int &&
+            cancellations >= 0) {
+          return (
+            records: records.cast<Map<String, dynamic>>(),
+            skipped: {
+              BrokerSkipReason.unsettled: unsettled,
+              BrokerSkipReason.cancellation: cancellations,
+            },
+          );
+        }
+      }
+    }
+    throw const FormatException('Invalid broker history response.');
   }
 
   @override

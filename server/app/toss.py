@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import math
 import re
 import time
@@ -21,11 +22,24 @@ _LIMITS = {
     "MARKET_INDICATOR_PRICE": 10,
     "MARKET_INDICATOR_CHART": 5,
     "MARKET_INFO": 3,
+    "ACCOUNT": 1,
+    "ASSET": 5,
+    "TRANSACTION": 5,
 }
 _BATCH_SIZE = 200
 _REFRESH_MARGIN = 300
 _sector_id_pattern = re.compile(r"[A-Za-z0-9_-]{1,40}")
 _bearer_pattern = re.compile(r"[A-Za-z0-9._~+/-]+=*")
+
+
+class _TossRequestLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        # urllib3 includes the full query string in its debug request logs.
+        return not getattr(_request_logging, "private", False)
+
+
+_request_logging = local()
+logging.getLogger("urllib3.connectionpool").addFilter(_TossRequestLogFilter())
 
 
 class TossUnavailable(RuntimeError):
@@ -155,10 +169,44 @@ class TossClient:
     def stocks(self, symbols: Iterable[str]) -> dict[str, str]:
         return {
             symbol: market
-            for row in self._price_rows("/api/v1/stocks", "STOCK", symbols)
+            for row in self.stock_details(symbols)
             if (symbol := _text(row.get("symbol")))
             and (market := _text(row.get("market")))
         }
+
+    def stock_details(self, symbols: Iterable[str]) -> Iterator[dict[str, Any]]:
+        return self._price_rows("/api/v1/stocks", "STOCK", symbols)
+
+    def accounts(self) -> list[dict[str, Any]]:
+        return _account_rows(self._get("/api/v1/accounts", "ACCOUNT"))
+
+    def transactions(self, account_seq: int) -> Iterator[dict[str, Any]]:
+        params: dict[str, str | int] = {"limit": 100}
+        seen_cursors: set[str] = set()
+        while True:
+            page = _object(
+                self._get("/api/v1/transactions", "TRANSACTION", params, account_seq)
+            )
+            yield from _account_rows(page.get("transactions"))
+            cursor = page.get("nextCursor")
+            has_next = page.get("hasNext")
+            if has_next is False and cursor is None:
+                return
+            if (
+                has_next is not True
+                or not isinstance(cursor, str)
+                or not cursor
+                or cursor in seen_cursors
+            ):
+                raise TossUnavailable("malformed-body")
+            seen_cursors.add(cursor)
+            params["cursor"] = cursor
+
+    def holdings(self, account_seq: int) -> list[dict[str, Any]]:
+        result = _object(
+            self._get("/api/v1/holdings", "ASSET", account_seq=account_seq)
+        )
+        return _account_rows(result.get("items"))
 
     def _price_rows(
         self, path: str, group: str, symbols: Iterable[str]
@@ -289,19 +337,21 @@ class TossClient:
             return token
 
     def _get(
-        self, path: str, group: str, params: dict[str, str | int] | None = None
+        self,
+        path: str,
+        group: str,
+        params: dict[str, str | int] | None = None,
+        account_seq: int | None = None,
     ) -> Any:
         refreshed = False
         rate_retries = 0
         while True:
             token = self._token()
             self._state.pacers[group].wait()
-            response = self._send(
-                "GET",
-                path,
-                params=params,
-                headers={"Authorization": f"Bearer {token.value}"},
-            )
+            headers = {"Authorization": f"Bearer {token.value}"}
+            if account_seq is not None:
+                headers["X-Tossinvest-Account"] = str(account_seq)
+            response = self._send("GET", path, params=params, headers=headers)
             if response.status_code == 401:
                 with self._state.token_lock:
                     # Another thread may already have replaced this exact token.
@@ -324,12 +374,16 @@ class TossClient:
                 # Keep netrc credentials from overriding the explicit bearer token.
                 session.trust_env = False
                 self._sessions.http = session
+        previous = getattr(_request_logging, "private", False)
+        _request_logging.private = True
         try:
             return session.request(
                 method, _BASE_URL + path, timeout=10, allow_redirects=False, **kwargs
             )
         except requests.RequestException:
             pass
+        finally:
+            _request_logging.private = previous
         # Don't attach transport exceptions that can store the full request.
         raise TossUnavailable("network")
 
@@ -388,6 +442,12 @@ def _records(value: Any) -> Iterator[dict[str, Any]]:
     if not isinstance(value, list):
         raise TossUnavailable("malformed-body")
     return (row for row in value if isinstance(row, dict))
+
+
+def _account_rows(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise TossUnavailable("malformed-body")
+    return [_object(row) for row in value]
 
 
 def _text(value: Any) -> str | None:

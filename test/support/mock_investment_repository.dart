@@ -1,7 +1,13 @@
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
+import 'package:portfolio_journal/services/broker_import.dart';
 
 class MockInvestmentRepository extends InvestmentRepository {
+  @override
+  Future<BrokerSyncResult?> syncBrokers({
+    required Future<bool> Function(int transactionCount) confirmReplacement,
+  }) async => throw const BrokerImportException('Broker sync is unavailable.');
+
   MockInvestmentRepository.seeded({
     this._marketIndicators = const [],
     this._marketMaps = const {},

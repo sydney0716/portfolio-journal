@@ -79,135 +79,142 @@ class PortfolioAccounting {
       });
 
     for (final transaction in orderedTransactions) {
-      _validateTransaction(transaction);
-      final transactionCurrency = transaction.asset.currency.toUpperCase();
-      switch (transaction.type) {
-        case TransactionType.buy:
-          _addCash(
-            cashByCurrency,
-            transactionCurrency,
-            _Decimal.fromDouble(transaction.cashImpact),
-          );
-          if (!protectedLatestTickers.contains(transaction.asset.ticker)) {
-            latestByTicker[transaction.asset.ticker] = transaction.price;
-          }
-          final quantity = _Decimal.fromDouble(transaction.quantity);
-          final grossCost = quantity.times(
-            _Decimal.fromDouble(transaction.price),
-          );
-          openLots.add(
-            _MutableLot(
-              lotId: 'lot:${transaction.id}',
-              asset: transaction.asset,
-              acquiredAt: transaction.date,
-              quantityRemaining: quantity,
-              costBasisRemaining:
-                  grossCost +
-                  _Decimal.fromDouble(transaction.fees) +
-                  _Decimal.fromDouble(transaction.tax),
-            ),
-          );
-        case TransactionType.sell:
-          final quantitySold = _Decimal.fromDouble(transaction.quantity);
-          final lots =
-              openLots
-                  .where(
-                    (lot) =>
-                        lot.asset.ticker == transaction.asset.ticker &&
-                        lot.quantityRemaining > _Decimal.zero,
-                  )
-                  .toList()
-                ..sort((a, b) {
-                  final acquiredComparison = a.acquiredAt.compareTo(
-                    b.acquiredAt,
-                  );
-                  if (acquiredComparison != 0) return acquiredComparison;
-                  return a.lotId.compareTo(b.lotId);
-                });
-
-          final available = lots.fold<_Decimal>(
-            _Decimal.zero,
-            (sum, lot) => sum + lot.quantityRemaining,
-          );
-          if (available < quantitySold) {
-            throw PortfolioAccountingException(
-              'Transaction ${transaction.id} sells more '
-              '${transaction.asset.ticker} than the available long quantity.',
-            );
-          }
-
-          _addCash(
-            cashByCurrency,
-            transactionCurrency,
-            _Decimal.fromDouble(transaction.cashImpact),
-          );
-          if (!protectedLatestTickers.contains(transaction.asset.ticker)) {
-            latestByTicker[transaction.asset.ticker] = transaction.price;
-          }
-
-          final netProceeds =
-              quantitySold.times(_Decimal.fromDouble(transaction.price)) -
-              _Decimal.fromDouble(transaction.fees) -
-              _Decimal.fromDouble(transaction.tax);
-          var remainingToSell = quantitySold;
-          for (final lot in lots) {
-            if (remainingToSell <= _Decimal.zero) break;
-            final matchedQuantity = lot.quantityRemaining < remainingToSell
-                ? lot.quantityRemaining
-                : remainingToSell;
-            final matchedBasis = lot.consume(matchedQuantity);
-            final matchedProceeds = netProceeds.proportional(
-              numerator: matchedQuantity,
-              denominator: quantitySold,
-            );
-            realizedEvents.add(
-              RealizedPnLEvent(
-                transactionId: transaction.id,
-                lotId: lot.lotId,
-                asset: transaction.asset,
-                soldAt: transaction.date,
-                quantity: matchedQuantity.toDouble(),
-                proceeds: matchedProceeds.toDouble(),
-                costBasis: matchedBasis.toDouble(),
-                realizedGainLoss: (matchedProceeds - matchedBasis).toDouble(),
-              ),
-            );
-            remainingToSell -= matchedQuantity;
-          }
-        case TransactionType.dividend:
-        case TransactionType.deposit:
-        case TransactionType.interest:
-        case TransactionType.withdrawal:
-        case TransactionType.fee:
-        case TransactionType.tax:
-          _addCash(
-            cashByCurrency,
-            transactionCurrency,
-            _Decimal.fromDouble(transaction.cashImpact),
-          );
-        case TransactionType.exchange:
-          // Deposit the target currency
-          _addCash(
-            cashByCurrency,
-            transactionCurrency,
-            _Decimal.fromDouble(transaction.quantity),
-          );
-          // Withdraw the source currency + fees
-          if (transaction.linkedAsset != null) {
-            final sourceCurrency = transaction.linkedAsset!.currency
-                .toUpperCase();
-            final sourceDeduction =
-                _Decimal.fromDouble(
-                  transaction.quantity,
-                ).times(_Decimal.fromDouble(transaction.price)) +
-                _Decimal.fromDouble(transaction.fees) +
-                _Decimal.fromDouble(transaction.tax);
+      try {
+        _validateTransaction(transaction);
+        final transactionCurrency = transaction.asset.currency.toUpperCase();
+        switch (transaction.type) {
+          case TransactionType.buy:
             _addCash(
               cashByCurrency,
-              sourceCurrency,
-              _Decimal.zero - sourceDeduction,
+              transactionCurrency,
+              _Decimal.fromDouble(transaction.cashImpact),
             );
-          }
+            if (!protectedLatestTickers.contains(transaction.asset.ticker)) {
+              latestByTicker[transaction.asset.ticker] = transaction.price;
+            }
+            final quantity = _Decimal.fromDouble(transaction.quantity);
+            final grossCost = quantity.times(
+              _Decimal.fromDouble(transaction.price),
+            );
+            openLots.add(
+              _MutableLot(
+                lotId: 'lot:${transaction.id}',
+                asset: transaction.asset,
+                acquiredAt: transaction.date,
+                quantityRemaining: quantity,
+                costBasisRemaining:
+                    grossCost +
+                    _Decimal.fromDouble(transaction.fees) +
+                    _Decimal.fromDouble(transaction.tax),
+              ),
+            );
+          case TransactionType.sell:
+            final quantitySold = _Decimal.fromDouble(transaction.quantity);
+            final lots =
+                openLots
+                    .where(
+                      (lot) =>
+                          lot.asset.ticker == transaction.asset.ticker &&
+                          lot.quantityRemaining > _Decimal.zero,
+                    )
+                    .toList()
+                  ..sort((a, b) {
+                    final acquiredComparison = a.acquiredAt.compareTo(
+                      b.acquiredAt,
+                    );
+                    if (acquiredComparison != 0) return acquiredComparison;
+                    return a.lotId.compareTo(b.lotId);
+                  });
+
+            final available = lots.fold<_Decimal>(
+              _Decimal.zero,
+              (sum, lot) => sum + lot.quantityRemaining,
+            );
+            if (available < quantitySold) {
+              throw PortfolioAccountingException(
+                'Transaction ${transaction.id} sells more '
+                '${transaction.asset.ticker} than the available long quantity.',
+              );
+            }
+
+            _addCash(
+              cashByCurrency,
+              transactionCurrency,
+              _Decimal.fromDouble(transaction.cashImpact),
+            );
+            if (!protectedLatestTickers.contains(transaction.asset.ticker)) {
+              latestByTicker[transaction.asset.ticker] = transaction.price;
+            }
+
+            final netProceeds =
+                quantitySold.times(_Decimal.fromDouble(transaction.price)) -
+                _Decimal.fromDouble(transaction.fees) -
+                _Decimal.fromDouble(transaction.tax);
+            var remainingToSell = quantitySold;
+            for (final lot in lots) {
+              if (remainingToSell <= _Decimal.zero) break;
+              final matchedQuantity = lot.quantityRemaining < remainingToSell
+                  ? lot.quantityRemaining
+                  : remainingToSell;
+              final matchedBasis = lot.consume(matchedQuantity);
+              final matchedProceeds = netProceeds.proportional(
+                numerator: matchedQuantity,
+                denominator: quantitySold,
+              );
+              realizedEvents.add(
+                RealizedPnLEvent(
+                  transactionId: transaction.id,
+                  lotId: lot.lotId,
+                  asset: transaction.asset,
+                  soldAt: transaction.date,
+                  quantity: matchedQuantity.toDouble(),
+                  proceeds: matchedProceeds.toDouble(),
+                  costBasis: matchedBasis.toDouble(),
+                  realizedGainLoss: (matchedProceeds - matchedBasis).toDouble(),
+                ),
+              );
+              remainingToSell -= matchedQuantity;
+            }
+          case TransactionType.dividend:
+          case TransactionType.deposit:
+          case TransactionType.interest:
+          case TransactionType.withdrawal:
+          case TransactionType.fee:
+          case TransactionType.tax:
+            _addCash(
+              cashByCurrency,
+              transactionCurrency,
+              _Decimal.fromDouble(transaction.cashImpact),
+            );
+          case TransactionType.exchange:
+            // Deposit the target currency
+            _addCash(
+              cashByCurrency,
+              transactionCurrency,
+              _Decimal.fromDouble(transaction.quantity),
+            );
+            // Withdraw the source currency + fees
+            if (transaction.linkedAsset != null) {
+              final sourceCurrency = transaction.linkedAsset!.currency
+                  .toUpperCase();
+              final sourceDeduction =
+                  _Decimal.fromDouble(
+                    transaction.quantity,
+                  ).times(_Decimal.fromDouble(transaction.price)) +
+                  _Decimal.fromDouble(transaction.fees) +
+                  _Decimal.fromDouble(transaction.tax);
+              _addCash(
+                cashByCurrency,
+                sourceCurrency,
+                _Decimal.zero - sourceDeduction,
+              );
+            }
+        }
+      } on PortfolioAccountingException catch (error) {
+        throw PortfolioAccountingException(
+          error.message,
+          transactionId: transaction.id,
+        );
       }
     }
 
@@ -421,9 +428,10 @@ class RealizedPnLEvent {
 }
 
 class PortfolioAccountingException implements Exception {
-  const PortfolioAccountingException(this.message);
+  const PortfolioAccountingException(this.message, {this.transactionId});
 
   final String message;
+  final String? transactionId;
 
   @override
   String toString() => message;

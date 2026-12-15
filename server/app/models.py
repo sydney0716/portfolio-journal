@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    FiniteFloat,
     field_validator,
     model_serializer,
     model_validator,
@@ -31,6 +32,51 @@ TransactionTypeName = Literal[
     "interest",
     "exchange",
 ]
+
+
+class BrokerRecordsRequest(BaseModel):
+    brokers: set[Literal["toss"]] = Field(min_length=1)
+
+
+class BrokerRecord(BaseModel):
+    type: str = Field(min_length=1)
+    marketCountry: str | None
+    currency: str = Field(min_length=1)
+    symbol: str | None
+    name: str | None
+    assetClass: str | None
+    securityType: str | None
+    quantity: FiniteFloat | None
+    price: FiniteFloat | None
+    amount: FiniteFloat | None
+    commission: FiniteFloat | None
+    tax: FiniteFloat | None
+    netAmount: FiniteFloat | None
+    exchangeRate: FiniteFloat | None
+    settlementDate: date | None
+    transactionTime: str | None
+
+
+class BrokerHolding(BaseModel):
+    symbol: str
+    name: str
+    marketCountry: str
+    currency: str
+    quantity: FiniteFloat
+
+
+class BrokerRecords(BaseModel):
+    broker: Literal["toss"] = "toss"
+    records: list[BrokerRecord]
+    holdings: list[BrokerHolding]
+    fetchedAt: datetime
+    skippedUnsettled: int
+    skippedCancellation: int
+
+
+class BrokerRecordsUnavailable(BaseModel):
+    broker: Literal["toss"] = "toss"
+    error: Literal["unavailable"] = "unavailable"
 
 
 def _reject_non_finite(value: Any) -> None:

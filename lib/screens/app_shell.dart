@@ -224,6 +224,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         refreshPreferences: _refreshPreferences,
         onRefreshPreferencesChanged: _updateRefreshPreferences,
         onRefreshAttempted: _recordManualRefreshAttempt,
+        onBrokerSynced: () => setState(() => _marketDataRevision += 1),
       ),
     ),
   ];

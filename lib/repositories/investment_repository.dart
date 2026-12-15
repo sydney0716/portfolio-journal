@@ -1,4 +1,5 @@
 import '../models/models.dart';
+import '../services/broker_import.dart';
 
 class RepositoryStorageStatus {
   const RepositoryStorageStatus({
@@ -53,6 +54,9 @@ abstract class InvestmentRepository {
   Future<PortfolioSnapshot> getSnapshot();
   Future<PortfolioSnapshot> refresh();
   Future<bool> reconnect() async => false;
+  Future<BrokerSyncResult?> syncBrokers({
+    required Future<bool> Function(int transactionCount) confirmReplacement,
+  });
   Future<PortfolioSnapshot> refreshMarketData({
     Set<MarketDataCategory> categories = allMarketDataCategories,
   }) => refresh();

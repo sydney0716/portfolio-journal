@@ -13,6 +13,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from .brokers import fetch_toss_records
 from .config import Settings
 from .history import MarketHistoryService, MarketPreviousCloses
 from .history_archive import HistoryArchiveWorker
@@ -23,6 +24,9 @@ from .market_data import (
 )
 from .market_map import MarketMapService
 from .models import (
+    BrokerRecords,
+    BrokerRecordsRequest,
+    BrokerRecordsUnavailable,
     MarketDataHistoryRequest,
     MarketDataHistoryResponse,
     MarketDataSnapshotRequest,
@@ -159,6 +163,16 @@ def create_app(
     def health() -> dict[str, str]:
         resolved_store.healthcheck()
         return {"status": "ok"}
+
+    @app.post("/v1/brokers/records", dependencies=[Depends(authorize)])
+    def broker_records(
+        request: BrokerRecordsRequest,
+    ) -> list[BrokerRecords | BrokerRecordsUnavailable]:
+        return [
+            fetch_toss_records(toss_client)
+            for broker in request.brokers
+            if broker == "toss"
+        ]
 
     @app.get(
         "/v1/portfolio",

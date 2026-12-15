@@ -4,6 +4,12 @@ import '../models/note.dart';
 import '../models/transaction_record.dart';
 import '../models/utc_timestamp.dart';
 
+class LedgerTransactionFormatException extends FormatException {
+  const LedgerTransactionFormatException(super.message, this.transactionId);
+
+  final String? transactionId;
+}
+
 /// Strict, lossless boundary for the canonical ledger shared with the server.
 class LedgerCodec {
   const LedgerCodec._();
@@ -77,67 +83,77 @@ class LedgerCodec {
     final byId = <String, Map<String, dynamic>>{};
     for (final value in _list(input['transactions'], 'transactions')) {
       final row = _map(value, 'transaction');
-      const required = {
-        'id',
-        'asset',
-        'type',
-        'date',
-        'quantity',
-        'price',
-        'fees',
-        'tax',
-        'memo',
-      };
-      _fields(row, {...required, 'linkedAsset'}, required, 'transaction');
-      final id = _text(row['id'], 'transaction ID', 200, identity: true);
-      if (byId.containsKey(id)) {
-        throw const FormatException('Transaction IDs must be unique.');
-      }
-      final type = row['type'];
-      if (type is! String ||
-          !TransactionType.values.any((t) => t.name == type)) {
-        throw const FormatException('Unsupported transaction type.');
-      }
-      final asset = nested(row['asset']);
-      final quantity = _number(row['quantity'], 'quantity', positive: true);
-      final price = _number(row['price'], 'price', positive: true);
-      final fees = _number(row['fees'], 'fees', nonNegative: true);
-      final tax = _number(row['tax'], 'tax', nonNegative: true);
-      if (!{'buy', 'sell', 'dividend', 'exchange'}.contains(type) &&
-          (fees != 0 || tax != 0)) {
-        throw const FormatException(
-          'Cash-only records cannot include linked fees/tax.',
+      try {
+        const required = {
+          'id',
+          'asset',
+          'type',
+          'date',
+          'quantity',
+          'price',
+          'fees',
+          'tax',
+          'memo',
+        };
+        _fields(row, {...required, 'linkedAsset'}, required, 'transaction');
+        final id = _text(row['id'], 'transaction ID', 200, identity: true);
+        if (byId.containsKey(id)) {
+          throw const FormatException('Transaction IDs must be unique.');
+        }
+        final type = row['type'];
+        if (type is! String ||
+            !TransactionType.values.any((t) => t.name == type)) {
+          throw const FormatException('Unsupported transaction type.');
+        }
+        final asset = nested(row['asset']);
+        final quantity = _number(row['quantity'], 'quantity', positive: true);
+        final price = _number(row['price'], 'price', positive: true);
+        final fees = _number(row['fees'], 'fees', nonNegative: true);
+        final tax = _number(row['tax'], 'tax', nonNegative: true);
+        if (!{'buy', 'sell', 'dividend', 'exchange'}.contains(type) &&
+            (fees != 0 || tax != 0)) {
+          throw const FormatException(
+            'Cash-only records cannot include linked fees/tax.',
+          );
+        }
+        final linked = row['linkedAsset'] == null
+            ? null
+            : nested(row['linkedAsset']);
+        if (type != 'exchange' && linked != null) {
+          throw const FormatException(
+            'Only exchanges may link a source asset.',
+          );
+        }
+        if (type == 'exchange' &&
+            (asset['type'] != 'cash' ||
+                linked == null ||
+                linked['type'] != 'cash' ||
+                linked['currency'] == asset['currency'])) {
+          throw const FormatException(
+            'Exchange requires two different cash currencies.',
+          );
+        }
+        final transaction = <String, dynamic>{
+          'id': id,
+          'asset': asset,
+          'type': type,
+          'date': _date(row['date'], 'transaction date'),
+          'quantity': quantity,
+          'price': price,
+          'fees': fees,
+          'tax': tax,
+          'memo': _text(row['memo'], 'memo', 10000),
+          'linkedAsset': ?linked,
+        };
+        transactions.add(transaction);
+        byId[id] = transaction;
+      } on FormatException catch (error) {
+        final id = row['id'];
+        throw LedgerTransactionFormatException(
+          error.message,
+          id is String ? id : null,
         );
       }
-      final linked = row['linkedAsset'] == null
-          ? null
-          : nested(row['linkedAsset']);
-      if (type != 'exchange' && linked != null) {
-        throw const FormatException('Only exchanges may link a source asset.');
-      }
-      if (type == 'exchange' &&
-          (asset['type'] != 'cash' ||
-              linked == null ||
-              linked['type'] != 'cash' ||
-              linked['currency'] == asset['currency'])) {
-        throw const FormatException(
-          'Exchange requires two different cash currencies.',
-        );
-      }
-      final transaction = <String, dynamic>{
-        'id': id,
-        'asset': asset,
-        'type': type,
-        'date': _date(row['date'], 'transaction date'),
-        'quantity': quantity,
-        'price': price,
-        'fees': fees,
-        'tax': tax,
-        'memo': _text(row['memo'], 'memo', 10000),
-        'linkedAsset': ?linked,
-      };
-      transactions.add(transaction);
-      byId[id] = transaction;
     }
     final journals = <Map<String, dynamic>>[];
     final journalIds = <String>{};

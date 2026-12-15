@@ -6,6 +6,7 @@ import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/ledger_backup.dart';
 import 'package:portfolio_journal/repositories/local_json_investment_repository.dart';
 import 'package:portfolio_journal/repositories/server_backed_investment_repository.dart';
+import 'package:portfolio_journal/services/broker_import.dart';
 import 'package:portfolio_journal/services/market_data_service.dart';
 import 'package:portfolio_journal/services/portfolio_server_client.dart';
 
@@ -35,6 +36,214 @@ void main() {
     if (await directory.exists()) {
       await directory.delete(recursive: true);
     }
+  });
+
+  group('broker sync', () {
+    late _BrokerApi api;
+    late ServerBackedInvestmentRepository repository;
+    late Directory backups;
+
+    setUp(() async {
+      final ledger = {
+        ...initialLedger,
+        'cashBalances': {'KRW': 1000.0, 'USD': 250.0},
+        'journalEntries': [_journal(memo: 'Keep this entry').toJson()],
+        'assetProfiles': [
+          AssetProfile.create(
+            assetTicker: 'PORT',
+            nameOverride: 'My portfolio asset',
+            sectorOverride: null,
+            memo: 'Keep this profile',
+            now: DateTime.utc(2025),
+          ).toJson(),
+        ],
+        'notes': [
+          Note(
+            id: 'keep-note',
+            asset: _asset,
+            date: DateTime.utc(2025),
+            title: 'Keep this note',
+            body: '',
+            tags: [],
+          ).toJson(),
+        ],
+      };
+      api = _BrokerApi(ledger);
+      backups = Directory('${directory.path}/backups');
+      repository = await ServerBackedInvestmentRepository.open(
+        client: api,
+        cacheFile: cacheFile,
+        metadataFile: metadataFile,
+        marketDataService: _NoMarketDataService(),
+      );
+      addTearDown(repository.close);
+    });
+
+    test(
+      'cancellation prompts once and writes neither ledger nor backup',
+      () async {
+        final prompts = <int>[];
+        final original = api.state!.ledger;
+        expect(
+          await repository.syncBrokers(
+            confirmReplacement: (count) async {
+              prompts.add(count);
+              return false;
+            },
+          ),
+          isNull,
+        );
+        expect(prompts, [1]);
+        expect(await backups.exists(), isFalse);
+        expect(api.expectedRevisions, isEmpty);
+        expect(api.state!.ledger, original);
+      },
+    );
+
+    test(
+      'first backup precedes the write and repeat sync preserves manual records',
+      () async {
+        final original = api.state!.ledger;
+        final prompts = <int>[];
+        api.beforeReplace = () async {
+          final backup = await backups.list().single;
+          expect(
+            LedgerBackup.decode(
+              jsonDecode(await (backup as File).readAsString())
+                  as Map<String, dynamic>,
+            ),
+            original,
+          );
+        };
+
+        final first = await repository.syncBrokers(
+          confirmReplacement: (count) async {
+            prompts.add(count);
+            return true;
+          },
+        );
+        expect(prompts, [1]);
+        expect(first!.imported, 1);
+        expect(first.skippedCount, 2);
+        final importedId = (await repository.getTransactions()).single.id;
+        expect(importedId, startsWith('toss:'));
+        final entry = (await repository.getEntries()).single;
+        expect(entry.transactionId, isNull);
+        expect(entry.memo, 'Keep this entry');
+        for (final key in ['assetProfiles', 'notes', 'cashBalances']) {
+          expect(api.state!.ledger[key], original[key]);
+        }
+        expect(
+          api.state!.ledger['assets'],
+          containsAll(original['assets'] as List),
+        );
+        await repository.addTransaction(_buy(id: 'manual-buy'));
+        api.commitThenTransportError = true;
+        final second = await repository.syncBrokers(
+          confirmReplacement: (_) async {
+            fail('Later sync must not prompt.');
+          },
+        );
+        expect(second!.imported, 1);
+        expect((await repository.getTransactions()).map((tx) => tx.id), [
+          importedId,
+          'manual-buy',
+        ]);
+        final saved = api.state!.ledger['transactions'] as List;
+        expect(saved.map((row) => row['id']), ['manual-buy', importedId]);
+        expect(api.expectedRevisions, [1, 2, 3]);
+        expect(await backups.list().length, 1);
+        final reopened = await ServerBackedInvestmentRepository.open(
+          client: api,
+          cacheFile: cacheFile,
+          metadataFile: metadataFile,
+          marketDataService: _NoMarketDataService(),
+        );
+        addTearDown(reopened.close);
+        expect((await reopened.getTransactions()).map((tx) => tx.id), [
+          importedId,
+          'manual-buy',
+        ]);
+        api.rows.single['price'] = 51;
+        await reopened.syncBrokers(
+          confirmReplacement: (_) async {
+            fail('Later sync must not prompt.');
+          },
+        );
+        final replaced = await reopened.getTransactions();
+        expect(replaced.first.id, isNot(importedId));
+        expect(replaced.first.price, 51);
+        expect(replaced.last.id, 'manual-buy');
+      },
+    );
+
+    test(
+      'invalid inventory reports date and ticker before prompting or writing',
+      () async {
+        api.rows.single['type'] = 'SELL';
+        final before = await cacheFile.readAsString();
+        await expectLater(
+          repository.syncBrokers(
+            confirmReplacement: (_) async =>
+                fail('Invalid history must not prompt.'),
+          ),
+          throwsA(
+            isA<BrokerImportException>().having(
+              (error) => error.message,
+              'message',
+              allOf(
+                contains('2026-08-15'),
+                contains('PORT'),
+                contains('available long quantity'),
+              ),
+            ),
+          ),
+        );
+        expect(await cacheFile.readAsString(), before);
+        expect(await backups.exists(), isFalse);
+        expect(api.expectedRevisions, isEmpty);
+      },
+    );
+
+    test('failed backup aborts the confirmed write', () async {
+      await File(
+        backups.path,
+      ).writeAsString('Blocks creation of backup directory');
+      await expectLater(
+        repository.syncBrokers(confirmReplacement: (_) async => true),
+        throwsA(
+          isA<BrokerImportException>().having(
+            (error) => error.message,
+            'message',
+            'Could not back up the ledger.',
+          ),
+        ),
+      );
+      expect(api.expectedRevisions, isEmpty);
+      expect((await repository.getTransactions()).single.id, 'remote-buy');
+    });
+
+    test(
+      'a concurrent edit wins and is never covered by stale confirmation',
+      () async {
+        await expectLater(
+          repository.syncBrokers(
+            confirmReplacement: (_) async {
+              await api.replaceState(
+                expectedRevision: 1,
+                ledger: api.state!.ledger,
+                idempotencyKey: 'another-device',
+              );
+              return true;
+            },
+          ),
+          throwsA(isA<PortfolioServerConflictException>()),
+        );
+        expect(api.state!.revision, 2);
+        expect((await repository.getTransactions()).single.id, 'remote-buy');
+        expect(await backups.list().length, 1);
+      },
+    );
   });
 
   test('hydrates a separate local cache from the server', () async {
@@ -764,6 +973,46 @@ class _FakePortfolioServerApi implements PortfolioServerApi {
       );
     }
     return state!;
+  }
+}
+
+class _BrokerApi extends _FakePortfolioServerApi
+    implements PortfolioServerBrokerApi {
+  _BrokerApi(super.ledger);
+
+  final rows = <Map<String, dynamic>>[
+    {
+      'type': 'BUY',
+      'marketCountry': 'US',
+      'currency': 'USD',
+      'symbol': 'PORT',
+      'name': 'Provider name',
+      'quantity': 2,
+      'price': 50,
+      'transactionTime': '2026-08-15T08:00:00',
+      'settlementDate': '2026-08-17',
+    },
+  ];
+  Future<void> Function()? beforeReplace;
+
+  @override
+  Future<BrokerHistory> fetchTossRecords() async =>
+      (records: rows, skipped: {BrokerSkipReason.unsettled: 2});
+
+  @override
+  Future<PortfolioServerState> replaceState({
+    required int expectedRevision,
+    required Map<String, dynamic> ledger,
+    required String idempotencyKey,
+  }) async {
+    final callback = beforeReplace;
+    beforeReplace = null;
+    await callback?.call();
+    return super.replaceState(
+      expectedRevision: expectedRevision,
+      ledger: ledger,
+      idempotencyKey: idempotencyKey,
+    );
   }
 }
 
