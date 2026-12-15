@@ -1,9 +1,23 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _DEFAULT_MARKET_INDEX_SYMBOLS = ("^GSPC", "^IXIC", "^KS11", "^KQ11")
+
+
+def toss_credentials_from_environment() -> tuple[str, str]:
+    return (
+        os.environ.get("TOSS_CLIENT_ID", "").strip(),
+        os.environ.get("TOSS_CLIENT_SECRET", "").strip(),
+    )
+
+
+def validate_toss_credentials(client_id: str, client_secret: str) -> None:
+    if client_id and not client_secret:
+        raise RuntimeError("TOSS_CLIENT_SECRET is required when TOSS_CLIENT_ID is set.")
+    if client_secret and not client_id:
+        raise RuntimeError("TOSS_CLIENT_ID is required when TOSS_CLIENT_SECRET is set.")
 
 
 @dataclass(frozen=True)
@@ -14,9 +28,16 @@ class Settings:
     portfolio_id: str
     market_data_provider: str = "yfinance"
     market_index_symbols: tuple[str, ...] = _DEFAULT_MARKET_INDEX_SYMBOLS
+    toss_client_id: str = field(default="", repr=False)
+    toss_client_secret: str = field(default="", repr=False)
+
+    @property
+    def toss_enabled(self) -> bool:
+        return bool(self.toss_client_id and self.toss_client_secret)
 
     @classmethod
     def from_environment(cls) -> Settings:
+        toss_client_id, toss_client_secret = toss_credentials_from_environment()
         raw_index_symbols = os.environ.get(
             "PORTFOLIO_MARKET_INDEX_SYMBOLS",
             ",".join(_DEFAULT_MARKET_INDEX_SYMBOLS),
@@ -37,11 +58,14 @@ class Settings:
                 for symbol in raw_index_symbols.split(",")
                 if symbol.strip()
             ),
+            toss_client_id=toss_client_id,
+            toss_client_secret=toss_client_secret,
         )
         settings.validate()
         return settings
 
     def validate(self) -> None:
+        validate_toss_credentials(self.toss_client_id, self.toss_client_secret)
         if not self.database_url:
             raise RuntimeError("DATABASE_URL is required.")
         if len(self.api_token) < 32:

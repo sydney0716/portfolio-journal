@@ -25,6 +25,8 @@ services:
       PORTFOLIO_ID: ${PORTFOLIO_ID:-primary}
       PORTFOLIO_MARKET_DATA_PROVIDER: ${PORTFOLIO_MARKET_DATA_PROVIDER:-yfinance}
       PORTFOLIO_MARKET_INDEX_SYMBOLS: ${PORTFOLIO_MARKET_INDEX_SYMBOLS:-^GSPC,^IXIC,^KS11,^KQ11}
+      TOSS_CLIENT_ID: ${TOSS_CLIENT_ID:-}
+      TOSS_CLIENT_SECRET: ${TOSS_CLIENT_SECRET:-}
     depends_on:
       database:
         condition: service_healthy

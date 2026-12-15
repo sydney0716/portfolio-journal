@@ -58,6 +58,20 @@ If you do not need price/chart lookup, set
 `PORTFOLIO_MARKET_DATA_PROVIDER=disabled` to turn it off. Use
 `PORTFOLIO_MARKET_INDEX_SYMBOLS` to customize indices.
 
+### Toss Securities connection check
+
+Set both `TOSS_CLIENT_ID` and `TOSS_CLIENT_SECRET` in the server environment
+(or Compose's `.env`). Register the server's outbound IP with Toss. The check
+reports token issuance, KOSPI/KOSDAQ, Samsung Electronics, Apple, and USD/KRW.
+A successful token check replaces the active token for that Toss client ID.
+
+```bash
+docker compose run --rm --no-deps api python -m app.toss_check
+```
+
+For a local check, run `python -m app.toss_check` from `server/` with the two
+environment variables set.
+
 ## Maintenance
 
 After updating the server code, back up the database, then apply pending SQL
