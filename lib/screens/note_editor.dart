@@ -48,18 +48,28 @@ class _NoteEditor extends StatefulWidget {
   State<_NoteEditor> createState() => _NoteEditorState();
 }
 
+typedef _CommandDraft = ({
+  String name,
+  Asset asset,
+  String text,
+  int start,
+  int end,
+});
+
 class _NoteEditorState extends State<_NoteEditor> {
   final _form = GlobalKey<FormState>();
+  final _indicatorOptions = GlobalKey<_IndicatorOptionsState>();
   late final _id =
       widget.note?.id ?? 'note-${DateTime.now().microsecondsSinceEpoch}';
   late Asset? _asset = widget.note?.asset;
   final _pickedAssets = <String, Asset>{};
   late bool _preview = widget.note != null;
   bool _pickingInline = false;
+  _CommandDraft? _pendingCommand;
   ({int start, String prefix})? _commandQuery;
   static final _commandPrefix = RegExp(r'^[a-zA-Z]*$');
   static final _whitespace = RegExp(r'\s');
-  Future<Map<String, double>>? _previewCloses;
+  Future<Map<String, List<AssetPriceCandle>>>? _previewCandles;
   late final _date = TextEditingController(
     text: formatDateInput(widget.note?.date ?? DateTime.now()),
   );
@@ -86,7 +96,7 @@ class _NoteEditorState extends State<_NoteEditor> {
   void initState() {
     super.initState();
     _body.addListener(_updateCommandQuery);
-    if (_preview && !_readOnly) _previewCloses = _loadPreviewCloses();
+    if (_preview && !_readOnly) _previewCandles = _loadPreviewCandles();
   }
 
   @override
@@ -163,10 +173,15 @@ class _NoteEditorState extends State<_NoteEditor> {
     final value = _body.value;
     final end = value.selection.baseOffset;
     final text = value.text;
+    final pending = _pendingCommand;
+    if (pending != null && pending.text != text) {
+      setState(() => _pendingCommand = null);
+    }
     ({int start, String prefix})? query;
     if (!_preview &&
         !_readOnly &&
         !_busy &&
+        _pendingCommand == null &&
         end > 0 &&
         value.selection.isCollapsed) {
       final start = text.lastIndexOf('/', end - 1);
@@ -181,40 +196,102 @@ class _NoteEditorState extends State<_NoteEditor> {
   }
 
   void _dismissCommands() {
-    if (_commandQuery != null) setState(() => _commandQuery = null);
+    if (_commandQuery == null && _pendingCommand == null) return;
+    setState(() {
+      _commandQuery = null;
+      _pendingCommand = null;
+    });
   }
 
   Future<void> _insertCommand(String name, int start) async {
     if (_pickingInline || _busy || _readOnly) return;
     final original = _body.value;
-    bool matchesDraft() =>
-        !_preview &&
-        !_busy &&
-        _body.text == original.text &&
-        _body.selection == original.selection;
     _dismissCommands();
     _pickingInline = true;
     try {
       final asset = await AssetPicker.show(context, widget.repository);
-      if (!mounted || asset == null || !matchesDraft()) return;
-      final candles = await _loadDailyCandles(asset);
-      if (!mounted || !matchesDraft()) return;
-      final token = NoteValueToken.freeze(name, asset.ticker, candles);
-      if (token == null || _readOnly) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Price unavailable')));
+      if (!mounted ||
+          asset == null ||
+          _preview ||
+          _busy ||
+          _body.text != original.text ||
+          _body.selection != original.selection) {
         return;
       }
-      _insertReference(
-        asset,
-        start,
-        original.selection.baseOffset,
-        token.toString(),
+      final draft = (
+        name: name,
+        asset: asset,
+        text: original.text,
+        start: start,
+        end: original.selection.baseOffset,
       );
+      final command = noteCommands[name]!;
+      if (command.isIndicator) {
+        setState(() => _pendingCommand = draft);
+      } else {
+        await _freezeCommand(draft, command.defaults);
+      }
     } finally {
       _pickingInline = false;
     }
+  }
+
+  Future<void> _acceptIndicator(NoteCommandOptions options) async {
+    final draft = _pendingCommand;
+    if (draft == null || _busy || _readOnly) return;
+    _dismissCommands();
+    _pickingInline = true;
+    try {
+      await _freezeCommand(draft, options);
+    } finally {
+      _pickingInline = false;
+    }
+  }
+
+  Future<void> _freezeCommand(
+    _CommandDraft draft,
+    NoteCommandOptions options,
+  ) async {
+    final command = noteCommands[draft.name]!;
+    final ranges = command.isIndicator
+        ? noteIndicatorHistoryWindows.keys
+        : const [MarketHistoryRange.oneMonth];
+    for (final range in ranges) {
+      final window = noteIndicatorHistoryWindows[range];
+      if (window != null &&
+          !command.hasEnoughCandles(window.inDays + 1, options)) {
+        continue;
+      }
+      final candles = await _loadDailyCandles(draft.asset, range);
+      if (!mounted ||
+          _busy ||
+          _preview ||
+          _body.text != draft.text ||
+          (!command.isIndicator &&
+              (!_body.selection.isCollapsed ||
+                  _body.selection.baseOffset != draft.end))) {
+        return;
+      }
+      if (_readOnly || candles == null) break;
+      if (!command.hasEnoughCandles(candles.length, options)) continue;
+      final token = NoteValueToken.freeze(
+        draft.name,
+        draft.asset.ticker,
+        candles,
+        options: options,
+      );
+      if (token == null) break;
+      _insertReference(draft.asset, draft.start, draft.end, token.toString());
+      return;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          command.isIndicator ? 'Indicator unavailable' : 'Price unavailable',
+        ),
+      ),
+    );
   }
 
   void _insertReference(Asset asset, int start, int end, String reference) {
@@ -225,41 +302,47 @@ class _NoteEditorState extends State<_NoteEditor> {
     );
   }
 
-  Future<List<AssetPriceCandle>> _loadDailyCandles(Asset asset) async {
-    if (_readOnly) return const [];
+  Future<List<AssetPriceCandle>?> _loadDailyCandles(
+    Asset asset,
+    MarketHistoryRange range,
+  ) async {
+    if (_readOnly) return null;
     try {
       final history = await widget.repository.fetchAssetPriceHistory(
         asset,
-        range: MarketHistoryRange.oneMonth,
+        range: range,
       );
-      return history.freshness.status.isProblem ? const [] : history.candles;
+      return history.freshness.status.isProblem ? null : history.candles;
     } catch (_) {
-      return const [];
+      return null;
     }
   }
 
-  Future<Map<String, double>> _loadPreviewCloses() async {
-    final assets = NoteMarkdown.livePriceAssets(_body.text, _previewAssets);
-    final closes = await Future.wait(
-      assets.map((asset) async {
-        final candles = await _loadDailyCandles(asset);
-        final close = candles.lastOrNull?.close;
-        return (asset.ticker.toUpperCase(), close);
+  Future<Map<String, List<AssetPriceCandle>>> _loadPreviewCandles() async {
+    final requests = NoteMarkdown.liveHistoryRequests(
+      _body.text,
+      _previewAssets,
+    );
+    final results = await Future.wait(
+      requests.map((request) async {
+        final candles = await _loadDailyCandles(request.asset, request.range);
+        return (request.asset.ticker.toUpperCase(), candles);
       }),
     );
     return {
-      for (final (ticker, close) in closes)
-        if (close != null && close.isFinite) ticker: close,
+      for (final (ticker, candles) in results)
+        if (candles != null && candles.isNotEmpty) ticker: candles,
     };
   }
 
   void _setPreview(bool preview) {
     if (preview == _preview) return;
-    final closes = preview && !_readOnly ? _loadPreviewCloses() : null;
+    final candles = preview && !_readOnly ? _loadPreviewCandles() : null;
     setState(() {
       _preview = preview;
-      _previewCloses = closes;
+      _previewCandles = candles;
       _commandQuery = null;
+      _pendingCommand = null;
     });
   }
 
@@ -317,6 +400,7 @@ class _NoteEditorState extends State<_NoteEditor> {
   @override
   Widget build(BuildContext context) {
     final editable = !_readOnly && !_busy;
+    final pending = editable && !_preview ? _pendingCommand : null;
     final query = editable && !_preview ? _commandQuery : null;
     final commands = query == null
         ? const <MapEntry<String, NoteCommand>>[]
@@ -427,14 +511,21 @@ class _NoteEditorState extends State<_NoteEditor> {
                   ),
               ],
             ),
+          if (pending != null)
+            _IndicatorOptions(
+              key: _indicatorOptions,
+              command: noteCommands[pending.name]!,
+              onAccept: _acceptIndicator,
+              onCancel: _dismissCommands,
+            ),
           if (_preview)
             FutureBuilder(
-              future: _previewCloses,
+              future: _previewCandles,
               builder: (context, snapshot) => NoteMarkdown(
                 body: _body.text,
                 assets: _previewAssets,
                 onAssetTap: _openAsset,
-                latestCloses: _readOnly ? const {} : snapshot.data ?? const {},
+                latestCandles: _readOnly ? const {} : snapshot.data ?? const {},
               ),
             ),
           TextFormField(
@@ -493,10 +584,121 @@ class _NoteEditorState extends State<_NoteEditor> {
     );
     return CallbackShortcuts(
       bindings: {
-        if (commands.isNotEmpty)
+        if (commands.isNotEmpty || pending != null)
           const SingleActivator(LogicalKeyboardKey.escape): _dismissCommands,
+        if (pending != null) ...{
+          const SingleActivator(LogicalKeyboardKey.enter):
+              _acceptIndicatorOptions,
+          const SingleActivator(LogicalKeyboardKey.numpadEnter):
+              _acceptIndicatorOptions,
+        },
       },
       child: editor,
+    );
+  }
+
+  void _acceptIndicatorOptions() => _indicatorOptions.currentState?._accept();
+}
+
+class _IndicatorOptions extends StatefulWidget {
+  const _IndicatorOptions({
+    super.key,
+    required this.command,
+    required this.onAccept,
+    required this.onCancel,
+  });
+
+  final NoteCommand command;
+  final ValueChanged<NoteCommandOptions> onAccept;
+  final VoidCallback onCancel;
+
+  @override
+  State<_IndicatorOptions> createState() => _IndicatorOptionsState();
+}
+
+class _IndicatorOptionsState extends State<_IndicatorOptions> {
+  final _form = GlobalKey<FormState>();
+  late int _period = widget.command.defaults.period!;
+  late double? _deviation = widget.command.defaults.deviation;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Scrollable.ensureVisible(context, alignment: 0.5);
+    });
+  }
+
+  void _accept() {
+    final form = _form.currentState!;
+    if (!form.validate()) return;
+    form.save();
+    widget.onAccept(NoteCommandOptions(period: _period, deviation: _deviation));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final command = widget.command;
+    const periodDecoration = InputDecoration(labelText: 'Period');
+    return Form(
+      key: _form,
+      child: Wrap(
+        spacing: AppTheme.space8,
+        runSpacing: AppTheme.space8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SizedBox(
+            width: 112,
+            child: command.periodChoices.isEmpty
+                ? TextFormField(
+                    decoration: periodDecoration,
+                    initialValue: _period.toString(),
+                    keyboardType: TextInputType.number,
+                    textInputAction: TextInputAction.done,
+                    onFieldSubmitted: (_) => _accept(),
+                    validator: (text) => (int.tryParse(text!.trim()) ?? 0) <= 0
+                        ? 'Enter a positive integer'
+                        : null,
+                    onSaved: (text) => _period = int.parse(text!.trim()),
+                  )
+                : DropdownButtonFormField<int>(
+                    decoration: periodDecoration,
+                    initialValue: _period,
+                    items: [
+                      for (final period in command.periodChoices)
+                        DropdownMenuItem(value: period, child: Text('$period')),
+                    ],
+                    onChanged: (period) => _period = period!,
+                  ),
+          ),
+          if (command.hasDeviation)
+            SizedBox(
+              width: 112,
+              child: TextFormField(
+                decoration: const InputDecoration(labelText: 'Deviations'),
+                initialValue: _deviation!.toString(),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _accept(),
+                validator: (text) {
+                  final number = double.tryParse(text!.trim());
+                  return number == null || !number.isFinite || number <= 0
+                      ? 'Enter a positive number'
+                      : null;
+                },
+                onSaved: (text) => _deviation = double.parse(text!.trim()),
+              ),
+            ),
+          FilledButton.tonal(onPressed: _accept, child: const Text('Insert')),
+          IconButton(
+            onPressed: widget.onCancel,
+            tooltip: 'Cancel indicator',
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
     );
   }
 }

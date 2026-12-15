@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/asset.dart';
+import 'package:portfolio_journal/models/asset_price_history.dart';
 import 'package:portfolio_journal/theme/app_theme.dart';
 import 'package:portfolio_journal/widgets/note_markdown.dart';
 
@@ -76,7 +77,10 @@ void main() {
               '{{price AAPL 125 2026-12-14}}',
           assets: const [_apple, _samsung],
           onAssetTap: (_) {},
-          latestCloses: closes,
+          latestCandles: {
+            for (final entry in closes.entries)
+              entry.key: _dailyCloses([entry.value]),
+          },
         ),
       ),
     );
@@ -122,6 +126,69 @@ void main() {
     expect(colors['-1.25%'], AppTheme.negative);
   });
 
+  testWidgets(
+    'formats indicator values in Preview and keeps summaries frozen',
+    (tester) async {
+      const body =
+          '{{ma AAPL 5 9.5 2026-12-14}} · {{bb AAPL 2 2.5 13 7 2026-12-14}}'
+          ' · {{rsi AAPL 2 50 2026-12-14}}';
+      expect(
+        NoteMarkdown.firstLine(body, [_apple]),
+        r'Apple Inc. MA5 $9.50 (26-12-14) · Apple Inc. BB2,2.5 $13.00 / $7.00 '
+        '(26-12-14) · Apple Inc. RSI2 50.00 (26-12-14)',
+      );
+      expect(
+        NoteMarkdown.firstLine('{{rsi AAPL 0 50 2026-12-14}}', [_apple]),
+        '{{rsi AAPL 0 50 2026-12-14}}',
+      );
+      expect(NoteMarkdown.referencedAssets(body, [_apple]), [_apple]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NoteMarkdown(
+              body: body.replaceAll(' · ', '\n\n'),
+              assets: const [_apple],
+              onAssetTap: (_) {},
+              latestCandles: {
+                'AAPL': _dailyCloses([8, 10, 10, 10, 12]),
+              },
+            ),
+          ),
+        ),
+      );
+      expect(
+        find.text(
+          r'Apple Inc. MA5 $9.50 (26-12-14) · now $10.00',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          r'Apple Inc. BB2,2.5 $13.00 / $7.00 (26-12-14) · now $13.50 / $8.50',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Apple Inc. RSI2 50.00 (26-12-14) · now 100.00',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      for (final rich in tester.widgetList<RichText>(find.byType(RichText))) {
+        rich.text.visitChildren((span) {
+          expect(
+            span.style?.color,
+            isNot(anyOf(AppTheme.positive, AppTheme.negative)),
+          );
+          return true;
+        });
+      }
+    },
+  );
+
   testWidgets('renders heading, list, code, and known and unknown links', (
     tester,
   ) async {
@@ -166,4 +233,18 @@ void main() {
     await tester.tapOnText(find.textRange.ofSubstring('Apple Inc.'));
     expect(opened, _apple);
   });
+}
+
+List<AssetPriceCandle> _dailyCloses(List<double> closes) {
+  final now = DateTime.now().toUtc();
+  return [
+    for (final (index, price) in closes.indexed)
+      AssetPriceCandle(
+        time: now.subtract(Duration(days: closes.length - index)),
+        open: price,
+        high: price,
+        low: price,
+        close: price,
+      ),
+  ];
 }

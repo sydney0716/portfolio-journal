@@ -8,6 +8,7 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/asset.dart';
+import '../models/asset_price_history.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../utils/note_tokens.dart';
@@ -18,13 +19,13 @@ class NoteMarkdown extends StatefulWidget {
     required this.body,
     required this.assets,
     required this.onAssetTap,
-    this.latestCloses = const {},
+    this.latestCandles = const {},
   });
 
   final String body;
   final Iterable<Asset> assets;
   final ValueChanged<Asset> onAssetTap;
-  final Map<String, double> latestCloses;
+  final Map<String, List<AssetPriceCandle>> latestCandles;
 
   static String firstLine(String body, Iterable<Asset> assets) {
     final line = const LineSplitter().convert(body).firstOrNull ?? '';
@@ -45,15 +46,29 @@ class NoteMarkdown extends StatefulWidget {
     }.values;
   }
 
-  static Iterable<Asset> livePriceAssets(String body, Iterable<Asset> assets) {
+  static Iterable<({Asset asset, MarketHistoryRange range})>
+  liveHistoryRequests(String body, Iterable<Asset> assets) {
     final syntax = _NoteSyntax(assets);
     _document(syntax).parse(body);
-    return {
-      for (final value in syntax.values.values)
-        if (value.asset case final Asset asset
-            when value.token.command == 'price')
-          value.ticker: asset,
-    }.values;
+    final requests = <String, ({Asset asset, MarketHistoryRange range})>{};
+    for (final value in syntax.values.values) {
+      final asset = value.asset;
+      final command = value.token.definition;
+      if (asset == null || !command.showsLive) continue;
+      if (command.isIndicator) {
+        // Share one response across all price and indicator tokens for this asset.
+        requests[value.ticker] = (
+          asset: asset,
+          range: MarketHistoryRange.oneYear,
+        );
+      } else {
+        requests.putIfAbsent(
+          value.ticker,
+          () => (asset: asset, range: MarketHistoryRange.oneMonth),
+        );
+      }
+    }
+    return requests.values;
   }
 
   @override
@@ -76,11 +91,13 @@ class _NoteMarkdownState extends State<NoteMarkdown> {
   Widget build(BuildContext context) {
     return MarkdownBody(
       // MarkdownBody caches the rendered document when only builders change.
-      key: ValueKey((_syntax, widget.latestCloses)),
+      key: ValueKey((_syntax, widget.latestCandles)),
       data: widget.body,
       extensionSet: md.ExtensionSet.gitHubFlavored,
       inlineSyntaxes: [_syntax],
-      builders: {'note-value': _NoteValueBuilder(_syntax, widget.latestCloses)},
+      builders: {
+        'note-value': _NoteValueBuilder(_syntax, widget.latestCandles),
+      },
       imageBuilder: (_, _, alt) => Text(alt ?? ''),
       onTapLink: (text, href, title) async {
         final asset = _syntax.links[href];
@@ -160,12 +177,23 @@ class _NoteValue {
   String get ticker => token.ticker.toUpperCase();
   String get name =>
       asset?.name.isNotEmpty == true ? asset!.name : token.ticker;
-  bool get isChange => token.command == 'change';
-  String get valueText => isChange
-      ? formatSignedPercent(token.value / 100, decimals: 2)
-      : priceText(token.value);
+  bool get isChange => token.definition.format == NoteValueFormat.percent;
+  String get heading =>
+      token.definition.isIndicator ? '$name ${token.indicatorLabel}' : name;
   String get dateText => ' (${formatDate(token.date)})';
-  String get frozenText => '$name $valueText$dateText';
+  String get frozenText => '$heading ${valueText(token.result)}$dateText';
+
+  String valueText(NoteCommandValue result) =>
+      switch (token.definition.format) {
+        NoteValueFormat.percent => formatSignedPercent(
+          result.value / 100,
+          decimals: 2,
+        ),
+        NoteValueFormat.price => priceText(result.value),
+        NoteValueFormat.number => formatNumber(result.value),
+        NoteValueFormat.bands =>
+          '${priceText(result.value)} / ${priceText(result.lower!)}',
+      };
 
   String priceText(double price) => asset == null
       ? formatNumber(price)
@@ -173,10 +201,11 @@ class _NoteValue {
 }
 
 class _NoteValueBuilder extends MarkdownElementBuilder {
-  _NoteValueBuilder(this.syntax, this.latestCloses);
+  _NoteValueBuilder(this.syntax, this.latestCandles);
 
   final _NoteSyntax syntax;
-  final Map<String, double> latestCloses;
+  final Map<String, List<AssetPriceCandle>> latestCandles;
+  final _now = DateTime.now().toUtc();
 
   @override
   Widget visitElementAfterWithContext(
@@ -193,23 +222,34 @@ class _NoteValueBuilder extends MarkdownElementBuilder {
         color: AppTheme.changeColor(amount),
       ),
     );
-    final now = latestCloses[value.ticker];
-    final since =
-        now == null || value.token.command != 'price' || value.token.value == 0
+    final current = value.token.liveValue(
+      latestCandles[value.ticker] ?? const [],
+      _now,
+    );
+    final isIndicator = value.token.definition.isIndicator;
+    final since = current == null || isIndicator || value.token.value == 0
         ? null
-        : (now - value.token.value) / value.token.value;
+        : (current.value - value.token.value) / value.token.value;
+    final frozen = value.valueText(value.token.result);
     return Text.rich(
       TextSpan(
         children: [
-          TextSpan(text: '${value.name} ', style: style),
+          TextSpan(text: '${value.heading} ', style: style),
           if (value.isChange)
-            signed(value.valueText, value.token.value)
+            signed(frozen, value.token.value)
           else
-            TextSpan(text: value.valueText, style: style),
+            TextSpan(text: frozen, style: style),
           TextSpan(text: value.dateText, style: style),
-          if (since != null && since.isFinite) ...[
-            TextSpan(text: ' · now ${value.priceText(now!)} ', style: style),
-            signed(formatSignedPercent(since, decimals: 2), since),
+          if (current != null) ...[
+            if (isIndicator)
+              TextSpan(text: ' · now ${value.valueText(current)}', style: style)
+            else if (since != null && since.isFinite) ...[
+              TextSpan(
+                text: ' · now ${value.valueText(current)} ',
+                style: style,
+              ),
+              signed(formatSignedPercent(since, decimals: 2), since),
+            ],
           ],
         ],
       ),

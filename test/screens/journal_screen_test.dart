@@ -135,7 +135,11 @@ void main() {
     final repository = _JournalRepository(
       readOnly: true,
       cachedNotes: [
-        _freeNote('Cached note', body: '{{price AAPL 100 2026-12-14}}'),
+        _freeNote(
+          'Cached note',
+          body:
+              '{{price AAPL 100 2026-12-14}}\n\n{{rsi AAPL 14 50 2026-12-14}}',
+        ),
       ],
     );
     tester.view.devicePixelRatio = 1;
@@ -153,6 +157,10 @@ void main() {
     expect(find.text('Delete'), findsNothing);
     expect(
       find.text(r'Apple Inc. $100.00 (26-12-14)', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Apple Inc. RSI14 50.00 (26-12-14)', findRichText: true),
       findsOneWidget,
     );
     expect(repository.historyRequests, isEmpty);
@@ -342,6 +350,126 @@ void main() {
     expect(now, findsNothing);
     expect(repository.historyRequests, hasLength(4));
   });
+
+  testWidgets(
+    'inserts the chosen MA period from the smallest sufficient range',
+    (tester) async {
+      final repository = _JournalRepository()
+        ..historyByRange[('AAPL', MarketHistoryRange.sixMonths)] = _dailySeries(
+          118,
+        )
+        ..historyByRange[('AAPL', MarketHistoryRange.oneYear)] = _dailySeries(
+          120,
+        );
+      final controller = await _pickIndicator(tester, repository, '/ma');
+      expect(repository.historyRequests, isEmpty);
+      expect(find.text('20'), findsOneWidget);
+      await tester.tap(find.byType(DropdownButtonFormField<int>));
+      await tester.pumpAndSettle();
+      await _tapText(tester, '120');
+      await _tapText(tester, 'Insert');
+      expect(controller.text, '{{ma AAPL 120 10 2026-12-14}}');
+      expect(repository.historyRequests, [
+        ('AAPL', MarketHistoryRange.sixMonths, MarketHistoryInterval.oneDay),
+        ('AAPL', MarketHistoryRange.oneYear, MarketHistoryInterval.oneDay),
+      ]);
+    },
+  );
+
+  testWidgets('inserts Bollinger Bands with an edited period and deviation', (
+    tester,
+  ) async {
+    final repository = _JournalRepository()
+      ..history['AAPL'] = [_dailyCandle(13, 8), _dailyCandle(14, 12)];
+    final controller = await _pickIndicator(
+      tester,
+      repository,
+      '/bb',
+      size: const Size(390, 640),
+    );
+    expect(find.text('20'), findsOneWidget);
+    final period = find.widgetWithText(TextFormField, 'Period');
+    final deviation = find.widgetWithText(TextFormField, 'Deviations');
+    await tester.enterText(period, '2');
+    await tester.enterText(deviation, '0');
+    await _tapText(tester, 'Insert');
+    expect(find.text('Enter a positive number'), findsOneWidget);
+    expect(repository.historyRequests, isEmpty);
+    await tester.enterText(deviation, '2.5');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(controller.text, '{{bb AAPL 2 2.5 15 5 2026-12-14}}');
+    expect(repository.historyRequests, [
+      ('AAPL', MarketHistoryRange.threeMonths, MarketHistoryInterval.oneDay),
+    ]);
+  });
+
+  testWidgets(
+    'Enter accepts RSI defaults and insufficient history leaves the draft',
+    (tester) async {
+      final repository = _JournalRepository()
+        ..history['AAPL'] = _dailySeries(14);
+      final controller = await _pickIndicator(tester, repository, '/rsi');
+      expect(find.text('14'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(controller.text, '/rsi');
+      expect(find.text('Indicator unavailable'), findsOneWidget);
+      expect(repository.historyRequests, [
+        for (final range in [
+          MarketHistoryRange.threeMonths,
+          MarketHistoryRange.sixMonths,
+          MarketHistoryRange.oneYear,
+        ])
+          ('AAPL', range, MarketHistoryInterval.oneDay),
+      ]);
+    },
+  );
+
+  testWidgets(
+    'shares one history response across price and indicator Preview tokens',
+    (tester) async {
+      final repository = _JournalRepository()
+        ..history['AAPL'] = _dailySeries(5, ending: DateTime.now().toUtc());
+      await repository.saveNote(
+        _freeNote(
+          'Indicator review',
+          body:
+              '{{ma AAPL 5 8 2026-12-11}}\n\n'
+              '{{price aapl 8 2026-12-11}}\n\n'
+              '{{rsi AAPL 14 25 2026-12-11}}',
+        ),
+      );
+      await _pumpJournal(tester, repository);
+      await _tapText(tester, 'Notes');
+      const frozen = r'Apple Inc. MA5 $8.00 (26-12-11)';
+      expect(find.text(frozen), findsOneWidget);
+      expect(repository.historyRequests, isEmpty);
+      await _tapText(tester, 'Indicator review');
+      expect(repository.historyRequests, [
+        ('AAPL', MarketHistoryRange.oneYear, MarketHistoryInterval.oneDay),
+      ]);
+      expect(
+        find.text(
+          '$frozen · now '
+          r'$10.00',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          r'Apple Inc. $8.00 (26-12-11) · now $10.00 +25.00%',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Apple Inc. RSI14 25.00 (26-12-11)', findRichText: true),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets(
     'needs a note lists recent unjournaled buys and sells newest first',
@@ -542,14 +670,29 @@ final _save = find.byKey(const Key('transaction-journal-save-button'));
 
 Future<void> _pumpJournal(
   WidgetTester tester,
-  _JournalRepository repository,
-) async {
-  await pumpScreen(
-    tester,
-    JournalScreen(repository: repository),
-    size: const Size(1100, 800),
-  );
+  _JournalRepository repository, {
+  Size size = const Size(1100, 800),
+}) async {
+  await pumpScreen(tester, JournalScreen(repository: repository), size: size);
   await tester.pumpAndSettle();
+}
+
+Future<TextEditingController> _pickIndicator(
+  WidgetTester tester,
+  _JournalRepository repository,
+  String command, {
+  Size size = const Size(1100, 800),
+}) async {
+  await _pumpJournal(tester, repository, size: size);
+  await _tapText(tester, 'Notes');
+  await _tapText(tester, 'New note');
+  final body = find.byKey(const Key('note-editor-body'));
+  await tester.enterText(body, command);
+  await tester.pump();
+  await tester.ensureVisible(find.widgetWithText(TextButton, command));
+  await _tapText(tester, command);
+  await _tapText(tester, 'Apple Inc.');
+  return tester.widget<TextFormField>(body).controller!;
 }
 
 Future<void> _selectFilter(
@@ -610,6 +753,20 @@ AssetPriceCandle _dailyCandle(int day, double close) => AssetPriceCandle(
   low: close,
   close: close,
 );
+
+List<AssetPriceCandle> _dailySeries(int length, {DateTime? ending}) {
+  final lastDay = ending ?? DateTime.utc(2026, 12, 14);
+  return [
+    for (var index = 0; index < length; index++)
+      AssetPriceCandle(
+        time: lastDay.subtract(Duration(days: length - 1 - index)),
+        open: 10,
+        high: 10,
+        low: 10,
+        close: 10,
+      ),
+  ];
+}
 
 class _JournalRepository extends MockInvestmentRepository {
   @override
@@ -685,6 +842,8 @@ class _JournalRepository extends MockInvestmentRepository {
   final bool readOnly;
   final List<Note>? cachedNotes;
   final history = <String, List<AssetPriceCandle>?>{};
+  final historyByRange =
+      <(String, MarketHistoryRange), List<AssetPriceCandle>>{};
   final historyRequests =
       <(String, MarketHistoryRange, MarketHistoryInterval)>[];
 
@@ -695,14 +854,15 @@ class _JournalRepository extends MockInvestmentRepository {
     MarketHistoryInterval interval = MarketHistoryInterval.oneDay,
   }) async {
     historyRequests.add((asset.ticker, range, interval));
-    if (!history.containsKey(asset.ticker)) {
+    final ranged = historyByRange[(asset.ticker, range)];
+    if (ranged == null && !history.containsKey(asset.ticker)) {
       return super.fetchAssetPriceHistory(
         asset,
         range: range,
         interval: interval,
       );
     }
-    final candles = history[asset.ticker];
+    final candles = ranged ?? history[asset.ticker];
     if (candles == null) throw StateError('History request failed');
     return AssetPriceHistory(
       asset: asset,
