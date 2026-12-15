@@ -471,7 +471,7 @@ def test_history_rejects_unsupported_upbit_crypto_symbol() -> None:
     request = MarketDataHistoryRequest.model_validate(
         {
             "asset": {
-                "ticker": "KRW-DOGE",
+                "ticker": "BTC-DOGE",
                 "type": "crypto",
                 "market": "Upbit",
                 "currency": "KRW",

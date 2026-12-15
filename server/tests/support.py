@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 from app.store import (
+    HISTORY_ARCHIVE_RANGE,
+    HistoryCoverage,
+    HistoryStatus,
+    HistoryTarget,
     IdempotencyConflict,
     RevisionConflict,
     StoredMarketCandle,
@@ -28,8 +33,10 @@ class InMemoryPortfolioStore:
             tuple[str, str, str, bool],
             dict[datetime, tuple[StoredMarketCandle, datetime]],
         ] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._universes: dict[str, StoredMarketUniverse] = {}
+        self._history_coverage: dict[tuple[str, str, bool], HistoryCoverage] = {}
+        self._history_targets: set[tuple[str, str, bool]] = set()
 
     def open(self) -> None:
         return None
@@ -160,8 +167,83 @@ class InMemoryPortfolioStore:
             candles=candles,
         )
         with self._lock:
-            self._candles.setdefault(key[:4], {}).update(
-                {c.time: (c, fetched_at) for c in candles}
-            )
-            self._candle_batches[key] = batch
+            rows = self._candles.setdefault(key[:4], {})
+            for candle in candles:
+                previous = rows.get(candle.time)
+                if previous is None or previous[1] <= fetched_at:
+                    rows[candle.time] = (candle, fetched_at)
+            previous_batch = self._candle_batches.get(key)
+            if previous_batch is None or previous_batch.fetched_at <= fetched_at:
+                self._candle_batches[key] = batch
         return batch
+
+    def set_history_targets(
+        self, targets: list[HistoryTarget], *, complete: bool
+    ) -> None:
+        with self._lock:
+            if complete:
+                self._history_targets.clear()
+            for target in targets:
+                key = (target.provider, target.symbol, target.adjusted)
+                coverage = self._history_coverage.get(key)
+                self._history_coverage[key] = (
+                    replace(coverage, target=target)
+                    if coverage
+                    else HistoryCoverage(target)
+                )
+                self._history_targets.add(key)
+
+    def history_targets(self) -> list[HistoryCoverage]:
+        with self._lock:
+            return [
+                self._history_coverage[key] for key in sorted(self._history_targets)
+            ]
+
+    def history_coverage(
+        self, provider: str, symbol: str, adjusted: bool
+    ) -> HistoryCoverage | None:
+        with self._lock:
+            return self._history_coverage.get((provider, symbol, adjusted))
+
+    def save_history_coverage(
+        self,
+        coverage: HistoryCoverage,
+        *,
+        candles: list[StoredMarketCandle],
+        fetched_at: datetime,
+    ) -> None:
+        target = coverage.target
+        with self._lock:
+            key = (target.provider, target.symbol, target.adjusted)
+            if key not in self._history_coverage:
+                raise RuntimeError("History coverage target is missing.")
+            if candles:
+                self.upsert_market_candles(
+                    provider=target.provider,
+                    provider_symbol=target.symbol,
+                    interval="1d",
+                    adjusted=target.adjusted,
+                    range_name=HISTORY_ARCHIVE_RANGE,
+                    currency=target.currency,
+                    candles=candles,
+                    fetched_at=fetched_at,
+                )
+            self._history_coverage[key] = coverage
+
+    def history_status(self) -> HistoryStatus:
+        with self._lock:
+            targets = self.history_targets()
+            dates = [
+                time.date() for series in self._candles.values() for time in series
+            ]
+            return HistoryStatus(
+                targets=len(targets),
+                covered=sum(c.last_full_at is not None for c in targets),
+                pending=sum(
+                    c.last_full_at is None and c.last_error is None for c in targets
+                ),
+                failed=sum(c.last_error is not None for c in targets),
+                candle_rows=len(dates),
+                oldest=min(dates, default=None),
+                newest=max(dates, default=None),
+            )

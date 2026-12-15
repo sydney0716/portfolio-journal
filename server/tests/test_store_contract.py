@@ -6,6 +6,9 @@ from test_migrations import isolated_database  # noqa: F401
 
 from app.migrate import apply_migrations
 from app.store import (
+    HISTORY_ARCHIVE_RANGE,
+    HistoryCoverage,
+    HistoryTarget,
     MarketUniverseMember,
     PostgresPortfolioStore,
     StoredMarketCandle,
@@ -93,6 +96,43 @@ def test_overlapping_cache_ranges_share_updated_candles(contract_store):
         )
         is None
     )
+
+
+def test_archive_coverage_retires_targets_without_removing_shared_candles(
+    contract_store,
+):
+    now = datetime(2026, 8, 8, tzinfo=UTC)
+    day = now - timedelta(days=1)
+    target = HistoryTarget("yfinance", "ABC", True, "US", "USD")
+    contract_store.set_history_targets([target], complete=True)
+    coverage = HistoryCoverage(target, day.date(), day.date(), now)
+    candles = [StoredMarketCandle(day, 100, 101, 99, 100, 100)]
+    contract_store.save_history_coverage(coverage, candles=candles, fetched_at=now)
+    assert contract_store.history_targets() == [coverage]
+    assert contract_store.history_status().covered == 1
+    contract_store.upsert_market_candles(
+        provider="yfinance",
+        provider_symbol="ABC",
+        interval="1d",
+        adjusted=True,
+        range_name="1M",
+        currency="USD",
+        candles=[StoredMarketCandle(day, 50, 51, 49, 50, 100)],
+        fetched_at=now - timedelta(seconds=1),
+    )
+    contract_store.set_history_targets([], complete=True)
+    assert contract_store.history_targets() == []
+    assert contract_store.history_coverage("yfinance", "ABC", True) == coverage
+    assert contract_store.history_status().candle_rows == 1
+    batch = contract_store.get_market_candles(
+        provider="yfinance",
+        provider_symbols=("ABC",),
+        interval="1d",
+        adjusted=True,
+        range_name=HISTORY_ARCHIVE_RANGE,
+        start_time=day,
+    )
+    assert batch is not None and batch.candles == candles
 
 
 def test_retry_after_later_write_is_same_effect(contract_store):

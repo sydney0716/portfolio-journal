@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from numbers import Real
+from time import sleep
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -33,7 +34,12 @@ from .models import (
     MarketIndicatorResponse,
     MarketQuoteResponse,
 )
-from .symbols import KoreanYahooSymbols, korean_listing_code, provider_symbols_for
+from .symbols import (
+    KoreanYahooSymbols,
+    korean_listing_code,
+    provider_symbols_for,
+    upbit_history_symbol,
+)
 from .toss import TossClient, TossUnavailable
 
 _INDEX_METADATA = {
@@ -54,6 +60,7 @@ _YFINANCE_PERIODS = {
     "3M": "3mo",
     "6M": "6mo",
     "1Y": "1y",
+    "ALL": "max",
 }
 _YFINANCE_ERRORS = (
     AttributeError,
@@ -464,10 +471,10 @@ class YFinanceMarketDataProvider:
                 raise MarketDataUnavailable(
                     "Server history supports only KRW Upbit crypto candles."
                 )
-            provider_symbol = _upbit_market_for_symbol(asset.ticker)
-            if provider_symbol not in _UPBIT_SUPPORTED_MARKETS:
+            provider_symbol = upbit_history_symbol(asset.ticker, asset.currency)
+            if provider_symbol is None:
                 raise MarketDataUnavailable(
-                    "Server history supports only BTC and ETH Upbit KRW candles."
+                    "Upbit KRW history is unavailable for this symbol."
                 )
             return ProviderHistoryQuery(
                 provider="upbit",
@@ -480,16 +487,15 @@ class YFinanceMarketDataProvider:
         raise MarketDataUnavailable("Asset type is not supported for history.")
 
     def _history_symbols(self, ticker: str, market: str) -> tuple[str, ...]:
-        if self._korean_symbols is not None:
-            normalized_market = market.strip().upper()
-            if normalized_market == "KR":
-                code = korean_listing_code(ticker)
-                symbol = self._korean_symbols.resolve((code,)).get(code)
-                if symbol is None:
-                    raise MarketDataUnavailable("Korean listing market is unavailable.")
-                return (symbol,)
-            if normalized_market == "US":
-                ticker = ticker.replace(".", "-")
+        normalized_market = market.strip().upper()
+        if normalized_market == "KR" and self._korean_symbols is not None:
+            code = korean_listing_code(ticker)
+            symbol = self._korean_symbols.resolve((code,)).get(code)
+            if symbol is None:
+                raise MarketDataUnavailable("Korean listing market is unavailable.")
+            return (symbol,)
+        if normalized_market == "US":
+            ticker = ticker.replace(".", "-")
         return provider_symbols_for(ticker, market)
 
     def fetch_history(
@@ -748,8 +754,20 @@ def _load_yfinance_daily_candles(
     interval: str,
     adjusted: bool,
 ) -> Iterable[ProviderCandle]:
+    period = _YFINANCE_PERIODS.get(range_name)
+    options = (
+        {"period": period}
+        if period
+        else {
+            "start": (
+                datetime.now(UTC) - timedelta(days=HISTORY_RANGE_DAYS[range_name] + 1)
+            )
+            .date()
+            .isoformat()
+        }
+    )
     history = yfinance.Ticker(symbol).history(
-        period=_YFINANCE_PERIODS[range_name],
+        **options,
         interval=interval,
         auto_adjust=adjusted,
         actions=False,
@@ -818,24 +836,40 @@ def _load_upbit_daily_candles(
     if interval != "1d":
         return []
     remaining = HISTORY_RANGE_DAYS[range_name]
-    to_time: datetime | None = None
+    return _collect_upbit_daily_candles(symbol, remaining)
+
+
+def _collect_upbit_daily_candles(
+    symbol: str, remaining: int | None, to_time: datetime | None = None
+) -> list[ProviderCandle]:
     candles: dict[datetime, ProviderCandle] = {}
-    while remaining > 0:
-        count = min(remaining, _UPBIT_MAX_DAY_CANDLES)
+    while remaining is None or remaining > 0:
+        count = (
+            _UPBIT_MAX_DAY_CANDLES
+            if remaining is None
+            else min(remaining, _UPBIT_MAX_DAY_CANDLES)
+        )
         page = _fetch_upbit_daily_candle_page(
             symbol=symbol,
             count=count,
             to_time=to_time,
         )
         parsed = _parse_upbit_daily_candles(page)
-        if not parsed:
+        if not page:
             break
-        candles.update({candle.time: candle for candle in parsed})
+        if len(parsed) != len(page):
+            raise MarketDataUnavailable("Upbit returned malformed daily candles.")
         oldest = min(candle.time for candle in parsed)
-        to_time = oldest - timedelta(seconds=1)
-        remaining -= len(parsed)
+        if to_time is not None and oldest >= to_time:
+            raise MarketDataUnavailable("Upbit candle pagination did not advance.")
+        candles.update({candle.time: candle for candle in parsed})
+        to_time = oldest
+        if remaining is not None:
+            remaining -= len(parsed)
         if len(parsed) < count:
             break
+        if remaining is None or remaining > 0:
+            sleep(0.12)
     return sorted(candles.values(), key=lambda candle: candle.time)
 
 

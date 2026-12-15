@@ -5,11 +5,16 @@ enum MarketHistoryRange {
   oneMonth('1M'),
   threeMonths('3M'),
   sixMonths('6M'),
-  oneYear('1Y');
+  oneYear('1Y'),
+  threeYears('3Y'),
+  fiveYears('5Y'),
+  all('ALL');
 
   const MarketHistoryRange(this.label);
 
   final String label;
+
+  String get buttonLabel => this == all ? 'All' : label;
 
   static MarketHistoryRange fromLabel(String label) {
     final normalized = label.toUpperCase();

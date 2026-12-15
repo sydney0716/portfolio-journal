@@ -2,10 +2,42 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
-HISTORY_RANGE_DAYS = {"1M": 31, "3M": 93, "6M": 186, "1Y": 366}
+HISTORY_RANGE_DAYS = {
+    "1M": 31,
+    "3M": 93,
+    "6M": 186,
+    "1Y": 366,
+    "3Y": 1096,
+    "5Y": 1827,
+    "ALL": None,
+}
+
+_HISTORY_SESSIONS = {
+    "KR": (ZoneInfo("Asia/Seoul"), time(15, 30), time(16, 30)),
+    "US": (ZoneInfo("America/New_York"), time(16), time(17, 30)),
+    "FX": (ZoneInfo("America/New_York"), time(17), time(17, 30)),
+    "CRYPTO": (UTC, time.min, time(0, 30)),
+}
+
+
+def last_history_session(market: str, now: datetime, *, top_up: bool = False) -> date:
+    zone, closes, refreshes = _HISTORY_SESSIONS[market]
+    local = now.astimezone(zone)
+    day = local.date()
+    cutoff = refreshes if top_up else closes
+    if local.time() < cutoff or market == "CRYPTO":
+        day -= timedelta(days=1)
+    if market != "CRYPTO":
+        while day.weekday() >= 5:
+            day -= timedelta(days=1)
+    elif top_up and local.time() < cutoff:
+        # Before 00:30, the newly completed UTC day is not due for top-up.
+        day -= timedelta(days=1)
+    return day
 
 
 def _ensure_utc(value: datetime) -> datetime:

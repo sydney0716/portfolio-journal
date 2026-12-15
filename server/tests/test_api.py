@@ -612,7 +612,7 @@ def test_market_history_requires_authentication_and_validates_request() -> None:
         invalid_range = api.post(
             "/v1/market-data/history",
             headers=AUTHORIZATION,
-            json=history_request(range_name="5Y"),
+            json=history_request(range_name="10Y"),
         )
         invalid_interval = api.post(
             "/v1/market-data/history",

@@ -157,21 +157,38 @@ class _HistoryRangeSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SegmentedButton<MarketHistoryRange>(
+    Text labelFor(MarketHistoryRange value) =>
+        Text(value.buttonLabel, key: Key('asset-history-range-${value.label}'));
+    return LayoutBuilder(
       key: const Key('asset-history-range-selector'),
-      segments: [
-        for (final value in MarketHistoryRange.values)
-          ButtonSegment(
-            value: value,
-            label: Text(
-              value.label,
-              key: Key('asset-history-range-${value.label}'),
-            ),
-          ),
-      ],
-      selected: {range},
-      onSelectionChanged: onSelectionChanged,
-      showSelectedIcon: false,
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 480 ||
+            MediaQuery.textScalerOf(context).scale(14) > 18) {
+          return Wrap(
+            spacing: AppTheme.space8,
+            children: [
+              for (final value in MarketHistoryRange.values)
+                ChoiceChip(
+                  label: labelFor(value),
+                  selected: value == range,
+                  showCheckmark: false,
+                  onSelected: (selected) {
+                    if (selected) onSelectionChanged({value});
+                  },
+                ),
+            ],
+          );
+        }
+        return SegmentedButton<MarketHistoryRange>(
+          segments: [
+            for (final value in MarketHistoryRange.values)
+              ButtonSegment(value: value, label: labelFor(value)),
+          ],
+          selected: {range},
+          onSelectionChanged: onSelectionChanged,
+          showSelectedIcon: false,
+        );
+      },
     );
   }
 }

@@ -20,6 +20,7 @@ from .market_types import (
     PreviousCloseQuery,
     ProviderCandle,
     _ensure_utc,
+    last_history_session,
 )
 from .models import (
     DailyMarketCandleResponse,
@@ -27,7 +28,12 @@ from .models import (
     MarketDataHistoryResponse,
     MarketHistoryFreshnessResponse,
 )
-from .store import MarketCandleStore, StoredMarketCandleBatch
+from .store import (
+    HISTORY_ARCHIVE_RANGE,
+    HistoryArchiveStore,
+    MarketCandleStore,
+    StoredMarketCandleBatch,
+)
 
 _HISTORY_CACHE_TTL = timedelta(hours=12)
 _PREVIOUS_CLOSE_RANGE = "previous-close"
@@ -164,7 +170,7 @@ class MarketHistoryService:
         self,
         *,
         provider: MarketDataProvider,
-        store: MarketCandleStore,
+        store: HistoryArchiveStore,
         cache_ttl: timedelta = _HISTORY_CACHE_TTL,
         now: Callable[[], datetime] | None = None,
     ) -> None:
@@ -180,6 +186,34 @@ class MarketHistoryService:
         query = self._provider.resolve_history_query(request)
         now = _ensure_utc(self._now())
         start_time = _history_start(request.range, now)
+        for symbol in query.candidate_symbols:
+            coverage = self._store.history_coverage(
+                query.provider, symbol, query.adjusted
+            )
+            if (
+                coverage is not None
+                and coverage.last_full_at is not None
+                and coverage.last_date is not None
+                and coverage.last_date
+                >= last_history_session(coverage.target.market, now)
+            ):
+                archived = self._store.get_market_candles(
+                    provider=query.provider,
+                    provider_symbols=(symbol,),
+                    interval=query.interval,
+                    adjusted=query.adjusted,
+                    range_name=HISTORY_ARCHIVE_RANGE,
+                    start_time=start_time,
+                )
+                if archived is not None:
+                    return _history_response_from_batch(
+                        batch=replace(
+                            archived, range_name=request.range, currency=query.currency
+                        ),
+                        status="cached",
+                        message=None,
+                        failed_symbols=[],
+                    )
         cached = self._store.get_market_candles(
             provider=query.provider,
             provider_symbols=query.candidate_symbols,
@@ -286,4 +320,8 @@ def _filter_provider_candles(
 
 def _history_start(range_name: str, now: datetime) -> datetime:
     days = HISTORY_RANGE_DAYS[range_name]
-    return now - timedelta(days=days)
+    return (
+        now - timedelta(days=days)
+        if days is not None
+        else datetime.min.replace(tzinfo=UTC)
+    )

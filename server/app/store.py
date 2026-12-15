@@ -3,9 +3,10 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal, Protocol
 
+from psycopg import Connection
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
@@ -29,6 +30,41 @@ class StoredMarketCandleBatch:
     currency: str
     fetched_at: datetime
     candles: list[StoredMarketCandle]
+
+
+@dataclass(frozen=True)
+class HistoryTarget:
+    provider: str
+    symbol: str
+    adjusted: bool
+    market: str
+    currency: str
+
+
+@dataclass(frozen=True)
+class HistoryCoverage:
+    target: HistoryTarget
+    first_date: date | None = None
+    last_date: date | None = None
+    last_full_at: datetime | None = None
+    last_error: str | None = None
+    retry_at: datetime | None = None
+    last_top_up: date | None = None
+    last_rolling: date | None = None
+
+
+@dataclass(frozen=True)
+class HistoryStatus:
+    targets: int
+    covered: int
+    pending: int
+    failed: int
+    candle_rows: int
+    oldest: date | None
+    newest: date | None
+
+
+HISTORY_ARCHIVE_RANGE = "archive"
 
 
 @dataclass(frozen=True)
@@ -103,6 +139,28 @@ class MarketCandleStore(Protocol):
     ) -> StoredMarketCandleBatch: ...
 
 
+class HistoryArchiveStore(MarketCandleStore, Protocol):
+    def set_history_targets(
+        self, targets: list[HistoryTarget], *, complete: bool
+    ) -> None: ...
+
+    def history_targets(self) -> list[HistoryCoverage]: ...
+
+    def history_coverage(
+        self, provider: str, symbol: str, adjusted: bool
+    ) -> HistoryCoverage | None: ...
+
+    def save_history_coverage(
+        self,
+        coverage: HistoryCoverage,
+        *,
+        candles: list[StoredMarketCandle],
+        fetched_at: datetime,
+    ) -> None: ...
+
+    def history_status(self) -> HistoryStatus: ...
+
+
 class MarketUniverseStore(Protocol):
     def get_market_universe(self, market: str) -> StoredMarketUniverse | None: ...
 
@@ -110,7 +168,7 @@ class MarketUniverseStore(Protocol):
 
 
 class ApplicationStore(
-    PortfolioStore, MarketCandleStore, MarketUniverseStore, Protocol
+    PortfolioStore, HistoryArchiveStore, MarketUniverseStore, Protocol
 ):
     """Storage required by the application composition."""
 
@@ -168,6 +226,7 @@ class PostgresPortfolioStore:
                     to_regclass('public.portfolio_requests'),
                     to_regclass('public.market_candles'),
                     to_regclass('public.market_candle_fetches'),
+                    to_regclass('public.market_history_coverage'),
                     to_regclass('public.market_universe'),
                     (SELECT attname FROM pg_attribute
                      WHERE attrelid = to_regclass('public.market_universe')
@@ -425,90 +484,16 @@ class PostgresPortfolioStore:
         fetched_at: datetime,
     ) -> StoredMarketCandleBatch:
         with self._pool.connection() as connection, connection.transaction():
-            with connection.cursor() as cursor:
-                cursor.executemany(
-                    """
-                    INSERT INTO market_candles (
-                        provider,
-                        provider_symbol,
-                        interval,
-                        adjusted,
-                        time,
-                        open,
-                        high,
-                        low,
-                        close,
-                        volume,
-                        currency,
-                        fetched_at
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (
-                        provider,
-                        provider_symbol,
-                        interval,
-                        adjusted,
-                        time
-                    )
-                    DO UPDATE SET
-                        open = EXCLUDED.open,
-                        high = EXCLUDED.high,
-                        low = EXCLUDED.low,
-                        close = EXCLUDED.close,
-                        volume = EXCLUDED.volume,
-                        currency = EXCLUDED.currency,
-                        fetched_at = EXCLUDED.fetched_at
-                    """,
-                    (
-                        (
-                            provider,
-                            provider_symbol,
-                            interval,
-                            adjusted,
-                            candle.time,
-                            candle.open,
-                            candle.high,
-                            candle.low,
-                            candle.close,
-                            candle.volume,
-                            currency,
-                            fetched_at,
-                        )
-                        for candle in candles
-                    ),
-                )
-            connection.execute(
-                """
-                INSERT INTO market_candle_fetches (
-                    provider,
-                    provider_symbol,
-                    interval,
-                    adjusted,
-                    range_name,
-                    currency,
-                    fetched_at
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (
-                    provider,
-                    provider_symbol,
-                    interval,
-                    adjusted,
-                    range_name
-                )
-                DO UPDATE SET
-                    currency = EXCLUDED.currency,
-                    fetched_at = EXCLUDED.fetched_at
-                """,
-                (
-                    provider,
-                    provider_symbol,
-                    interval,
-                    adjusted,
-                    range_name,
-                    currency,
-                    fetched_at,
-                ),
+            _write_candle_batch(
+                connection,
+                provider=provider,
+                provider_symbol=provider_symbol,
+                interval=interval,
+                adjusted=adjusted,
+                range_name=range_name,
+                currency=currency,
+                candles=candles,
+                fetched_at=fetched_at,
             )
         return StoredMarketCandleBatch(
             provider=provider,
@@ -520,3 +505,221 @@ class PostgresPortfolioStore:
             fetched_at=fetched_at,
             candles=candles,
         )
+
+    def set_history_targets(
+        self, targets: list[HistoryTarget], *, complete: bool
+    ) -> None:
+        with self._pool.connection() as connection, connection.transaction():
+            if complete:
+                connection.execute(
+                    "UPDATE market_history_coverage SET active = false WHERE active"
+                )
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    """
+                    INSERT INTO market_history_coverage (provider, provider_symbol, adjusted, market, currency)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (provider, provider_symbol, adjusted) DO UPDATE
+                    SET market = EXCLUDED.market, currency = EXCLUDED.currency, active = true
+                    """,
+                    [
+                        (t.provider, t.symbol, t.adjusted, t.market, t.currency)
+                        for t in targets
+                    ],
+                )
+
+    def history_targets(self) -> list[HistoryCoverage]:
+        with self._pool.connection() as connection:
+            rows = connection.execute(
+                _HISTORY_COVERAGE_SELECT
+                + " WHERE active ORDER BY provider, provider_symbol, adjusted"
+            ).fetchall()
+        return [_history_coverage_from_row(row) for row in rows]
+
+    def history_coverage(
+        self, provider: str, symbol: str, adjusted: bool
+    ) -> HistoryCoverage | None:
+        with self._pool.connection() as connection:
+            row = connection.execute(
+                _HISTORY_COVERAGE_SELECT
+                + " WHERE provider = %s AND provider_symbol = %s AND adjusted = %s",
+                (provider, symbol, adjusted),
+            ).fetchone()
+        return _history_coverage_from_row(row) if row is not None else None
+
+    def save_history_coverage(
+        self,
+        coverage: HistoryCoverage,
+        *,
+        candles: list[StoredMarketCandle],
+        fetched_at: datetime,
+    ) -> None:
+        target = coverage.target
+        with self._pool.connection() as connection, connection.transaction():
+            updated = connection.execute(
+                """
+                UPDATE market_history_coverage
+                SET first_date = %s, last_date = %s, last_full_at = %s, last_error = %s,
+                    retry_at = %s, last_top_up = %s, last_rolling = %s
+                WHERE provider = %s AND provider_symbol = %s AND adjusted = %s
+                """,
+                (
+                    coverage.first_date,
+                    coverage.last_date,
+                    coverage.last_full_at,
+                    coverage.last_error,
+                    coverage.retry_at,
+                    coverage.last_top_up,
+                    coverage.last_rolling,
+                    target.provider,
+                    target.symbol,
+                    target.adjusted,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise RuntimeError("History coverage target is missing.")
+            if candles:
+                _write_candle_batch(
+                    connection,
+                    provider=target.provider,
+                    provider_symbol=target.symbol,
+                    interval="1d",
+                    adjusted=target.adjusted,
+                    range_name=HISTORY_ARCHIVE_RANGE,
+                    currency=target.currency,
+                    candles=candles,
+                    fetched_at=fetched_at,
+                )
+
+    def history_status(self) -> HistoryStatus:
+        with self._pool.connection() as connection:
+            row = connection.execute(
+                """
+                SELECT (SELECT count(*) FROM market_history_coverage WHERE active),
+                       (SELECT count(*) FROM market_history_coverage
+                        WHERE active AND last_full_at IS NOT NULL),
+                       (SELECT count(*) FROM market_history_coverage
+                        WHERE active AND last_full_at IS NULL AND last_error IS NULL),
+                       (SELECT count(*) FROM market_history_coverage
+                        WHERE active AND last_error IS NOT NULL),
+                       count(*),
+                       (min(time) AT TIME ZONE 'UTC')::date,
+                       (max(time) AT TIME ZONE 'UTC')::date
+                FROM market_candles
+                """
+            ).fetchone()
+        assert row is not None
+        return HistoryStatus(*row)
+
+
+_HISTORY_COVERAGE_SELECT = """
+    SELECT provider, provider_symbol, adjusted, market, currency,
+           first_date, last_date, last_full_at, last_error, retry_at,
+           last_top_up, last_rolling
+    FROM market_history_coverage
+"""
+
+
+def _history_coverage_from_row(row: tuple[Any, ...]) -> HistoryCoverage:
+    return HistoryCoverage(HistoryTarget(*row[:5]), *row[5:])
+
+
+def _write_candle_batch(
+    connection: Connection,
+    *,
+    provider: str,
+    provider_symbol: str,
+    interval: str,
+    adjusted: bool,
+    range_name: str,
+    currency: str,
+    candles: list[StoredMarketCandle],
+    fetched_at: datetime,
+) -> None:
+    with connection.cursor() as cursor:
+        cursor.executemany(
+            """
+            INSERT INTO market_candles (
+                provider,
+                provider_symbol,
+                interval,
+                adjusted,
+                time,
+                open,
+                high,
+                low,
+                close,
+                volume,
+                currency,
+                fetched_at
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (
+                provider,
+                provider_symbol,
+                interval,
+                adjusted,
+                time
+            )
+            DO UPDATE SET
+                open = EXCLUDED.open,
+                high = EXCLUDED.high,
+                low = EXCLUDED.low,
+                close = EXCLUDED.close,
+                volume = EXCLUDED.volume,
+                currency = EXCLUDED.currency,
+                fetched_at = EXCLUDED.fetched_at
+            WHERE EXCLUDED.fetched_at >= market_candles.fetched_at
+            """,
+            (
+                (
+                    provider,
+                    provider_symbol,
+                    interval,
+                    adjusted,
+                    candle.time,
+                    candle.open,
+                    candle.high,
+                    candle.low,
+                    candle.close,
+                    candle.volume,
+                    currency,
+                    fetched_at,
+                )
+                for candle in candles
+            ),
+        )
+    connection.execute(
+        """
+        INSERT INTO market_candle_fetches (
+            provider,
+            provider_symbol,
+            interval,
+            adjusted,
+            range_name,
+            currency,
+            fetched_at
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (
+            provider,
+            provider_symbol,
+            interval,
+            adjusted,
+            range_name
+        )
+        DO UPDATE SET
+            currency = EXCLUDED.currency,
+            fetched_at = EXCLUDED.fetched_at
+        WHERE EXCLUDED.fetched_at >= market_candle_fetches.fetched_at
+        """,
+        (
+            provider,
+            provider_symbol,
+            interval,
+            adjusted,
+            range_name,
+            currency,
+            fetched_at,
+        ),
+    )

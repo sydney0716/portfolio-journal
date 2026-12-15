@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import re
 import secrets
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
+from threading import Event, Thread
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
@@ -13,6 +15,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .config import Settings
 from .history import MarketHistoryService, MarketPreviousCloses
+from .history_archive import HistoryArchiveWorker
 from .market_data import (
     MarketDataProvider,
     MarketDataUnavailable,
@@ -95,9 +98,29 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         resolved_store.open()
+        stop = Event()
+        worker = None
         try:
+            # An injected store opts out of production background work.
+            if store is None and resolved_settings.market_data_provider != "disabled":
+                archive = HistoryArchiveWorker(
+                    resolved_store,
+                    resolved_settings.portfolio_id,
+                    toss=toss_client,
+                    korean_symbols=korean_symbols,
+                )
+                worker = Thread(
+                    target=archive.run,
+                    args=(stop,),
+                    name="history-archive",
+                    daemon=True,
+                )
+                worker.start()
             yield
         finally:
+            stop.set()
+            if worker is not None and worker.ident is not None:
+                await asyncio.to_thread(worker.join)
             resolved_store.close()
 
     app = FastAPI(

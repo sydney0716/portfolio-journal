@@ -17,7 +17,7 @@ from pydantic import (
 AssetTypeName = Literal["stock", "etf", "crypto", "cash", "other"]
 MarketAssetTypeName = Literal["stock", "etf", "crypto", "other"]
 MarketHistoryAssetTypeName = Literal["stock", "etf", "crypto", "indicator"]
-MarketHistoryRangeName = Literal["1M", "3M", "6M", "1Y"]
+MarketHistoryRangeName = Literal["1M", "3M", "6M", "1Y", "3Y", "5Y", "ALL"]
 MarketHistoryIntervalName = Literal["1d"]
 MarketHistoryFreshnessStatusName = Literal["fresh", "cached", "stale"]
 TransactionTypeName = Literal[

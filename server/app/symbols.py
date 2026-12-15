@@ -22,6 +22,13 @@ def korean_listing_code(ticker: str) -> str:
     return ticker.strip().upper().removesuffix(".KS").removesuffix(".KQ")
 
 
+def upbit_history_symbol(ticker: str, currency: str) -> str | None:
+    code = ticker.strip().upper().removeprefix("KRW-")
+    if currency.upper() == "KRW" and code.isascii() and code.isalnum():
+        return f"KRW-{code}"
+    return None
+
+
 class KoreanYahooSymbols:
     def __init__(
         self, toss: TossClient, *, now: Callable[[], datetime] | None = None
