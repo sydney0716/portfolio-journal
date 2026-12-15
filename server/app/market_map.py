@@ -140,12 +140,16 @@ class MarketMapService:
                 or batch.universe_built_at != universe.built_at
             )
         ):
-            batch = state.batch = _QuoteBatch(
+            batch = _QuoteBatch(
                 requested_at=now,
                 universe_built_at=universe.built_at,
                 sectors=self._fetch_sectors(state, universe, now),
                 as_of=self._now(),
             )
+            # While closed, a cached batch is reused until the next open, so a
+            # failed fetch must not be kept.
+            if batch.sectors:
+                state.batch = batch
         return MarketMapResponse(
             market=state.code,
             as_of=batch.as_of,

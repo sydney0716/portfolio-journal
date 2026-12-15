@@ -35,6 +35,34 @@ void main() {
     expect(find.text('Market data unavailable'), findsOneWidget);
   });
 
+  testWidgets('an unavailable map loads by itself, with limited retries', (
+    tester,
+  ) async {
+    final repository = _MarketsRepository();
+    await _pumpScreen(tester, repository);
+    await tester.tap(find.text('KR'));
+    await tester.pumpAndSettle();
+    expect(find.text('Market data unavailable'), findsOneWidget);
+
+    repository.korean = _map(isOpen: false);
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pumpAndSettle();
+    expect(find.byType(MarketTreemap), findsOneWidget);
+    expect(repository.requests, ['US', 'KR', 'KR']);
+
+    repository.korean = null;
+    await tester.tap(find.text('US'));
+    await tester.pumpAndSettle();
+    repository.requests.clear();
+    await tester.tap(find.text('KR'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pumpAndSettle();
+    }
+    expect(repository.requests, hasLength(5));
+  });
+
   testWidgets(
     'refresh shows the button spinner and disables duplicate presses',
     (tester) async {
@@ -195,11 +223,12 @@ class _MarketsRepository extends MockInvestmentRepository {
   final requests = <String>[];
   bool isOpen = false;
   Completer<MarketMap?>? pendingUS;
+  MarketMap? korean;
 
   @override
   Future<MarketMap?> fetchMarketMap(String market) async {
     requests.add(market);
-    if (market == 'KR') return null;
+    if (market == 'KR') return korean;
     if (pendingUS case final pending?) return pending.future;
     return _map(isOpen: isOpen);
   }

@@ -28,6 +28,9 @@ class MarketsScreen extends StatefulWidget {
 class _MarketsScreenState extends State<MarketsScreen>
     with WidgetsBindingObserver {
   static const _refreshInterval = Duration(minutes: 5);
+  // The server builds a market's stock list in the background on first use.
+  static const _retryDelay = Duration(seconds: 15);
+  static const _maximumRetries = 4;
 
   String _market = 'US';
   MarketMap? _map;
@@ -39,6 +42,8 @@ class _MarketsScreenState extends State<MarketsScreen>
   bool _wasOffline = false;
   int _requestId = 0;
   Timer? _timer;
+  Timer? _retryTimer;
+  int _retries = 0;
 
   bool get _isVisible => widget.isSelected && _routeIsCurrent && _appIsResumed;
 
@@ -74,6 +79,7 @@ class _MarketsScreenState extends State<MarketsScreen>
   @override
   void dispose() {
     _timer?.cancel();
+    _retryTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -83,6 +89,7 @@ class _MarketsScreenState extends State<MarketsScreen>
     _refreshing = false;
     _map = null;
     _heldAssets = const {};
+    _retries = 0;
     _updateTimer();
   }
 
@@ -105,10 +112,27 @@ class _MarketsScreenState extends State<MarketsScreen>
       _timer?.cancel();
       _timer = null;
     }
+    if (!_isVisible || _map != null || _retries == 0) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+    }
+  }
+
+  void _scheduleRetry() {
+    if (!_isVisible ||
+        _map != null ||
+        _retries >= _maximumRetries ||
+        widget.repository.storageStatus.isReadOnlyCache) {
+      return;
+    }
+    _retries++;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(_retryDelay, () => unawaited(_refresh()));
   }
 
   Future<void> _refresh() async {
     if (!_isVisible || _refreshing) return;
+    _retryTimer?.cancel();
     final requestId = ++_requestId;
     setState(() => _refreshing = true);
     final repository = widget.repository;
@@ -124,6 +148,7 @@ class _MarketsScreenState extends State<MarketsScreen>
       _refreshing = false;
     });
     _updateTimer();
+    _scheduleRetry();
   }
 
   Future<Map<String, Asset>> _loadHoldings(

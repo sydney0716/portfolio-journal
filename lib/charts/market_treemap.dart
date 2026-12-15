@@ -238,6 +238,8 @@ class _Sector extends StatelessWidget {
   }
 }
 
+const _minimumTickerSize = 6.0;
+
 class _Tile extends StatefulWidget {
   const _Tile({super.key, required this.tile, this.onOpen});
 
@@ -289,16 +291,46 @@ class _TileState extends State<_Tile> {
                     constraints.maxWidth - AppTheme.space8,
                     constraints.maxHeight - AppTheme.space8,
                   );
-                  if (!_textFits(context, label, style, available, 2)) {
-                    return const SizedBox.expand();
+                  if (_textFits(context, label, style, available, 2)) {
+                    return Center(
+                      child: Text(
+                        label,
+                        style: style,
+                        textAlign: TextAlign.center,
+                      ),
+                    );
                   }
-                  return Center(
-                    child: Text(
-                      label,
-                      style: style,
-                      textAlign: TextAlign.center,
-                    ),
+                  final tickerArea = Size(
+                    constraints.maxWidth - 2,
+                    constraints.maxHeight - 2,
                   );
+                  for (
+                    var size = style.fontSize!;
+                    size >= _minimumTickerSize;
+                    size--
+                  ) {
+                    final tickerStyle = style.copyWith(
+                      fontSize: size,
+                      height: 1,
+                    );
+                    if (_textFits(
+                      context,
+                      tile.ticker,
+                      tickerStyle,
+                      tickerArea,
+                      1,
+                    )) {
+                      return Center(
+                        child: Text(
+                          tile.ticker,
+                          style: tickerStyle,
+                          maxLines: 1,
+                          softWrap: false,
+                        ),
+                      );
+                    }
+                  }
+                  return const SizedBox.expand();
                 },
               ),
             ),

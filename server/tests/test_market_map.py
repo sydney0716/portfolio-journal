@@ -754,6 +754,34 @@ def test_quote_cache_expires_during_open_and_reuses_last_batch_while_closed(
     assert len(seen.quotes) == 3
 
 
+def test_empty_quotes_while_closed_are_retried():
+    quotes = [TossUnavailable("network"), {"247540": TossPrice(110, "KRW", KR_OPEN)}]
+
+    def prices(_):
+        result = quotes.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    toss = SimpleNamespace(prices=prices, stocks=lambda _: {"247540": "KOSDAQ"})
+    store = InMemoryPortfolioStore()
+    member = MarketUniverseMember("247540", "Stock", "배터리", 700)
+    store.upsert_market_universe(StoredMarketUniverse("KR", KR_OPEN, (member,), "toss"))
+    service = MarketMapService(
+        store,
+        toss=toss,
+        now=lambda: KR_OPEN + timedelta(hours=12),
+        previous_closes=lambda queries: dict.fromkeys(queries, 100),
+    )
+
+    assert service.fetch_map("KR").sectors == []
+    recovered = service.fetch_map("KR")
+    assert not recovered.is_open
+    assert [tile.ticker for tile in recovered.sectors[0].tiles] == ["247540"]
+    assert service.fetch_map("KR") == recovered
+    assert quotes == []
+
+
 def test_first_quote_at_open_replaces_preopen_batch_even_if_under_five_minutes(
     fake_sources,
 ):

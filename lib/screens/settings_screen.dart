@@ -141,9 +141,6 @@ class SettingsScreenState extends State<SettingsScreen> {
         _refreshing = false;
         _refreshOutcome = snapshot.refreshOutcome;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(refreshOutcomeMessage(snapshot.refreshOutcome))),
-      );
     } catch (_) {
       if (!mounted) return;
       final outcome = RefreshOutcome.failed(
@@ -155,9 +152,6 @@ class SettingsScreenState extends State<SettingsScreen> {
         _refreshing = false;
         _refreshOutcome = outcome;
       });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(refreshOutcomeMessage(outcome))));
     } finally {
       widget.onRefreshAttempted?.call();
     }

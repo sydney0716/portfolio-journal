@@ -451,7 +451,7 @@ void main() {
     expect(find.text('server-cache · stale'), findsNothing);
   });
 
-  testWidgets('dashboard reports refresh failures without clearing data', (
+  testWidgets('dashboard keeps data without a message when refresh fails', (
     tester,
   ) async {
     final holding = Holding(
@@ -472,7 +472,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('₩170'), findsOneWidget);
-    expect(find.textContaining('Latest price refresh failed'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('dashboard omits stale quote banners', (tester) async {
@@ -533,9 +533,7 @@ void main() {
     );
   });
 
-  testWidgets('dashboard does not show refresh success on failed outcome', (
-    tester,
-  ) async {
+  testWidgets('dashboard shows no message on a failed outcome', (tester) async {
     final holding = Holding(
       asset: _asset,
       quantity: 10,
@@ -564,7 +562,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('₩170'), findsOneWidget);
-    expect(find.textContaining('Latest price refresh failed'), findsWidgets);
+    expect(find.byType(SnackBar), findsNothing);
     expect(find.textContaining('Server quote refresh failed'), findsNothing);
     expect(find.textContaining('cached data'), findsNothing);
     expect(find.textContaining('Latest prices refreshed'), findsNothing);

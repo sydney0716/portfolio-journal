@@ -133,7 +133,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repository.refreshCount, 1);
-    expect(find.textContaining('Latest price refresh failed'), findsWidgets);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('Latest price refresh failed.'), findsOneWidget);
     expect(find.textContaining('Server quote refresh failed'), findsNothing);
     expect(find.textContaining('cached data'), findsNothing);
     expect(find.textContaining('Latest prices refreshed'), findsNothing);

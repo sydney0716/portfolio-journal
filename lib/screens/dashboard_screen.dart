@@ -80,27 +80,11 @@ class DashboardScreenState extends State<DashboardScreen> {
           ? await widget.repository.refreshMarketData()
           : await widget.repository.refresh();
       final marketIndicators = await _loadMarketIndicators();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(refreshOutcomeMessage(snapshot.refreshOutcome)),
-          ),
-        );
-      }
       return _DashboardData(
         snapshot: snapshot,
         marketIndicators: marketIndicators,
       );
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Latest price refresh failed. Try again when connected.',
-            ),
-          ),
-        );
-      }
+    } catch (_) {
       return await _load();
     } finally {
       _refreshInFlight = false;

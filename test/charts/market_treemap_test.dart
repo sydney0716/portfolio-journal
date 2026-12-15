@@ -69,10 +69,54 @@ void main() {
     expect(marketTileColor(-0.03), AppTheme.negative);
     expect(marketTileColor(-0.05), AppTheme.negative);
   });
+
+  testWidgets('small tiles show only the ticker, then a smaller one', (
+    tester,
+  ) async {
+    Future<Text?> labelAt(Size size) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: Center(
+            child: SizedBox.fromSize(
+              size: size,
+              child: MarketTreemap(
+                map: MarketMap(
+                  market: 'US',
+                  asOf: DateTime.utc(2026),
+                  isOpen: false,
+                  sectors: [
+                    MarketMapSector(
+                      name: 'Sector',
+                      marketCap: 1,
+                      tiles: [_tile(1, ticker: 'ABCD')],
+                    ),
+                  ],
+                ),
+                aspectRatio: size.aspectRatio,
+                isHeld: (_) => false,
+                onOpenAsset: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      final text = find.textContaining('ABCD');
+      return text.evaluate().isEmpty ? null : tester.widget<Text>(text);
+    }
+
+    expect((await labelAt(const Size(120, 44)))!.data, 'ABCD\n0.00%');
+    final ticker = (await labelAt(const Size(60, 20)))!;
+    expect((ticker.data, ticker.style!.fontSize), ('ABCD', 12));
+    final small = (await labelAt(const Size(36, 20)))!;
+    expect(small.data, 'ABCD');
+    expect(small.style!.fontSize, inExclusiveRange(5, 12));
+    expect(await labelAt(const Size(10, 10)), isNull);
+  });
 }
 
-MarketMapTile _tile(double cap) => MarketMapTile(
-  ticker: 'T',
+MarketMapTile _tile(double cap, {String ticker = 'T'}) => MarketMapTile(
+  ticker: ticker,
   name: 'Tile',
   marketCap: cap,
   price: 1,
