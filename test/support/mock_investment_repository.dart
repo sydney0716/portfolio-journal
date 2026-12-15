@@ -229,8 +229,14 @@ class MockInvestmentRepository extends InvestmentRepository {
       _notes.values.toList()..sort((a, b) => b.date.compareTo(a.date));
 
   @override
-  Future<void> saveNote(Note note) async {
+  Future<void> saveNote(
+    Note note, {
+    Iterable<Asset> linkedAssets = const [],
+  }) async {
     if (storageStatus.isReadOnlyCache) throw StateError('Read-only cache');
+    for (final asset in [?note.asset, ...linkedAssets]) {
+      _assets.putIfAbsent(asset.ticker, () => asset);
+    }
     _notes[note.id] = note;
   }
 

@@ -180,6 +180,10 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
   List<Asset> get allAssets => _cache.allAssets;
 
   @override
+  Future<List<Asset>> searchMarketAssets(String query) =>
+      _cache.searchMarketAssets(query);
+
+  @override
   void close() {
     _cache.close();
     final client = _client;
@@ -335,13 +339,16 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
   Future<List<Note>> getNotes() => _cache.getNotes();
 
   @override
-  Future<void> saveNote(Note note) => _serializeOperation(
-    () => _replaceRemoteState(
-      LedgerCodec.decode(_cache.buildLedgerWithNote(note)),
-      collectionName: 'notes',
-      recordId: note.id,
-    ),
-  );
+  Future<void> saveNote(Note note, {Iterable<Asset> linkedAssets = const []}) =>
+      _serializeOperation(
+        () => _replaceRemoteState(
+          LedgerCodec.decode(
+            _cache.buildLedgerWithNote(note, linkedAssets: linkedAssets),
+          ),
+          collectionName: 'notes',
+          recordId: note.id,
+        ),
+      );
 
   @override
   Future<void> deleteNote(String id) => _serializeOperation(
@@ -442,16 +449,29 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
       final remote = await _client.fetchState();
       if (remote == null || remote.revision <= expectedRevision) return false;
       final expectedRecord = _recordById(candidate, collectionName, recordId);
-      final remoteRecord = _recordById(
-        collectionName == 'notes'
-            ? LedgerCodec.decode(remote.ledger)
-            : remote.ledger,
-        collectionName,
-        recordId,
-      );
+      final remoteLedger = collectionName == 'notes'
+          ? LedgerCodec.decode(remote.ledger)
+          : remote.ledger;
+      final remoteRecord = _recordById(remoteLedger, collectionName, recordId);
       if ((expectedRecord == null && collectionName != 'notes') ||
           canonicalJson(expectedRecord) != canonicalJson(remoteRecord)) {
         return false;
+      }
+      if (collectionName == 'notes') {
+        final cachedTickers = {for (final asset in allAssets) asset.ticker};
+        final remoteAssets = {
+          for (final asset
+              in (remoteLedger['assets'] as List).cast<Map<String, dynamic>>())
+            asset['ticker']: asset,
+        };
+        for (final asset
+            in (candidate['assets'] as List).cast<Map<String, dynamic>>()) {
+          final ticker = asset['ticker'];
+          if (!cachedTickers.contains(ticker) &&
+              canonicalJson(asset) != canonicalJson(remoteAssets[ticker])) {
+            return false;
+          }
+        }
       }
       await _applyRemoteState(remote, minimumRevision: expectedRevision + 1);
       return true;

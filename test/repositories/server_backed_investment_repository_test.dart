@@ -328,6 +328,83 @@ void main() {
     expect(api.expectedRevisions, [1, 2]);
   });
 
+  test(
+    'searches catalog first and falls back on server failure or offline',
+    () async {
+      final api = _IndicatorHistoryApi(initialLedger);
+      Future<ServerBackedInvestmentRepository> open() =>
+          ServerBackedInvestmentRepository.open(
+            client: api,
+            cacheFile: cacheFile,
+            metadataFile: metadataFile,
+            marketDataService: ServerMarketDataService(api),
+          );
+      final online = await open();
+      final catalog = online.allAssets.single;
+      api.symbolResults = [
+        _fund,
+        Asset.fromJson({
+          ...catalog.toJson(),
+          'ticker': catalog.ticker.toLowerCase(),
+        }),
+        _fund,
+      ];
+      final query = catalog.ticker.toLowerCase();
+      expect(await online.searchAssets(' $query '), [catalog, _fund]);
+      expect(api.searchQueries, [query]);
+
+      api.searchError = const PortfolioServerTransportException('Unavailable');
+      expect(await online.searchAssets(query), [catalog]);
+      api.fetchError = const PortfolioServerTransportException('Offline.');
+      final offline = await open();
+      expect(offline.storageStatus.isReadOnlyCache, isTrue);
+      expect(
+        (await offline.searchAssets(catalog.name.toUpperCase())).single.ticker,
+        catalog.ticker,
+      );
+      expect(api.searchQueries, [query, query]);
+    },
+  );
+
+  test(
+    'saves note and new catalog assets in one revision after a lost response',
+    () async {
+      final api = _FakePortfolioServerApi(initialLedger);
+      Future<ServerBackedInvestmentRepository> open() =>
+          ServerBackedInvestmentRepository.open(
+            client: api,
+            cacheFile: cacheFile,
+            metadataFile: metadataFile,
+            marketDataService: _NoMarketDataService(),
+          );
+      final online = await open();
+      final existing = online.allAssets.single;
+      final note = Note(
+        id: 'linked-note',
+        date: DateTime.utc(2026, 9, 7),
+        title: 'Research',
+        body: 'Compare [[${existing.ticker}]] with [[${_fund.ticker}]]',
+        tags: const [],
+      );
+      api.commitThenTransportError = true;
+      await online.saveNote(
+        note,
+        linkedAssets: [
+          _fund,
+          Asset.fromJson({...existing.toJson(), 'name': 'Provider override'}),
+        ],
+      );
+      expect(api.state!.revision, 2);
+      expect(api.expectedRevisions, [1]);
+      final reopened = await open();
+      expect((await reopened.getNotes()).single.toJson(), note.toJson());
+      expect(
+        reopened.allAssets.map((asset) => asset.toJson()),
+        unorderedEquals([existing.toJson(), _fund.toJson()]),
+      );
+    },
+  );
+
   test('round-trips note edits and reconciles a committed delete', () async {
     final api = _FakePortfolioServerApi(initialLedger);
     Future<ServerBackedInvestmentRepository> open() =>
@@ -649,9 +726,28 @@ class _FakePortfolioServerApi implements PortfolioServerApi {
   }
 }
 
+const _fund = Asset(
+  ticker: 'VOO',
+  name: 'Vanguard S&P 500 ETF',
+  type: AssetType.etf,
+  market: 'US',
+  sector: '',
+);
+
 class _IndicatorHistoryApi extends _FakePortfolioServerApi
     implements PortfolioServerMarketDataApi {
   _IndicatorHistoryApi(super.ledger);
+
+  List<Asset> symbolResults = const [];
+  final searchQueries = <String>[];
+  PortfolioServerException? searchError;
+
+  @override
+  Future<List<Asset>> searchMarketAssets(String query) async {
+    searchQueries.add(query);
+    if (searchError case final error?) throw error;
+    return symbolResults;
+  }
 
   ({PortfolioServerMarketAsset asset, String range, String interval})?
   lastHistoryRequest;

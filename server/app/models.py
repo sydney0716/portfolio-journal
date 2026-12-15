@@ -437,6 +437,17 @@ class PortfolioStateResponse(BaseModel):
     ledger: LedgerDocument
 
 
+class SymbolSearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=1, max_length=50)
+
+
+class SymbolSearchResult(AssetDocument):
+    type: Literal["stock", "etf"]
+    market: Literal["US", "KR"]
+
+
 class MarketAssetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

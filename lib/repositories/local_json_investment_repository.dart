@@ -114,6 +114,10 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
   }
 
   @override
+  Future<List<Asset>> searchMarketAssets(String query) =>
+      _marketDataService.searchAssets(query);
+
+  @override
   Future<PortfolioSnapshot> getSnapshot() async {
     return _buildSnapshot();
   }
@@ -375,21 +379,39 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
   }
 
   @override
-  Future<void> saveNote(Note note) => _serializeOperation(
-    () => _replaceLedgerDocumentNow(buildLedgerWithNote(note)),
-  );
+  Future<void> saveNote(Note note, {Iterable<Asset> linkedAssets = const []}) =>
+      _serializeOperation(
+        () => _replaceLedgerDocumentNow(
+          buildLedgerWithNote(note, linkedAssets: linkedAssets),
+        ),
+      );
 
   @override
   Future<void> deleteNote(String id) => _serializeOperation(
     () => _replaceLedgerDocumentNow(buildLedgerWithoutNote(id)),
   );
 
-  Map<String, dynamic> buildLedgerWithNote(Note note) {
-    final notes = {for (final item in _state.notes) item.id: item};
-    notes[note.id] = note;
+  Map<String, dynamic> buildLedgerWithNote(
+    Note note, {
+    Iterable<Asset> linkedAssets = const [],
+  }) {
+    final assets = {
+      for (final asset in _state.assets.values)
+        asset.ticker.toUpperCase(): asset,
+    };
+    final noteAsset = note.asset;
+    final canonical = noteAsset == null
+        ? null
+        : assets.putIfAbsent(noteAsset.ticker.toUpperCase(), () => noteAsset);
+    for (final asset in linkedAssets) {
+      assets.putIfAbsent(asset.ticker.toUpperCase(), () => asset);
+    }
+    final notes = {for (final item in _state.notes) item.id: item.toJson()};
+    notes[note.id] = {...note.toJson(), 'asset': ?canonical?.toJson()};
     return {
       ...exportLedgerDocument(),
-      'notes': [for (final item in notes.values) item.toJson()],
+      'assets': [for (final asset in assets.values) asset.toJson()],
+      'notes': notes.values.toList(),
     };
   }
 

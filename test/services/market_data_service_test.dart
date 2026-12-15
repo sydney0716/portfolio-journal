@@ -196,6 +196,9 @@ class _FakeUpbitMarketDataService extends UpbitMarketDataService {
 }
 
 class _FakeServerMarketDataApi implements PortfolioServerMarketDataApi {
+  @override
+  Future<List<Asset>> searchMarketAssets(String query) async => const [];
+
   _FakeServerMarketDataApi({this.historyFreshnessStatus = 'stale'});
 
   List<PortfolioServerMarketAsset> assets = const [];

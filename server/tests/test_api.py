@@ -1,8 +1,10 @@
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from support import InMemoryPortfolioStore
 
+from app import symbol_search
 from app.config import Settings
 from app.main import create_app
 from app.market_data import (
@@ -24,6 +26,49 @@ from app.store import StoredMarketCandle
 TOKEN = "test-token-that-is-at-least-thirty-two-characters"
 AUTHORIZATION = {"Authorization": f"Bearer {TOKEN}"}
 NOW = datetime(2026, 8, 8, tzinfo=UTC)
+
+
+def test_symbol_search_requires_token_and_validates_query(monkeypatch):
+    calls = []
+
+    def fake_search(query, **_):
+        calls.append(query)
+        quotes = [{"symbol": "VOO", "exchange": "PCX", "quoteType": "ETF"}]
+        return SimpleNamespace(response={"quotes": quotes}, quotes=quotes)
+
+    monkeypatch.setattr(symbol_search.yfinance, "Search", fake_search)
+    api = client()
+    endpoint = "/v1/market-data/symbol-search"
+    assert api.post(endpoint, json={"query": "VOO"}).status_code == 401
+    for query in ("", "x" * 51, 123):
+        response = api.post(endpoint, headers=AUTHORIZATION, json={"query": query})
+        assert response.status_code == 422
+    response = api.post(endpoint, headers=AUTHORIZATION, json={"query": "VOO"})
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "ticker": "VOO",
+            "name": "VOO",
+            "type": "etf",
+            "market": "US",
+            "currency": "USD",
+            "sector": "",
+        }
+    ]
+    assert calls == ["VOO"]
+
+
+def test_symbol_search_returns_503_on_provider_failure(monkeypatch):
+    def fail(*_, **__):
+        raise OSError("provider unavailable")
+
+    monkeypatch.setattr(symbol_search.yfinance, "Search", fail)
+    response = client().post(
+        "/v1/market-data/symbol-search",
+        headers=AUTHORIZATION,
+        json={"query": "VOO"},
+    )
+    assert response.status_code == 503
 
 
 def ledger(

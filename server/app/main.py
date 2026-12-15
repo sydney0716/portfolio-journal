@@ -25,6 +25,8 @@ from .models import (
     MarketDataSnapshotResponse,
     PortfolioStateResponse,
     PortfolioWriteRequest,
+    SymbolSearchRequest,
+    SymbolSearchResult,
 )
 from .store import (
     ApplicationStore,
@@ -33,6 +35,7 @@ from .store import (
     RevisionConflict,
     StoredPortfolio,
 )
+from .symbol_search import search_symbols
 
 _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._~%:+/=-]{1,200}$")
 
@@ -189,6 +192,22 @@ def create_app(
     ) -> MarketDataHistoryResponse:
         try:
             return resolved_market_history_service.fetch_history(request)
+        except MarketDataUnavailable as error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(error),
+            ) from error
+
+    @app.post(
+        "/v1/market-data/symbol-search",
+        response_model=list[SymbolSearchResult],
+        dependencies=[Depends(authorize)],
+    )
+    def get_symbol_search(request: SymbolSearchRequest) -> list[SymbolSearchResult]:
+        try:
+            if resolved_settings.market_data_provider == "disabled":
+                raise MarketDataUnavailable("Server market data is disabled.")
+            return search_symbols(request.query)
         except MarketDataUnavailable as error:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

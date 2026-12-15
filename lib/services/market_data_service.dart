@@ -12,6 +12,8 @@ abstract class MarketDataService {
   const MarketDataService();
   void close() {}
 
+  Future<List<Asset>> searchAssets(String query) async => const [];
+
   Future<MarketDataSnapshot> fetchSnapshot(
     Iterable<Asset> assets, {
     bool includeExchangeRates = true,
@@ -99,6 +101,10 @@ class CompositeMarketDataService extends MarketDataService {
 
   final UpbitMarketDataService _upbit;
   final MarketDataService? securitiesAndFx;
+
+  @override
+  Future<List<Asset>> searchAssets(String query) =>
+      securitiesAndFx?.searchAssets(query) ?? super.searchAssets(query);
 
   @override
   Future<MarketDataSnapshot> fetchSnapshot(
@@ -227,6 +233,17 @@ class ServerMarketDataService extends MarketDataService {
   const ServerMarketDataService(this._api);
 
   final PortfolioServerMarketDataApi _api;
+
+  @override
+  Future<List<Asset>> searchAssets(String query) async {
+    try {
+      return await _api.searchMarketAssets(query);
+    } on PortfolioServerException {
+      return const [];
+    } on FormatException {
+      return const [];
+    }
+  }
 
   @override
   Future<MarketDataSnapshot> fetchSnapshot(

@@ -100,6 +100,7 @@ void main() {
     expect(saved.tags, ['review', 'earnings']);
 
     await _tapText(tester, 'Portfolio review');
+    await _tapText(tester, 'Edit');
     await tester.tap(find.byKey(const Key('note-editor-asset')));
     await tester.pumpAndSettle();
     await _tapText(tester, 'Apple Inc.');
@@ -109,6 +110,12 @@ void main() {
     expect(updated.id, saved.id);
     expect(updated.title, 'Apple review');
     expect(updated.asset?.ticker, 'AAPL');
+
+    await _tapText(tester, 'Apple review');
+    await tester.tap(find.byTooltip('Clear asset'));
+    await tester.pumpAndSettle();
+    await _tapText(tester, 'Save');
+    expect((await repository.getNotes()).single.asset, isNull);
 
     await _tapText(tester, 'Apple review');
     await _tapText(tester, 'Delete');
@@ -146,6 +153,49 @@ void main() {
     }
     await _tapText(tester, 'Cancel');
     expect(find.text('Cached note'), findsOneWidget);
+  });
+
+  testWidgets('inserts an asset link at the caret and opens Asset Detail', (
+    tester,
+  ) async {
+    final repository = _JournalRepository();
+    await _pumpJournal(tester, repository);
+    await _tapText(tester, 'Notes');
+    await _tapText(tester, 'New note');
+    final body = find.byKey(const Key('note-editor-body'));
+    expect(body, findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('note-editor-title')),
+      'Research',
+    );
+    await tester.enterText(body, '**Compare**  today\n\n[[UNKNOWN]]');
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '**Compare** [[ today\n\n[[UNKNOWN]]',
+        selection: TextSelection.collapsed(offset: 14),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'VOO');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await _tapText(tester, _researchFund.name);
+    expect(
+      tester.widget<TextFormField>(body).controller!.text,
+      '**Compare** [[VOO]] today\n\n[[UNKNOWN]]',
+    );
+    await _tapText(tester, 'Preview');
+    expect(body, findsNothing);
+    expect(find.text('[[UNKNOWN]]', findRichText: true), findsOneWidget);
+    await _tapText(tester, 'Save');
+
+    expect(find.text('Compare ${_researchFund.name} today'), findsOneWidget);
+    expect(repository.allAssets.map((asset) => asset.ticker), contains('VOO'));
+    await _tapText(tester, 'Research');
+    expect(body, findsNothing);
+    await tester.tapOnText(find.textRange.ofSubstring(_researchFund.name).last);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, _researchFund.name), findsOneWidget);
   });
 
   testWidgets(
@@ -399,7 +449,19 @@ Future<void> _selectNoteFilter(
   await _tapText(tester, option);
 }
 
+const _researchFund = Asset(
+  ticker: 'VOO',
+  name: 'Vanguard S&P 500 ETF',
+  type: AssetType.etf,
+  market: 'US',
+  sector: '',
+);
+
 class _JournalRepository extends MockInvestmentRepository {
+  @override
+  Future<List<Asset>> searchMarketAssets(String query) async =>
+      query.toUpperCase() == 'VOO' ? [_researchFund] : [];
+
   _JournalRepository({this.readOnly = false, this.cachedNotes})
     : super.seeded() {
     final apple = allAssets.firstWhere((asset) => asset.ticker == 'AAPL');

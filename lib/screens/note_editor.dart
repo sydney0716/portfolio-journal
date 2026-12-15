@@ -5,7 +5,10 @@ import '../repositories/investment_repository.dart';
 import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
+import '../widgets/asset_picker.dart';
 import '../widgets/calendar_date_field.dart';
+import '../widgets/note_markdown.dart';
+import 'asset_detail_screen.dart';
 
 Future<bool?> showNoteEditor(
   BuildContext context,
@@ -47,8 +50,10 @@ class _NoteEditorState extends State<_NoteEditor> {
   final _form = GlobalKey<FormState>();
   late final _id =
       widget.note?.id ?? 'note-${DateTime.now().microsecondsSinceEpoch}';
-  late final _assets = widget.repository.allAssets;
   late Asset? _asset = widget.note?.asset;
+  final _pickedAssets = <String, Asset>{};
+  late bool _preview = widget.note != null;
+  bool _pickingLink = false;
   late final _date = TextEditingController(
     text: formatDateInput(widget.note?.date ?? DateTime.now()),
   );
@@ -60,6 +65,11 @@ class _NoteEditorState extends State<_NoteEditor> {
   String? _error;
 
   bool get _readOnly => widget.repository.storageStatus.isReadOnlyCache;
+
+  Iterable<Asset> get _previewAssets => [
+    ..._pickedAssets.values,
+    ...widget.repository.allAssets,
+  ];
 
   List<String> get _parsedTags =>
       _tags.text == _initialTags && widget.note != null
@@ -76,7 +86,13 @@ class _NoteEditorState extends State<_NoteEditor> {
   }
 
   Future<void> _save() async {
-    if (_busy || _readOnly || !_form.currentState!.validate()) return;
+    if (_busy || _readOnly) return;
+    if (!_form.currentState!.validate()) {
+      if (_preview && _body.text.runes.length > Note.maxBodyLength) {
+        setState(() => _preview = false);
+      }
+      return;
+    }
     final original = widget.note;
     final date = parseDateInput(_date.text)!;
     final note = Note(
@@ -90,8 +106,55 @@ class _NoteEditorState extends State<_NoteEditor> {
       tags: _parsedTags,
     );
     await _submit(
-      () => widget.repository.saveNote(note),
+      () => widget.repository.saveNote(
+        note,
+        linkedAssets: NoteMarkdown.referencedAssets(
+          note.body,
+          _pickedAssets.values,
+        ),
+      ),
       'Could not save note',
+    );
+  }
+
+  Future<void> _pickAsset() async {
+    final asset = await AssetPicker.show(context, widget.repository);
+    if (!mounted || asset == null) return;
+    setState(() {
+      _asset = asset;
+      _pickedAssets[asset.ticker.toUpperCase()] = asset;
+    });
+  }
+
+  Future<void> _bodyChanged(String text) async {
+    final selection = _body.selection;
+    final end = selection.baseOffset;
+    if (_pickingLink ||
+        !selection.isCollapsed ||
+        end < 2 ||
+        !text.startsWith('[[', end - 2)) {
+      return;
+    }
+    _pickingLink = true;
+    final asset = await AssetPicker.show(context, widget.repository);
+    if (!mounted) return;
+    _pickingLink = false;
+    if (asset == null || _body.text != text) return;
+    final link = '[[${asset.ticker}]]';
+    final start = end - 2;
+    _pickedAssets[asset.ticker.toUpperCase()] = asset;
+    _body.value = TextEditingValue(
+      text: text.replaceRange(start, end, link),
+      selection: TextSelection.collapsed(offset: start + link.length),
+    );
+  }
+
+  void _openAsset(Asset asset) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) =>
+            AssetDetailScreen(repository: widget.repository, asset: asset),
+      ),
     );
   }
 
@@ -156,24 +219,28 @@ class _NoteEditorState extends State<_NoteEditor> {
         children: [
           if (_error case final String error)
             Text(error, style: const TextStyle(color: AppTheme.negative)),
-          DropdownButtonFormField<String>(
+          InkWell(
             key: const Key('note-editor-asset'),
-            initialValue: _asset?.ticker ?? '',
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Asset'),
-            items: [
-              const DropdownMenuItem(value: '', child: Text('None')),
-              for (final asset in _assets)
-                DropdownMenuItem(
-                  value: asset.ticker,
-                  child: Text(asset.name, overflow: TextOverflow.ellipsis),
-                ),
-            ],
-            onChanged: editable
-                ? (ticker) => _asset = _assets
-                      .where((asset) => asset.ticker == ticker)
-                      .firstOrNull
-                : null,
+            onTap: editable ? _pickAsset : null,
+            child: InputDecorator(
+              decoration: InputDecoration(
+                labelText: 'Asset',
+                enabled: editable,
+                suffixIcon: !editable
+                    ? null
+                    : _asset == null
+                    ? const Icon(Icons.arrow_drop_down)
+                    : IconButton(
+                        tooltip: 'Clear asset',
+                        onPressed: () => setState(() => _asset = null),
+                        icon: const Icon(Icons.clear),
+                      ),
+              ),
+              child: Text(
+                _asset?.name ?? 'None',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ),
           CalendarDateField(
             fieldKey: const Key('note-editor-date'),
@@ -198,18 +265,44 @@ class _NoteEditorState extends State<_NoteEditor> {
               return null;
             },
           ),
-          TextFormField(
-            key: const Key('note-editor-body'),
-            controller: _body,
-            enabled: editable,
-            minLines: 4,
-            maxLines: 8,
-            decoration: const InputDecoration(labelText: 'Body'),
-            validator: (value) =>
-                (value ?? '').runes.length > Note.maxBodyLength
-                ? 'Use at most ${Note.maxBodyLength} characters'
-                : null,
+          if (!_readOnly)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: false, label: Text('Edit')),
+                  ButtonSegment(value: true, label: Text('Preview')),
+                ],
+                selected: {_preview},
+                onSelectionChanged: editable
+                    ? (selection) => setState(() => _preview = selection.single)
+                    : null,
+                showSelectedIcon: false,
+              ),
+            ),
+          Visibility(
+            visible: !_preview,
+            maintainState: true,
+            child: TextFormField(
+              key: const Key('note-editor-body'),
+              controller: _body,
+              enabled: editable,
+              minLines: 4,
+              maxLines: 8,
+              decoration: const InputDecoration(labelText: 'Body'),
+              onChanged: _bodyChanged,
+              validator: (value) =>
+                  (value ?? '').runes.length > Note.maxBodyLength
+                  ? 'Use at most ${Note.maxBodyLength} characters'
+                  : null,
+            ),
           ),
+          if (_preview)
+            NoteMarkdown(
+              body: _body.text,
+              assets: _previewAssets,
+              onAssetTap: _openAsset,
+            ),
           TextFormField(
             key: const Key('note-editor-tags'),
             controller: _tags,

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../models/asset.dart';
+
 class PortfolioServerState {
   const PortfolioServerState({
     required this.serverId,
@@ -389,6 +391,8 @@ abstract class PortfolioServerApi {
 }
 
 abstract class PortfolioServerMarketDataApi {
+  Future<List<Asset>> searchMarketAssets(String query);
+
   Future<PortfolioServerMarketSnapshot> fetchMarketData({
     required Iterable<PortfolioServerMarketAsset> assets,
     required bool includeExchangeRates,
@@ -479,7 +483,7 @@ class HttpPortfolioServerClient
       await _transport(() => response.drain<void>().timeout(timeout));
       return null;
     }
-    final body = await _decodeSuccess(response);
+    final body = await _decodeSuccess<Map<String, dynamic>>(response);
     return PortfolioServerState.fromJson(body);
   }
 
@@ -502,7 +506,7 @@ class HttpPortfolioServerClient
         currentRevision: currentRevision is num ? currentRevision.toInt() : 0,
       );
     }
-    final body = await _decodeSuccess(response);
+    final body = await _decodeSuccess<Map<String, dynamic>>(response);
     return PortfolioServerState.fromJson(body);
   }
 
@@ -542,6 +546,33 @@ class HttpPortfolioServerClient
     return PortfolioServerMarketHistory.fromJson(
       await _decodeSuccess(response),
     );
+  }
+
+  @override
+  Future<List<Asset>> searchMarketAssets(String query) async {
+    final response = await _request(
+      'POST',
+      uri: _endpointUri('/v1/market-data/symbol-search'),
+      requestTimeout: marketDataTimeout,
+      body: {'query': query},
+    );
+    final results = await _decodeSuccess<List<dynamic>>(response);
+    return [
+      for (final result in results)
+        switch (result) {
+          {
+            'ticker': String ticker,
+            'name': String name,
+            'type': 'stock' || 'etf',
+            'market': 'US' || 'KR',
+            'currency': 'USD' || 'KRW',
+            'sector': String _,
+          }
+              when ticker.isNotEmpty && name.isNotEmpty =>
+            Asset.fromJson(_jsonMap(result)),
+          _ => throw const FormatException('Invalid symbol search result.'),
+        },
+    ];
   }
 
   Future<HttpClientResponse> _request(
@@ -620,9 +651,7 @@ class HttpPortfolioServerClient
     return baseUrl.replace(path: '$basePath$endpointPath');
   }
 
-  Future<Map<String, dynamic>> _decodeSuccess(
-    HttpClientResponse response,
-  ) async {
+  Future<T> _decodeSuccess<T>(HttpClientResponse response) async {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       await _transport(() => response.drain<void>().timeout(timeout));
       final message = switch (response.statusCode) {
@@ -634,13 +663,13 @@ class HttpPortfolioServerClient
       };
       throw PortfolioServerException(message, statusCode: response.statusCode);
     }
-    return _decodeBody(response);
+    return _transport(() => _readBody<T>(response));
   }
 
   Future<Map<String, dynamic>> _decodeBody(HttpClientResponse response) =>
       _transport(() => _readBody(response));
 
-  Future<Map<String, dynamic>> _readBody(HttpClientResponse response) async {
+  Future<T> _readBody<T>(HttpClientResponse response) async {
     final bytes = <int>[];
     await for (final chunk in response.timeout(timeout)) {
       bytes.addAll(chunk);
@@ -650,10 +679,11 @@ class HttpPortfolioServerClient
         );
       }
     }
-    if (bytes.isEmpty) return const {};
     try {
-      final value = jsonDecode(utf8.decode(bytes));
-      if (value is! Map<String, dynamic>) {
+      final value = bytes.isEmpty
+          ? const <String, dynamic>{}
+          : jsonDecode(utf8.decode(bytes));
+      if (value is! T) {
         throw const FormatException();
       }
       return value;

@@ -80,6 +80,7 @@ class _JournalNotesTabState extends State<_JournalNotesTab>
   }
 
   Widget _buildNotes(BuildContext context, List<Note> notes) {
+    final catalog = widget.repository.allAssets;
     final assets = {
       for (final note in notes)
         if (note.asset case final Asset asset) asset.ticker: asset.name,
@@ -146,9 +147,7 @@ class _JournalNotesTabState extends State<_JournalNotesTab>
                 itemCount: visible.length,
                 itemBuilder: (context, index) {
                   final note = visible[index];
-                  final preview = const LineSplitter()
-                      .convert(note.body)
-                      .firstOrNull;
+                  final preview = NoteMarkdown.firstLine(note.body, catalog);
                   return ListTile(
                     key: ValueKey('note-${note.id}'),
                     contentPadding: EdgeInsets.zero,
@@ -163,7 +162,7 @@ class _JournalNotesTabState extends State<_JournalNotesTab>
                             ...note.tags,
                           ].join(' · '),
                         ),
-                        if (preview != null && preview.isNotEmpty)
+                        if (preview.isNotEmpty)
                           Text(
                             preview,
                             maxLines: 1,

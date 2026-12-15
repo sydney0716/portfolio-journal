@@ -9,6 +9,7 @@ import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
 import '../utils/transaction_pnl.dart';
 import '../widgets/data_state_views.dart';
+import '../widgets/note_markdown.dart';
 import 'note_editor.dart';
 import 'transaction_dialogs/transaction_journal_dialog.dart';
 

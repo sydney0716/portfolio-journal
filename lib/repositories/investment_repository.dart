@@ -21,6 +21,32 @@ abstract class InvestmentRepository {
   List<Asset> get allAssets;
   RepositoryStorageStatus get storageStatus => RepositoryStorageStatus.local;
 
+  Future<List<Asset>> searchAssets(String query) async {
+    final trimmed = query.trim();
+    final remote =
+        trimmed.isEmpty ||
+            trimmed.runes.length > 50 ||
+            storageStatus.isReadOnlyCache
+        ? const <Asset>[]
+        : await searchMarketAssets(trimmed);
+    final catalog = allAssets;
+    final knownTickers = {
+      for (final asset in catalog) asset.ticker.toUpperCase(),
+    };
+    final match = trimmed.toLowerCase();
+    return [
+      for (final asset in catalog)
+        if (asset.ticker.toLowerCase().contains(match) ||
+            asset.name.toLowerCase().contains(match))
+          asset,
+      if (!storageStatus.isReadOnlyCache)
+        for (final asset in remote)
+          if (knownTickers.add(asset.ticker.toUpperCase())) asset,
+    ];
+  }
+
+  Future<List<Asset>> searchMarketAssets(String query) async => const [];
+
   Future<PortfolioSnapshot> getSnapshot();
   Future<PortfolioSnapshot> refresh();
   Future<bool> reconnect() async => false;
@@ -54,7 +80,7 @@ abstract class InvestmentRepository {
   Future<List<TradeJournalEntry>> getEntries();
   Future<void> saveEntry(TradeJournalEntry entry);
   Future<List<Note>> getNotes();
-  Future<void> saveNote(Note note);
+  Future<void> saveNote(Note note, {Iterable<Asset> linkedAssets = const []});
   Future<void> deleteNote(String id);
   void close() {}
 }

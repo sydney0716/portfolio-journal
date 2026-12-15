@@ -205,45 +205,92 @@ void main() {
     expect((await reopened.getTransactions()).single.id, 'before-v3');
   });
 
-  test('persists note edits and deletes while preserving trades', () async {
-    Future<LocalJsonInvestmentRepository> open() =>
-        LocalJsonInvestmentRepository.open(
-          storageFile: storageFile,
-          marketDataService: _FakeMarketDataService(const {}),
-        );
-    final repository = await open();
-    await repository.addTransaction(_buy(_asset, id: 'note-test-buy'));
-    final before = repository.exportLedgerDocument();
+  test(
+    'persists note assets with the note and preserves catalog entries',
+    () async {
+      Future<LocalJsonInvestmentRepository> open() =>
+          LocalJsonInvestmentRepository.open(
+            storageFile: storageFile,
+            marketDataService: _FakeMarketDataService(const {}),
+          );
+      final repository = await open();
+      await repository.addTransaction(_buy(_asset, id: 'note-test-buy'));
+      final before = repository.exportLedgerDocument();
 
-    Note note(String title, {Asset? asset}) => Note(
-      id: 'research',
-      asset: asset,
-      date: DateTime.utc(2035, 9, 2),
-      title: title,
-      body: '  Plain text\nNext line  ',
-      tags: const ['research'],
-    );
+      Note note(String title, {Asset? asset}) => Note(
+        id: 'research',
+        asset: asset,
+        date: DateTime.utc(2035, 9, 2),
+        title: title,
+        body: '  Plain text\nNext line  ',
+        tags: const ['research'],
+      );
 
-    final authored = note('Earnings', asset: _asset);
-    await repository.saveNote(authored);
-    expect((await repository.getNotes()).single.toJson(), authored.toJson());
-    final invalid = note(
-      'Invalid',
-      asset: Asset.fromJson({..._asset.toJson(), 'ticker': 'MISSING'}),
-    );
-    await expectLater(repository.saveNote(invalid), throwsFormatException);
-    final edited = note('Review');
-    await repository.saveNote(edited);
+      const fund = Asset(
+        ticker: 'ETF',
+        name: 'Research Fund',
+        type: AssetType.etf,
+        market: 'US',
+        sector: '',
+      );
+      const linked = Asset(
+        ticker: '005930',
+        name: 'Samsung Electronics',
+        type: AssetType.stock,
+        market: 'KR',
+        sector: '',
+        currency: 'KRW',
+      );
+      final authored = note('Earnings', asset: fund);
+      await repository.saveNote(
+        authored,
+        linkedAssets: [
+          linked,
+          fund,
+          Asset.fromJson({
+            ..._asset.toJson(),
+            'ticker': _asset.ticker.toLowerCase(),
+            'name': 'Provider override',
+          }),
+        ],
+      );
+      expect((await repository.getNotes()).single.toJson(), authored.toJson());
+      final withAssets = repository.exportLedgerDocument();
+      expect(
+        withAssets['assets'],
+        unorderedEquals([_asset.toJson(), fund.toJson(), linked.toJson()]),
+      );
+      await expectLater(
+        repository.saveNote(
+          note('Invalid'),
+          linkedAssets: [
+            Asset.fromJson({...fund.toJson(), 'ticker': ' bad '}),
+          ],
+        ),
+        throwsFormatException,
+      );
+      expect((await open()).exportLedgerDocument(), withAssets);
+      expect(
+        (await repository.searchAssets('sAmSuNg')).single.ticker,
+        '005930',
+      );
+      final edited = note('Review');
+      await repository.saveNote(edited);
 
-    final reopened = await open();
-    expect((await reopened.getNotes()).single.toJson(), edited.toJson());
-    expect(reopened.exportLedgerDocument(), {
-      ...before,
-      'notes': [edited.toJson()],
-    });
-    await reopened.deleteNote(edited.id);
-    expect((await open()).exportLedgerDocument(), before);
-  });
+      final reopened = await open();
+      expect((await reopened.getNotes()).single.toJson(), edited.toJson());
+      expect(reopened.exportLedgerDocument(), {
+        ...before,
+        'assets': withAssets['assets'],
+        'notes': [edited.toJson()],
+      });
+      await reopened.deleteNote(edited.id);
+      expect((await open()).exportLedgerDocument(), {
+        ...before,
+        'assets': withAssets['assets'],
+      });
+    },
+  );
 
   test('reads legacy v1 ledgers and rejects profiles in them', () async {
     final repository = await LocalJsonInvestmentRepository.open(
