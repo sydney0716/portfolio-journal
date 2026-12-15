@@ -5,6 +5,7 @@ export 'asset_profile.dart';
 export 'exchange_rates.dart';
 export 'holding.dart';
 export 'market_indicator.dart';
+export 'market_map.dart';
 export 'market_refresh_preferences.dart';
 export 'note.dart';
 export 'portfolio_snapshot.dart';

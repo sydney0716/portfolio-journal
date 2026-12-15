@@ -273,6 +273,13 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
   }
 
   @override
+  Future<MarketMap?> fetchMarketMap(String market) async {
+    if (!_serverAvailable) return null;
+    final map = await _cache.fetchMarketMap(market);
+    return _serverAvailable ? map : null;
+  }
+
+  @override
   Future<AssetPriceHistory> fetchAssetPriceHistory(
     Asset asset, {
     MarketHistoryRange range = MarketHistoryRange.sixMonths,

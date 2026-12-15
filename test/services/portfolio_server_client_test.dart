@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:portfolio_journal/models/market_map.dart';
 import 'package:portfolio_journal/services/portfolio_server_client.dart';
 
 void main() {
@@ -76,6 +77,67 @@ void main() {
       );
     },
   );
+
+  test(
+    'posts an authenticated market selection and decodes the 10a map',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      final requestFuture = server.first;
+      final client = HttpPortfolioServerClient(
+        baseUrl: Uri.parse('http://127.0.0.1:${server.port}/api'),
+        bearerToken: 'private-token',
+      );
+      addTearDown(client.close);
+
+      final mapFuture = client.fetchMarketMap('US');
+      final request = await requestFuture;
+      expect(request.method, 'POST');
+      expect(request.uri.path, '/api/v1/market-data/map');
+      expect(
+        request.headers.value(HttpHeaders.authorizationHeader),
+        'Bearer private-token',
+      );
+      expect(jsonDecode(await utf8.decoder.bind(request).join()), {
+        'market': 'US',
+      });
+      request.response.write(jsonEncode(_marketMapResponse()));
+      await request.response.close();
+
+      expect((await mapFuture).sectors.single.tiles.single.ticker, 'BRK.B');
+    },
+  );
+
+  test(
+    'decodes the market map wire fields and preserves fractional changes',
+    () {
+      final map = MarketMap.fromJson(_marketMapResponse());
+      expect(map.market, 'US');
+      expect(map.asOf, DateTime.utc(2026, 6, 1, 17, 30));
+      expect(map.isOpen, isTrue);
+      final sector = map.sectors.single;
+      expect(sector.name, 'Financials');
+      expect(sector.marketCap, 1000);
+      final tile = sector.tiles.single;
+      expect(tile.ticker, 'BRK.B');
+      expect(tile.name, 'Berkshire Hathaway');
+      expect(tile.marketCap, 1000);
+      expect(tile.price, 499.5);
+      expect(tile.changePercent, -0.0177);
+      expect(tile.currency, 'USD');
+    },
+  );
+
+  test('rejects an invalid timestamp and an empty map', () {
+    expect(
+      () => MarketMap.fromJson({..._marketMapResponse(), 'asOf': 'invalid'}),
+      throwsFormatException,
+    );
+    expect(
+      () => MarketMap.fromJson({..._marketMapResponse(), 'sectors': []}),
+      throwsFormatException,
+    );
+  });
 
   test('fetches authenticated server market data', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -260,3 +322,25 @@ Map<String, dynamic> _marketHistory({String status = 'fresh'}) {
     'failedSymbols': <dynamic>[],
   };
 }
+
+Map<String, dynamic> _marketMapResponse() => {
+  'market': 'US',
+  'asOf': '2026-06-01T17:30:00Z',
+  'isOpen': true,
+  'sectors': [
+    {
+      'name': 'Financials',
+      'marketCap': 1000,
+      'tiles': [
+        {
+          'ticker': 'BRK.B',
+          'name': 'Berkshire Hathaway',
+          'marketCap': 1000,
+          'price': 499.5,
+          'changePercent': -0.0177,
+          'currency': 'USD',
+        },
+      ],
+    },
+  ],
+};

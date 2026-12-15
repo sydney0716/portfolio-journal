@@ -54,6 +54,47 @@ void main() {
   });
 
   test(
+    'keeps market maps optional and makes no request in read-only mode',
+    () async {
+      final api = _IndicatorHistoryApi(initialLedger)
+        ..marketMap = MarketMap(
+          market: 'US',
+          asOf: DateTime.utc(2026),
+          isOpen: false,
+          sectors: const [],
+        );
+      Future<ServerBackedInvestmentRepository> open() =>
+          ServerBackedInvestmentRepository.open(
+            client: api,
+            cacheFile: cacheFile,
+            metadataFile: metadataFile,
+            marketDataService: CompositeMarketDataService(
+              securitiesAndFx: ServerMarketDataService(api),
+            ),
+          );
+
+      final online = await open();
+      expect(await online.fetchMarketMap('US'), same(api.marketMap));
+      expect(await online.fetchMarketMap('KR'), isNull);
+      expect(online.storageStatus.isReadOnlyCache, isFalse);
+      expect(api.marketMapRequests, ['US', 'KR']);
+      online.close();
+
+      api.fetchError = const PortfolioServerTransportException('offline');
+      final offline = await open();
+      addTearDown(offline.close);
+      expect(offline.storageStatus.isReadOnlyCache, isTrue);
+      expect(await offline.fetchMarketMap('US'), isNull);
+      expect(api.marketMapRequests, ['US', 'KR']);
+
+      api.fetchError = null;
+      expect(await offline.reconnect(), isTrue);
+      expect(await offline.fetchMarketMap('US'), same(api.marketMap));
+      expect(api.marketMapRequests, ['US', 'KR', 'US']);
+    },
+  );
+
+  test(
     'requests daily indicator history with the snapshot ID and currency',
     () async {
       final api = _IndicatorHistoryApi(initialLedger);
@@ -737,6 +778,20 @@ const _fund = Asset(
 class _IndicatorHistoryApi extends _FakePortfolioServerApi
     implements PortfolioServerMarketDataApi {
   _IndicatorHistoryApi(super.ledger);
+
+  final marketMapRequests = <String>[];
+  MarketMap? marketMap;
+
+  @override
+  Future<MarketMap> fetchMarketMap(String market) async {
+    marketMapRequests.add(market);
+    final map = marketMap;
+    if (map != null && map.market == market) return map;
+    throw const PortfolioServerException(
+      'Market unavailable.',
+      statusCode: HttpStatus.serviceUnavailable,
+    );
+  }
 
   List<Asset> symbolResults = const [];
   final searchQueries = <String>[];

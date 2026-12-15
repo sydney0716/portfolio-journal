@@ -5,12 +5,15 @@ import 'dart:io';
 import '../models/asset.dart';
 import '../models/asset_price_history.dart';
 import '../models/market_indicator.dart';
+import '../models/market_map.dart';
 import '../models/portfolio_snapshot.dart';
 import 'portfolio_server_client.dart';
 
 abstract class MarketDataService {
   const MarketDataService();
   void close() {}
+
+  Future<MarketMap?> fetchMarketMap(String market) async => null;
 
   Future<List<Asset>> searchAssets(String query) async => const [];
 
@@ -101,6 +104,10 @@ class CompositeMarketDataService extends MarketDataService {
 
   final UpbitMarketDataService _upbit;
   final MarketDataService? securitiesAndFx;
+
+  @override
+  Future<MarketMap?> fetchMarketMap(String market) =>
+      securitiesAndFx?.fetchMarketMap(market) ?? super.fetchMarketMap(market);
 
   @override
   Future<List<Asset>> searchAssets(String query) =>
@@ -233,6 +240,17 @@ class ServerMarketDataService extends MarketDataService {
   const ServerMarketDataService(this._api);
 
   final PortfolioServerMarketDataApi _api;
+
+  @override
+  Future<MarketMap?> fetchMarketMap(String market) async {
+    try {
+      return await _api.fetchMarketMap(market);
+    } on PortfolioServerException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
 
   @override
   Future<List<Asset>> searchAssets(String query) async {

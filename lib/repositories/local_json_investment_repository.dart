@@ -166,6 +166,10 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
   }
 
   @override
+  Future<MarketMap?> fetchMarketMap(String market) =>
+      _marketDataService.fetchMarketMap(market);
+
+  @override
   Future<AssetPriceHistory> fetchAssetPriceHistory(
     Asset asset, {
     MarketHistoryRange range = MarketHistoryRange.sixMonths,

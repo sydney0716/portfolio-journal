@@ -10,6 +10,7 @@ import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
 import '../widgets/freshness_status.dart';
+import '../widgets/refresh_button.dart';
 import '../widgets/section_panel.dart';
 import 'asset_detail_screen.dart';
 import 'indicator_detail_screen.dart';
@@ -458,29 +459,11 @@ class _DashboardValueHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(width: AppTheme.space8),
-        Tooltip(
-          message: isRefreshing
-              ? 'Refreshing latest prices'
-              : 'Refresh latest prices',
-          child: IconButton(
-            onPressed: isRefreshing ? null : onRefresh,
-            icon: isRefreshing
-                ? SizedBox.square(
-                    dimension: IconTheme.of(context).size ?? AppTheme.space24,
-                    child: const Center(
-                      child: SizedBox.square(
-                        dimension: AppTheme.space16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  )
-                : const Icon(Icons.refresh),
-            visualDensity: VisualDensity.compact,
-            style: IconButton.styleFrom(
-              minimumSize: const Size(36, 36),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-          ),
+        RefreshButton(
+          isRefreshing: isRefreshing,
+          onRefresh: onRefresh,
+          tooltip: 'Refresh latest prices',
+          refreshingTooltip: 'Refreshing latest prices',
         ),
       ],
     );

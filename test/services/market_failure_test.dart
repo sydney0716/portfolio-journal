@@ -189,6 +189,9 @@ void main() {
 
 class _MixedAgeApi implements PortfolioServerMarketDataApi {
   @override
+  Future<MarketMap> fetchMarketMap(String market) => throw UnimplementedError();
+
+  @override
   Future<List<Asset>> searchMarketAssets(String query) async => const [];
 
   @override

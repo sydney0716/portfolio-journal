@@ -47,6 +47,9 @@ abstract class InvestmentRepository {
 
   Future<List<Asset>> searchMarketAssets(String query) async => const [];
 
+  /// Returns null when a map is unavailable.
+  Future<MarketMap?> fetchMarketMap(String market);
+
   Future<PortfolioSnapshot> getSnapshot();
   Future<PortfolioSnapshot> refresh();
   Future<bool> reconnect() async => false;

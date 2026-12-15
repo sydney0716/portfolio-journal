@@ -2,11 +2,13 @@ import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
 
 class MockInvestmentRepository extends InvestmentRepository {
-  MockInvestmentRepository.seeded({this._marketIndicators = const []})
-    : _assets = _seedAssets(),
-      _cashBalances = const {'KRW': 50000000, 'USD': 80000},
-      _exchangeRates = const {'KRW': 1, 'USD': 1375},
-      _lastRefresh = DateTime.now().subtract(const Duration(hours: 6)) {
+  MockInvestmentRepository.seeded({
+    this._marketIndicators = const [],
+    this._marketMaps = const {},
+  }) : _assets = _seedAssets(),
+       _cashBalances = const {'KRW': 50000000, 'USD': 80000},
+       _exchangeRates = const {'KRW': 1, 'USD': 1375},
+       _lastRefresh = DateTime.now().subtract(const Duration(hours: 6)) {
     _holdings = [
       Holding(
         asset: _assets['AAPL']!,
@@ -94,6 +96,7 @@ class MockInvestmentRepository extends InvestmentRepository {
   }
 
   final Map<String, Asset> _assets;
+  final Map<String, MarketMap> _marketMaps;
   late List<Holding> _holdings;
   late List<TransactionRecord> _transactions;
   late List<TradeJournalEntry> _journalEntries;
@@ -126,6 +129,10 @@ class MockInvestmentRepository extends InvestmentRepository {
       fxFreshness: DataFreshness(asOf: _lastRefresh, source: 'sample-cache'),
     );
   }
+
+  @override
+  Future<MarketMap?> fetchMarketMap(String market) async =>
+      storageStatus.isReadOnlyCache ? null : _marketMaps[market];
 
   @override
   Future<PortfolioSnapshot> refresh() async {

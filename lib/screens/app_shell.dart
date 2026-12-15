@@ -13,6 +13,7 @@ import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import 'dashboard_screen.dart';
 import 'journal_screen.dart';
+import 'markets_screen.dart';
 import 'portfolio_screen.dart';
 import 'settings_screen.dart';
 import 'transactions_screen.dart';
@@ -47,7 +48,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   static const _portfolioIndex = 1;
   static const _transactionsIndex = 2;
   static const _journalIndex = 3;
-  static const _settingsIndex = 4;
+  static const _marketsIndex = 4;
+  static const _settingsIndex = 5;
 
   var _selectedIndex = _dashboardIndex;
   var _showStatusChip = true;
@@ -134,6 +136,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           onSelected: () => _selectDestination(_journalIndex),
         ),
         PlatformMenuItem(
+          label: 'Markets',
+          shortcut: const SingleActivator(
+            LogicalKeyboardKey.digit5,
+            meta: true,
+          ),
+          onSelected: () => _selectDestination(_marketsIndex),
+        ),
+        PlatformMenuItem(
           label: 'Refresh Prices',
           shortcut: const SingleActivator(LogicalKeyboardKey.keyR, meta: true),
           onSelected: _refreshPrices,
@@ -185,6 +195,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         repository: widget.repository,
         dataRevision: _marketDataRevision,
         onLedgerChanged: () => setState(() => _marketDataRevision += 1),
+      ),
+    ),
+    _Destination(
+      label: 'Markets',
+      builder: () => MarketsScreen(
+        repository: widget.repository,
+        isSelected: _selectedIndex == _marketsIndex,
       ),
     ),
     _Destination(

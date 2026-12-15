@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../models/asset.dart';
+import '../models/market_map.dart';
 
 class PortfolioServerState {
   const PortfolioServerState({
@@ -391,6 +392,8 @@ abstract class PortfolioServerApi {
 }
 
 abstract class PortfolioServerMarketDataApi {
+  Future<MarketMap> fetchMarketMap(String market);
+
   Future<List<Asset>> searchMarketAssets(String query);
 
   Future<PortfolioServerMarketSnapshot> fetchMarketData({
@@ -546,6 +549,21 @@ class HttpPortfolioServerClient
     return PortfolioServerMarketHistory.fromJson(
       await _decodeSuccess(response),
     );
+  }
+
+  @override
+  Future<MarketMap> fetchMarketMap(String market) async {
+    final response = await _request(
+      'POST',
+      uri: _endpointUri('/v1/market-data/map'),
+      requestTimeout: marketDataTimeout,
+      body: {'market': market},
+    );
+    final map = MarketMap.fromJson(await _decodeSuccess(response));
+    if (map.market != market) {
+      throw const FormatException('Market map response has the wrong market.');
+    }
+    return map;
   }
 
   @override

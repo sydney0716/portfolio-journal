@@ -4,6 +4,7 @@ import 'package:portfolio_journal/models/portfolio_snapshot.dart';
 import 'package:portfolio_journal/services/market_data_service.dart';
 import 'package:portfolio_journal/services/portfolio_server_client.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:portfolio_journal/models/market_map.dart';
 
 void main() {
   test('parses Upbit KRW crypto ticker payload fields', () {
@@ -196,6 +197,9 @@ class _FakeUpbitMarketDataService extends UpbitMarketDataService {
 }
 
 class _FakeServerMarketDataApi implements PortfolioServerMarketDataApi {
+  @override
+  Future<MarketMap> fetchMarketMap(String market) => throw UnimplementedError();
+
   @override
   Future<List<Asset>> searchMarketAssets(String query) async => const [];
 
