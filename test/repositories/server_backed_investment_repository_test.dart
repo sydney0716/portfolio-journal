@@ -246,6 +246,88 @@ void main() {
       },
     );
 
+    test(
+      'backfills Toss exchanges and reports unpaired legs on repeat sync',
+      () async {
+        api.rows.addAll([
+          {
+            'type': 'EXCHANGE_OUT',
+            'currency': 'USD',
+            'netAmount': -100,
+            'transactionTime': '2026-09-01T10:00:00',
+          },
+          {
+            'type': 'EXCHANGE_IN',
+            'currency': 'KRW',
+            'netAmount': 130000,
+            'transactionTime': '2026-09-01T10:00:00',
+          },
+        ]);
+        await openWithBrokerHistory();
+        final original = api.state!.ledger;
+        final before = (await repository.getSnapshot()).cashBalances;
+        expect(before['USD'], closeTo(-50, 1e-7));
+        api.rows.addAll([
+          {
+            'type': 'EXCHANGE_OUT',
+            'currency': 'KRW',
+            'netAmount': -104000,
+            'transactionTime': '2026-03-02T09:00:00',
+          },
+          {
+            'type': 'EXCHANGE_IN',
+            'currency': 'USD',
+            'netAmount': 80,
+            'exchangeRate': 1300,
+            'transactionTime': '2026-03-02T09:05:39',
+          },
+          {
+            'type': 'EXCHANGE_OUT',
+            'currency': 'USD',
+            'netAmount': -2,
+            'transactionTime': '2026-03-02T11:00:00',
+          },
+        ]);
+
+        const warning = '2026-03-02 USD: Unpaired exchange';
+        final outcome = (await repository.syncBrokers())!;
+        expect(outcome.changed, isTrue);
+        expect(outcome.unpairedExchanges, [warning]);
+        final updated = api.state!.ledger;
+        final oldRows = (original['transactions'] as List).cast<Map>();
+        final oldIds = oldRows.map((tx) => tx['id']).toSet();
+        final newRows = (updated['transactions'] as List).cast<Map>();
+        expect(
+          newRows.where((tx) => oldIds.contains(tx['id'])),
+          unorderedEquals(oldRows),
+        );
+        final added = newRows.singleWhere((tx) => !oldIds.contains(tx['id']));
+        expect(added['type'], 'exchange');
+        expect(added['date'], '2026-03-02T00:05:39.000Z');
+        expect(updated['assets'], unorderedEquals(original['assets'] as List));
+        expect({
+          ...updated,
+          'assets': original['assets'],
+          'transactions': oldRows,
+        }, original);
+
+        final reopened = await open();
+        addTearDown(reopened.close);
+        final after = (await reopened.getSnapshot()).cashBalances;
+        expect(after['KRW'], before['KRW']! - 104000);
+        expect(after['USD'], closeTo(30, 1e-7));
+        final shuffled = api.rows.reversed.toList();
+        api.rows
+          ..clear()
+          ..addAll(shuffled);
+        final repeated = (await reopened.syncBrokers())!;
+        expect(repeated.changed, isFalse);
+        expect(repeated.unpairedExchanges, [warning]);
+        expect(api.expectedRevisions, [1]);
+        expect(api.state!.ledger, updated);
+      },
+    );
+
     test('a KIS fill and late fee update the order in place', () async {
       api.kisRows.add(_kisBuy());
       await openWithBrokerHistory();

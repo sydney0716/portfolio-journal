@@ -463,14 +463,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final result = await widget.repository.syncBrokers();
       if (!mounted || result == null) return;
       final mismatches = result.holdingsMismatches;
+      final issues = [
+        ...result.unpairedExchanges,
+        if (mismatches.isNotEmpty) ...[
+          'Holdings mismatches',
+          for (final mismatch in mismatches)
+            '${mismatch.ticker}: ledger ${mismatch.ledgerQuantity}, broker ${mismatch.brokerQuantity}',
+        ],
+      ];
       setState(() {
-        _brokerSyncIssue = mismatches.isEmpty
-            ? null
-            : [
-                'Holdings mismatches',
-                for (final mismatch in mismatches)
-                  '${mismatch.ticker}: ledger ${mismatch.ledgerQuantity}, broker ${mismatch.brokerQuantity}',
-              ].join('\n');
+        _brokerSyncIssue = issues.isEmpty ? null : issues.join('\n');
         if (result.changed) _marketDataRevision += 1;
       });
     } catch (error) {

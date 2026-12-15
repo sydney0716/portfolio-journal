@@ -86,10 +86,12 @@ class BrokerImport {
     mapper.mapKis(kisRecords);
     assets = List.unmodifiable(mapper.assets.values);
     transactions = List.unmodifiable(mapper.transactions);
+    unpairedExchanges = List.unmodifiable(mapper.unpairedExchanges);
   }
 
   late final List<Asset> assets;
   late final List<TransactionRecord> transactions;
+  late final List<String> unpairedExchanges;
 }
 
 List<TransactionRecord> mergeBrokerTransactions(
@@ -226,18 +228,19 @@ class _BrokerMapper {
 
   final Map<String, Asset> assets;
   final List<TransactionRecord> transactions = [];
+  final List<String> unpairedExchanges = [];
   final Map<String, int> _occurrences = {};
 
   void mapToss(List<Map<String, dynamic>> records) {
-    final exchanges = <DateTime, List<_BrokerRecord>>{};
+    final outgoing = <_BrokerRecord>[];
+    final incoming = <_BrokerRecord>[];
     for (final json in records) {
       final type = json['type'];
       switch (type) {
-        case 'EXCHANGE_OUT' || 'EXCHANGE_IN':
-          final record = _BrokerRecord(json);
-          if (record.hasTransactionTime) {
-            (exchanges[record.date] ??= []).add(record);
-          }
+        case 'EXCHANGE_OUT':
+          outgoing.add(_BrokerRecord(json));
+        case 'EXCHANGE_IN':
+          incoming.add(_BrokerRecord(json));
         case 'BUY' || 'SELL' || 'DIVIDEND' || 'SECURITIES_TRANSFER_IN':
           if (json['assetClass'] != null && json['assetClass'] != 'STOCK') {
             continue;
@@ -287,32 +290,97 @@ class _BrokerMapper {
           );
       }
     }
-    for (final rows in exchanges.values) {
-      rows.sort((a, b) => a.stableKey.compareTo(b.stableKey));
-      final incoming = rows
-          .where((row) => row.json['type'] == 'EXCHANGE_IN')
-          .toList();
-      for (final source in rows.where(
-        (row) => row.json['type'] == 'EXCHANGE_OUT',
-      )) {
-        final match = incoming.indexWhere(
-          (row) => row.currency != source.currency,
-        );
-        if (match < 0) continue;
-        final target = incoming.removeAt(match);
-        final quantity = target.number('netAmount');
-        if (quantity <= 0) target.fail('Invalid exchange proceeds.');
-        _add(
-          target,
-          asset: _cash(target),
-          linkedAsset: _cash(source),
-          type: TransactionType.exchange,
-          quantity: quantity,
-          price: source.number('netAmount').abs() / quantity,
-          exchangeSource: source,
-        );
+    _pairExchanges(outgoing, incoming);
+  }
+
+  void _pairExchanges(
+    List<_BrokerRecord> outgoing,
+    List<_BrokerRecord> incoming,
+  ) {
+    const window = Duration(minutes: 10);
+    outgoing.sort((a, b) => a.date.compareTo(b.date));
+    final timedIncoming =
+        incoming.where((row) => row.hasTransactionTime).toList()
+          ..sort((a, b) => a.date.compareTo(b.date));
+    final candidates =
+        <({_BrokerRecord source, _BrokerRecord target, int gap})>[];
+    var firstInWindow = 0;
+    for (final source in outgoing.where((row) => row.hasTransactionTime)) {
+      final earliest = source.date.subtract(window);
+      final latest = source.date.add(window);
+      while (firstInWindow < timedIncoming.length &&
+          timedIncoming[firstInWindow].date.isBefore(earliest)) {
+        firstInWindow++;
+      }
+      for (var i = firstInWindow; i < timedIncoming.length; i++) {
+        final target = timedIncoming[i];
+        if (target.date.isAfter(latest)) break;
+        final usd = switch ((
+          source.json['currency'],
+          target.json['currency'],
+        )) {
+          ('USD', 'KRW') => source,
+          ('KRW', 'USD') => target,
+          _ => null,
+        };
+        if (usd == null) continue;
+        final krw = identical(usd, source) ? target : source;
+        final rateLeg = usd.json['exchangeRate'] != null ? usd : krw;
+        if (rateLeg.json['exchangeRate'] != null) {
+          final rate = rateLeg.number('exchangeRate');
+          final actual = (krw.number('netAmount') / usd.number('netAmount'))
+              .abs();
+          final tolerance = rate * 0.001;
+          if (rate <= 0 ||
+              !(actual >= rate - tolerance && actual <= rate + tolerance)) {
+            continue;
+          }
+        }
+        candidates.add((
+          source: source,
+          target: target,
+          gap: source.date.difference(target.date).inMicroseconds.abs(),
+        ));
       }
     }
+    // Compare every eligible pair before consuming legs. Use the existing
+    // stable-key order for ties, including the old exact-time matches.
+    candidates.sort((a, b) {
+      final gap = a.gap.compareTo(b.gap);
+      if (gap != 0) return gap;
+      final source = a.source.stableKey.compareTo(b.source.stableKey);
+      if (source != 0) return source;
+      return a.target.stableKey.compareTo(b.target.stableKey);
+    });
+    final paired = <_BrokerRecord>{};
+    for (final (:source, :target, gap: _) in candidates) {
+      if (paired.contains(source) || paired.contains(target)) continue;
+      paired
+        ..add(source)
+        ..add(target);
+      final quantity = target.number('netAmount');
+      if (quantity <= 0) target.fail('Invalid exchange proceeds.');
+      _add(
+        target,
+        asset: _cash(target),
+        linkedAsset: _cash(source),
+        type: TransactionType.exchange,
+        quantity: quantity,
+        price: source.number('netAmount').abs() / quantity,
+        exchangeSource: source,
+      );
+    }
+    unpairedExchanges.addAll(
+      [
+        for (final leg in outgoing.followedBy(incoming))
+          if (!paired.contains(leg))
+            BrokerImportException.transaction(
+              leg.date,
+              (leg.json['currency'] ?? 'Unknown currency').toString(),
+              'Unpaired exchange',
+            ).message,
+      ]..sort(),
+    );
   }
 
   void mapKis(List<Map<String, dynamic>> records) {
@@ -495,7 +563,7 @@ class _BrokerRecord {
   Never fail(String message) =>
       throw BrokerImportException.transaction(date, ticker, message);
 
-  String get stableKey => jsonEncode([
+  late final String stableKey = jsonEncode([
     json['type'],
     json['marketCountry'],
     json['currency'],

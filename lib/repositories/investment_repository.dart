@@ -4,6 +4,7 @@ import '../services/broker_import.dart';
 typedef BrokerSyncOutcome = ({
   bool changed,
   List<BrokerHoldingMismatch> holdingsMismatches,
+  List<String> unpairedExchanges,
 });
 
 class RepositoryStorageStatus {

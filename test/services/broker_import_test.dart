@@ -247,7 +247,7 @@ void main() {
     expect(mapped[TransactionType.interest]!.cashImpact, 4);
   });
 
-  test('pairs exchange legs by time and omits unmatched legs', () {
+  test('keeps the exact-time exchange ID and reports unmatched legs', () {
     final randomOrder = [
       record('EXCHANGE_IN', {'netAmount': 10}),
       record('EXCHANGE_OUT', {'currency': 'KRW', 'netAmount': -13165}),
@@ -261,6 +261,10 @@ void main() {
     ];
     final imported = BrokerImport(catalog: [], records: randomOrder);
     final exchange = imported.transactions.single;
+    expect(
+      exchange.id,
+      'toss:63fa43033e6916635bb8083715ddaf997dab2216190bdece646276cb9509bee7',
+    );
     expect(exchange.type, TransactionType.exchange);
     expect(exchange.asset.ticker, 'USD');
     expect(exchange.linkedAsset!.ticker, 'KRW');
@@ -277,7 +281,106 @@ void main() {
       records: randomOrder.reversed.toList(),
     );
     expect(again.transactions.single.id, exchange.id);
+    expect(imported.unpairedExchanges, [
+      '2026-08-15 KRW: Unpaired exchange',
+      '2026-08-15 KRW: Unpaired exchange',
+      '2026-08-16 USD: Unpaired exchange',
+    ]);
+    expect(again.unpairedExchanges, imported.unpairedExchanges);
   });
+
+  for (final (time, reverse) in [
+    ('09:00:00.100', false),
+    ('09:00:03', true),
+    ('09:05:39', false),
+    ('09:10:00', true),
+  ]) {
+    test(
+      'pairs exchange at $time in the ${reverse ? 'USD' : 'KRW'} direction',
+      () {
+        final rows = [
+          exchangeLeg(
+            'EXCHANGE_OUT',
+            reverse ? 'USD' : 'KRW',
+            reverse ? -10 : -13000,
+            '09:00:00',
+            rate: reverse ? 1300 : null,
+          ),
+          exchangeLeg(
+            'EXCHANGE_IN',
+            reverse ? 'KRW' : 'USD',
+            reverse ? 13000 : 10,
+            time,
+            rate: reverse ? null : 1300,
+          ),
+        ];
+        final imported = BrokerImport(catalog: [], records: rows);
+        final tx = imported.transactions.single;
+        expect(imported.unpairedExchanges, isEmpty);
+        expect(tx.type, TransactionType.exchange);
+        expect(tx.date, DateTime.parse('2026-03-02T$time+09:00'));
+        expect(tx.asset.currency, reverse ? 'KRW' : 'USD');
+        expect(tx.linkedAsset!.currency, reverse ? 'USD' : 'KRW');
+        expect(tx.quantity, reverse ? 13000 : 10);
+        expect(tx.price, reverse ? 10 / 13000 : 1300);
+        final projected = PortfolioAccounting.project(
+          openingHoldings: [],
+          transactions: [tx],
+        );
+        expect(
+          projected.cashBalances['KRW'],
+          closeTo(reverse ? 13000 : -13000, 1e-9),
+        );
+        expect(
+          projected.cashBalances['USD'],
+          closeTo(reverse ? -10 : 10, 1e-8),
+        );
+      },
+    );
+  }
+
+  test('uses the reported rate to distinguish nearby exchanges', () {
+    final rows = [
+      exchangeLeg('EXCHANGE_OUT', 'KRW', -13013, '09:00:00', rate: 99),
+      exchangeLeg('EXCHANGE_OUT', 'KRW', -14000, '09:00:03', rate: 1400),
+      exchangeLeg('EXCHANGE_IN', 'USD', 10, '09:00:02', rate: 1300),
+      exchangeLeg('EXCHANGE_IN', 'USD', 10, '09:00:01'),
+      exchangeLeg('EXCHANGE_OUT', 'KRW', -13015, '09:30:00'),
+      exchangeLeg('EXCHANGE_IN', 'USD', 10, '09:30:00', rate: 1300),
+    ];
+    final imported = BrokerImport(catalog: [], records: rows);
+    expect(
+      imported.transactions.map((tx) => (tx.date.second, tx.price)),
+      unorderedEquals([(2, 1301.3), (1, 1400.0)]),
+    );
+    expect(imported.unpairedExchanges, [
+      '2026-03-02 KRW: Unpaired exchange',
+      '2026-03-02 USD: Unpaired exchange',
+    ]);
+  });
+
+  test(
+    'takes the closest eligible pair globally and breaks ties consistently',
+    () {
+      final rows = [
+        exchangeLeg('EXCHANGE_OUT', 'KRW', -12000, '00:00:00'),
+        exchangeLeg('EXCHANGE_OUT', 'KRW', -13000, '00:00:03'),
+        exchangeLeg('EXCHANGE_IN', 'USD', 10, '00:00:02.900'),
+        exchangeLeg('EXCHANGE_IN', 'USD', 20, '00:00:03.100'),
+        exchangeLeg('EXCHANGE_IN', 'USD', 30, '00:10:03.000001'),
+      ];
+      final imported = BrokerImport(catalog: [], records: rows);
+      expect(imported.transactions.map((tx) => tx.price), [1300, 600]);
+      expect(imported.unpairedExchanges, ['2026-03-02 USD: Unpaired exchange']);
+      final shuffled = [rows[4], rows[1], rows[3], rows[0], rows[2]];
+      final again = BrokerImport(catalog: [], records: shuffled);
+      expect(
+        again.transactions.map((tx) => tx.toJson()),
+        imported.transactions.map((tx) => tx.toJson()),
+      );
+      expect(again.unpairedExchanges, imported.unpairedExchanges);
+    },
+  );
 
   test('rejects an invalid exchange date even without a transaction time', () {
     final exchange = record('EXCHANGE_IN', {
@@ -327,6 +430,20 @@ Map<String, dynamic> record(
   'transactionTime': '2026-08-15T10:00:00',
   'settlementDate': '2026-08-16',
   ...fields,
+};
+
+Map<String, dynamic> exchangeLeg(
+  String type,
+  String currency,
+  num amount,
+  String time, {
+  num? rate,
+}) => {
+  'type': type,
+  'currency': currency,
+  'netAmount': amount,
+  'transactionTime': '2026-03-02T$time',
+  'exchangeRate': rate,
 };
 
 Map<String, dynamic> kisRecord(

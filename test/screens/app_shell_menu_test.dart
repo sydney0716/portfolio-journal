@@ -295,7 +295,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('sync issue shows failure and mismatches until a clean sync', (
+  testWidgets('sync issue shows failures and warnings until a clean sync', (
     tester,
   ) async {
     final repository = _BackgroundBrokerRepository();
@@ -319,15 +319,19 @@ void main() {
 
     await tester.pump(const Duration(hours: 1));
     expect(find.text('Sync issue'), findsOneWidget);
+    const warning = '2026-03-02 USD: Unpaired exchange';
     repository.syncs.last.complete((
       changed: true,
       holdingsMismatches: [
         (ticker: 'PORT', ledgerQuantity: 2.0, brokerQuantity: 3.0),
       ],
+      unpairedExchanges: [warning],
     ));
     await tester.pumpAndSettle();
     expect(
-      find.byTooltip('Holdings mismatches\nPORT: ledger 2.0, broker 3.0'),
+      find.byTooltip(
+        '$warning\nHoldings mismatches\nPORT: ledger 2.0, broker 3.0',
+      ),
       findsOneWidget,
     );
     expect(
@@ -336,6 +340,15 @@ void main() {
           .dataRevision,
       ++revision,
     );
+
+    await tester.pump(const Duration(hours: 1));
+    repository.syncs.last.complete((
+      changed: false,
+      holdingsMismatches: <BrokerHoldingMismatch>[],
+      unpairedExchanges: [warning],
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(warning), findsOneWidget);
 
     await tester.pump(const Duration(hours: 1));
     repository.syncs.last.complete(_unchangedBrokerSync);
@@ -487,6 +500,7 @@ class _ReadOnlyRepository extends MockInvestmentRepository {
 const BrokerSyncOutcome _unchangedBrokerSync = (
   changed: false,
   holdingsMismatches: [],
+  unpairedExchanges: [],
 );
 
 class _BackgroundBrokerRepository extends MockInvestmentRepository {

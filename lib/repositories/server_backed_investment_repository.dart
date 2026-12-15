@@ -433,7 +433,11 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
       snapshot.holdings,
       histories.values.expand((history) => history.holdings),
     );
-    return (changed: changed, holdingsMismatches: holdingsMismatches);
+    return (
+      changed: changed,
+      holdingsMismatches: holdingsMismatches,
+      unpairedExchanges: imported.unpairedExchanges,
+    );
   }
 
   static String _brokerLedgerComparison(Map<String, dynamic> ledger) {
