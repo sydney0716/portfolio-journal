@@ -16,7 +16,9 @@ from app.market_map import MarketMapService
 from app.store import MarketUniverseMember, StoredMarketUniverse
 
 OPEN = datetime(2026, 6, 5, 13, 30, tzinfo=UTC)  # Friday, 09:30 EDT
+KR_OPEN = datetime(2026, 6, 5, tzinfo=UTC)  # Friday, 09:00 KST
 BRK = MarketUniverseMember("BRK.B", "Berkshire Hathaway", "Financials", 600)
+SAMSUNG = MarketUniverseMember("005930.KS", "Samsung Electronics", "Technology", 700)
 
 
 def frame(closes):
@@ -99,6 +101,188 @@ def test_selects_top_15_deduplicates_by_issuer_and_maps_provider_symbol(fake_sou
     assert store.get_market_universe("US").built_at == OPEN
 
 
+def test_kr_screen_filters_common_shares_and_ranks_each_sector(
+    monkeypatch, fake_sources
+):
+    tech = {f"{i:05d}0.KQ": 100 + i for i in range(1, 18)}
+    rows = [
+        {"symbol": symbol, "exchange": "KOE", "marketCap": cap}
+        for symbol, cap in tech.items()
+    ]
+    rows += [
+        {
+            "symbol": SAMSUNG.ticker,
+            "exchange": "KSC",
+            "marketCap": 700,
+            "shortName": "Samsung",
+            "longName": "Samsung Electronics",
+        },
+        {
+            "symbol": "006120.KS",
+            "exchange": "KSC",
+            "marketCap": 50,
+            "longName": "Other Co",
+        },
+        *(
+            {"symbol": symbol, "exchange": exchange, "marketCap": 900}
+            for symbol, exchange in (
+                ("005935.KS", "KSC"),
+                ("005385.KS", "KSC"),
+                ("00612K.KQ", "KOE"),
+                ("000020.KS", "NMS"),
+                ("006130.KQ", "KSC"),
+                ("0000200.KQ", "KOE"),
+            )
+        ),
+        {"symbol": "006140.KQ", "exchange": "KOE", "marketCap": None},
+    ]
+    sectors = {symbol: {"sector": "Technology"} for symbol in (*tech, SAMSUNG.ticker)}
+    sectors["006120.KS"] = {}
+    seen = fake_sources([], {}, {symbol: [90, 100, 120] for symbol in sectors})
+    screen_calls, info_symbols = [], []
+
+    def screen(query, **options):
+        screen_calls.append(query.to_dict())
+        assert isinstance(query, market_map.yfinance.EquityQuery)
+        assert options == {
+            "size": 250,
+            "sortField": "intradaymarketcap",
+            "sortAsc": False,
+        }
+        return {"quotes": rows}
+
+    def ticker(symbol):
+        info_symbols.append(symbol)
+        return SimpleNamespace(info=sectors[symbol])
+
+    monkeypatch.setattr(market_map.yfinance, "screen", screen)
+    monkeypatch.setattr(market_map.yfinance, "Ticker", ticker)
+    store = InMemoryPortfolioStore()
+    service = MarketMapService(
+        store, now=lambda: KR_OPEN, run_build=lambda build: build()
+    )
+    with pytest.raises(MarketDataUnavailable):
+        service.fetch_map("KR")
+    result = service.fetch_map("KR")
+
+    assert screen_calls == [
+        {
+            "operator": "AND",
+            "operands": [
+                {"operator": "EQ", "operands": ["region", "kr"]},
+                {
+                    "operator": "OR",
+                    "operands": [
+                        {"operator": "EQ", "operands": ["exchange", "KSC"]},
+                        {"operator": "EQ", "operands": ["exchange", "KOE"]},
+                    ],
+                },
+            ],
+        }
+    ]
+    assert sorted(info_symbols) == sorted(sectors)
+    expected = ["005930", *(f"{i:05d}0" for i in range(17, 3, -1))]
+    technology, other = result.sectors
+    assert technology.name == "Technology"
+    assert [tile.ticker for tile in technology.tiles] == expected
+    assert technology.market_cap == 2247
+    assert [tile.name for tile in technology.tiles[:2]] == ["Samsung", "000170"]
+    assert {tile.currency for tile in technology.tiles} == {"KRW"}
+    assert technology.tiles[0].change_percent == pytest.approx(0.20)
+    assert (other.name, other.tiles[0].ticker, other.tiles[0].name) == (
+        "Other",
+        "006120",
+        "Other Co",
+    )
+    provider_symbols = (
+        "005930.KS",
+        *(f"{code}.KQ" for code in expected[1:]),
+        "006120.KS",
+    )
+    assert seen.quotes == [provider_symbols]
+    assert store.get_market_universe("KR").built_at == KR_OPEN
+    assert store.get_market_universe("US") is None
+
+
+def test_korean_session_and_quote_cache_are_independent_of_us(fake_sources):
+    clock = SimpleNamespace(now=KR_OPEN - timedelta(minutes=1))
+    seen = fake_sources([], {}, {"005930.KS": [95, 100, 110], "BRK-B": [80, 90, 100]})
+    store = InMemoryPortfolioStore()
+    store.upsert_market_universe(StoredMarketUniverse("KR", clock.now, (SAMSUNG,)))
+    store.upsert_market_universe(StoredMarketUniverse("US", clock.now, (BRK,)))
+    service = MarketMapService(store, now=lambda: clock.now)
+
+    assert not service.fetch_map("KR").is_open
+    us_before_open = service.fetch_map("US")
+    assert not us_before_open.is_open
+    clock.now = KR_OPEN
+    kr_at_open = service.fetch_map("KR")
+    assert kr_at_open.is_open and kr_at_open.as_of == KR_OPEN
+    assert service.fetch_map("US") == us_before_open
+
+    clock.now += timedelta(minutes=4, seconds=59)
+    assert service.fetch_map("KR") == kr_at_open
+    clock.now += timedelta(seconds=1)
+    kr_refreshed = service.fetch_map("KR")
+    assert kr_refreshed.as_of == clock.now
+    clock.now = KR_OPEN + timedelta(hours=6, minutes=30)
+    kr_closed = service.fetch_map("KR")
+    assert not kr_closed.is_open and kr_closed.as_of == kr_refreshed.as_of
+
+    clock.now = OPEN
+    assert service.fetch_map("US").is_open
+    assert service.fetch_map("KR") == kr_closed
+    clock.now = KR_OPEN + timedelta(days=1)
+    assert service.fetch_map("KR") == kr_closed
+    clock.now = KR_OPEN + timedelta(days=3)
+    assert service.fetch_map("KR").as_of == clock.now
+    assert seen.quotes == [
+        ("005930.KS",),
+        ("BRK-B",),
+        ("005930.KS",),
+        ("005930.KS",),
+        ("BRK-B",),
+        ("005930.KS",),
+    ]
+
+
+def test_universe_build_reservation_and_retry_are_independent(
+    monkeypatch, fake_sources
+):
+    clock = SimpleNamespace(now=KR_OPEN)
+    seen = fake_sources([], {}, {"005930.KS": [95, 100, 110], "BRK-B": [90, 95, 105]})
+    store = InMemoryPortfolioStore()
+    old = KR_OPEN - timedelta(days=8)
+    us_original = StoredMarketUniverse("US", old, (BRK,))
+    store.upsert_market_universe(us_original)
+    store.upsert_market_universe(StoredMarketUniverse("KR", old, (SAMSUNG,)))
+    pending = []
+    service = MarketMapService(store, now=lambda: clock.now, run_build=pending.append)
+    seen.fail_wiki = True
+    monkeypatch.setattr(market_map, "_build_kr_universe", lambda: (SAMSUNG,))
+
+    for market in ("US", "US", "KR", "KR"):
+        assert service.fetch_map(market).market == market
+    assert len(pending) == 2
+    pending.pop(0)()
+    assert store.get_market_universe("US") == us_original
+    assert service.fetch_map("US").market == "US"
+    assert service.fetch_map("KR").market == "KR"
+    assert len(pending) == 1
+    pending.pop()()
+    assert store.get_market_universe("KR").built_at == KR_OPEN
+    assert service.fetch_map("US").market == "US"
+    assert pending == []
+
+    clock.now += timedelta(days=8)
+    service.fetch_map("US")
+    pending.pop()()
+    service.fetch_map("KR")
+    assert len(pending) == 1
+    pending.pop()()
+    assert store.get_market_universe("KR").built_at == clock.now
+
+
 @pytest.mark.parametrize("fail_write", [False, True])
 def test_failed_rebuild_retries_one_hour_after_failure(
     monkeypatch, fake_sources, fail_write
@@ -160,7 +344,7 @@ def test_market_map_requests_use_storage_while_daemon_builds(
         store.upsert_market_universe(original)
     started, release = Event(), Event()
     workers = []
-    build_universe = market_map._build_universe
+    build_universe = market_map._build_us_universe
 
     def held_build():
         workers.append(current_thread())
@@ -168,7 +352,7 @@ def test_market_map_requests_use_storage_while_daemon_builds(
         assert release.wait(5)
         return build_universe()
 
-    monkeypatch.setattr(market_map, "_build_universe", held_build)
+    monkeypatch.setattr(market_map, "_build_us_universe", held_build)
     token = "test-token-that-is-at-least-thirty-two-characters"
     app = create_app(
         settings=Settings("postgresql://unused", token, "test-server", "primary"),
@@ -334,6 +518,8 @@ def test_concurrent_requests_share_quote_refresh_and_failure(monkeypatch, fail_q
 
     def held_download(symbols, **_):
         calls.append(symbols)
+        if symbols == ["005930.KS"]:
+            return frame({"005930.KS": [95, 100, 120]})
         quote_started.set()
         assert resume_quotes.wait(5)
         if fail_quotes:
@@ -349,13 +535,16 @@ def test_concurrent_requests_share_quote_refresh_and_failure(monkeypatch, fail_q
     monkeypatch.setattr(market_map, "Future", ObservedFuture)
     store = InMemoryPortfolioStore()
     store.upsert_market_universe(StoredMarketUniverse("US", OPEN, (BRK,)))
+    store.upsert_market_universe(StoredMarketUniverse("KR", OPEN, (SAMSUNG,)))
     service = MarketMapService(store, now=lambda: OPEN)
-    with ThreadPoolExecutor(max_workers=2) as executor:
+    with ThreadPoolExecutor(max_workers=3) as executor:
         first = executor.submit(service.fetch_map, "US")
         assert quote_started.wait(5)
         second = executor.submit(service.fetch_map, "US")
         try:
             assert waiter_joined.wait(5)
+            kr = executor.submit(service.fetch_map, "KR").result(timeout=5)
+            assert kr.sectors[0].tiles[0].ticker == "005930"
         finally:
             resume_quotes.set()
         if fail_quotes:
@@ -364,4 +553,4 @@ def test_concurrent_requests_share_quote_refresh_and_failure(monkeypatch, fail_q
                     call.result(timeout=5)
         else:
             assert first.result(timeout=5) == second.result(timeout=5)
-    assert calls == [["BRK-B"]]
+    assert calls == [["BRK-B"], ["005930.KS"]]

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from threading import Lock, Thread
 from zoneinfo import ZoneInfo
@@ -18,14 +19,12 @@ from yfinance.exceptions import YFRateLimitError
 from .market_data import _YFINANCE_ERRORS, MarketDataUnavailable, _finite_number
 from .models import MarketMapResponse, MarketMapSector, MarketMapTile
 from .store import MarketUniverseMember, MarketUniverseStore, StoredMarketUniverse
+from .symbol_search import _KOREAN_SUFFIXES, _text
 
 _CONSTITUENTS_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 _UNIVERSE_TTL = timedelta(days=7)
 _UNIVERSE_RETRY_DELAY = timedelta(hours=1)
 _QUOTE_TTL = timedelta(minutes=5)
-_NEW_YORK = ZoneInfo("America/New_York")
-_OPEN = time(9, 30)
-_CLOSE = time(16)
 _UNAVAILABLE = "Market map data is unavailable."
 _logger = logging.getLogger(__name__)
 
@@ -50,6 +49,28 @@ class _QuoteBatch:
     sectors: list[MarketMapSector]
 
 
+@dataclass
+class _MarketState:
+    code: str
+    currency: str
+    zone: ZoneInfo
+    opens_at: time
+    closes_at: time
+    lock: Lock = field(default_factory=Lock)
+    batch: _QuoteBatch | None = None
+    in_flight: Future[MarketMapResponse] | None = None
+    rebuilding_universe: bool = False
+    universe_retry_at: datetime | None = None
+
+    def session_open(self, now: datetime) -> datetime | None:
+        local = now.astimezone(self.zone)
+        if local.weekday() < 5 and self.opens_at <= local.time() < self.closes_at:
+            return datetime.combine(local.date(), self.opens_at, self.zone).astimezone(
+                UTC
+            )
+        return None
+
+
 class MarketMapService:
     def __init__(
         self,
@@ -61,40 +82,44 @@ class MarketMapService:
         self._store = store
         self._now = now or (lambda: datetime.now(UTC))
         self._run_build = run_build
-        self._batch: _QuoteBatch | None = None
-        self._lock = Lock()
-        self._in_flight: Future[MarketMapResponse] | None = None
-        self._rebuilding_universe = False
-        self._universe_retry_at: datetime | None = None
+        self._markets = {
+            "US": _MarketState(
+                "US", "USD", ZoneInfo("America/New_York"), time(9, 30), time(16)
+            ),
+            "KR": _MarketState(
+                "KR", "KRW", ZoneInfo("Asia/Seoul"), time(9), time(15, 30)
+            ),
+        }
 
     def fetch_map(self, market: str) -> MarketMapResponse:
-        if market != "US":
+        state = self._markets.get(market)
+        if state is None:
             raise MarketDataUnavailable(_UNAVAILABLE)
 
-        with self._lock:
-            in_flight = self._in_flight
+        with state.lock:
+            in_flight = state.in_flight
             is_leader = in_flight is None
             if in_flight is None:
-                in_flight = self._in_flight = Future()
+                in_flight = state.in_flight = Future()
         if not is_leader:
             return in_flight.result()
 
         try:
-            result = self._fetch_us()
+            result = self._fetch_market(state)
             in_flight.set_result(result)
             return result
         except BaseException as error:
             in_flight.set_exception(error)
             raise
         finally:
-            with self._lock:
-                self._in_flight = None
+            with state.lock:
+                state.in_flight = None
 
-    def _fetch_us(self) -> MarketMapResponse:
-        universe = self._get_universe()
+    def _fetch_market(self, state: _MarketState) -> MarketMapResponse:
+        universe = self._get_universe(state)
         now = self._now()
-        session_open = _session_open(now)
-        batch = self._batch
+        session_open = state.session_open(now)
+        batch = state.batch
         if batch is None or (
             session_open is not None
             and (
@@ -103,68 +128,65 @@ class MarketMapService:
                 or batch.universe_built_at != universe.built_at
             )
         ):
-            batch = self._batch = _QuoteBatch(
+            batch = state.batch = _QuoteBatch(
                 requested_at=now,
                 universe_built_at=universe.built_at,
-                sectors=_fetch_sectors(universe.members),
+                sectors=_fetch_sectors(universe, state.currency),
                 as_of=self._now(),
             )
         return MarketMapResponse(
-            market="US",
+            market=state.code,
             as_of=batch.as_of,
-            is_open=_session_open(self._now()) is not None,
+            is_open=state.session_open(self._now()) is not None,
             sectors=batch.sectors,
         )
 
-    def _get_universe(self) -> StoredMarketUniverse:
-        with self._lock:
+    def _get_universe(self, state: _MarketState) -> StoredMarketUniverse:
+        with state.lock:
             # Keep the snapshot and scheduling decision together as a build finishes.
-            universe = self._store.get_market_universe("US")
+            universe = self._store.get_market_universe(state.code)
             now = self._now()
             stale = universe is None or now - universe.built_at > _UNIVERSE_TTL
             start_build = (
                 stale
-                and not self._rebuilding_universe
-                and (self._universe_retry_at is None or now >= self._universe_retry_at)
+                and not state.rebuilding_universe
+                and (state.universe_retry_at is None or now >= state.universe_retry_at)
             )
             if start_build:
-                self._rebuilding_universe = True
+                state.rebuilding_universe = True
 
         if start_build:
             try:
-                self._run_build(self._rebuild_universe)
+                self._run_build(lambda: self._rebuild_universe(state))
             except Exception:
-                self._record_rebuild_failure()
-                _logger.exception("Could not start US market map universe rebuild")
+                self._record_rebuild_failure(state)
+                _logger.exception(
+                    "Could not start %s market map universe rebuild", state.code
+                )
         if universe is None:
             raise MarketDataUnavailable(_UNAVAILABLE)
         return universe
 
-    def _rebuild_universe(self) -> None:
+    def _rebuild_universe(self, state: _MarketState) -> None:
         try:
-            members = _build_universe()
+            members = (
+                _build_kr_universe() if state.code == "KR" else _build_us_universe()
+            )
             self._store.upsert_market_universe(
-                StoredMarketUniverse("US", self._now(), members)
+                StoredMarketUniverse(state.code, self._now(), members)
             )
         except Exception:
-            self._record_rebuild_failure()
-            _logger.exception("US market map universe rebuild failed")
+            self._record_rebuild_failure(state)
+            _logger.exception("%s market map universe rebuild failed", state.code)
         else:
-            with self._lock:
-                self._universe_retry_at = None
-                self._rebuilding_universe = False
+            with state.lock:
+                state.universe_retry_at = None
+                state.rebuilding_universe = False
 
-    def _record_rebuild_failure(self) -> None:
-        with self._lock:
-            self._universe_retry_at = self._now() + _UNIVERSE_RETRY_DELAY
-            self._rebuilding_universe = False
-
-
-def _session_open(now: datetime) -> datetime | None:
-    local = now.astimezone(_NEW_YORK)
-    if local.weekday() < 5 and _OPEN <= local.time() < _CLOSE:
-        return datetime.combine(local.date(), _OPEN, _NEW_YORK).astimezone(UTC)
-    return None
+    def _record_rebuild_failure(self, state: _MarketState) -> None:
+        with state.lock:
+            state.universe_retry_at = self._now() + _UNIVERSE_RETRY_DELAY
+            state.rebuilding_universe = False
 
 
 def _yahoo_symbol(ticker: str) -> str:
@@ -210,19 +232,24 @@ def _load_market_cap(symbol: str) -> float | None:
         return None
 
 
-def _build_universe() -> tuple[MarketUniverseMember, ...]:
+def _load_in_parallel[T](load: Callable[[str], T], symbols: Iterable[str]) -> list[T]:
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        pending = [executor.submit(load, symbol) for symbol in symbols]
+        try:
+            return [future.result() for future in pending]
+        except Exception:
+            for future in pending:
+                future.cancel()
+            raise
+
+
+def _build_us_universe() -> tuple[MarketUniverseMember, ...]:
     try:
         constituents = _load_constituents()
-        symbols = [_yahoo_symbol(stock.ticker) for stock in constituents]
         # yfinance does not include capitalization in its batched history download.
-        with ThreadPoolExecutor(max_workers=8) as executor:
-            pending = [executor.submit(_load_market_cap, symbol) for symbol in symbols]
-            try:
-                caps = [future.result() for future in pending]
-            except YFRateLimitError:
-                for future in pending:
-                    future.cancel()
-                raise
+        caps = _load_in_parallel(
+            _load_market_cap, (_yahoo_symbol(stock.ticker) for stock in constituents)
+        )
     except _YFINANCE_ERRORS as error:
         raise MarketDataUnavailable(_UNAVAILABLE) from error
 
@@ -238,11 +265,51 @@ def _build_universe() -> tuple[MarketUniverseMember, ...]:
             by_issuer[stock.cik] = MarketUniverseMember(
                 stock.ticker, stock.name, stock.sector, cap
             )
+    return _top_members_by_sector(by_issuer.values())
 
+
+def _build_kr_universe() -> tuple[MarketUniverseMember, ...]:
+    query = yfinance.EquityQuery(
+        "and",
+        [
+            yfinance.EquityQuery("eq", ["region", "kr"]),
+            yfinance.EquityQuery("is-in", ["exchange", *_KOREAN_SUFFIXES]),
+        ],
+    )
+    screen = yfinance.screen(
+        query, size=250, sortField="intradaymarketcap", sortAsc=False
+    )
+    candidates = []
+    for quote in screen["quotes"][:250]:
+        symbol = _text(quote, "symbol").upper()
+        suffix = _KOREAN_SUFFIXES.get(_text(quote, "exchange"))
+        if suffix is None or not symbol.endswith(suffix):
+            continue
+        ticker = symbol.removesuffix(suffix)
+        cap = _finite_number(quote.get("marketCap"))
+        if cap is None or re.fullmatch(r"[0-9]{5}0", ticker) is None:
+            continue
+        name = _text(quote, "shortName") or _text(quote, "longName") or ticker
+        candidates.append((symbol, name, cap))
+
+    sectors = _load_in_parallel(
+        _load_kr_sector, (symbol for symbol, _, _ in candidates)
+    )
+    return _top_members_by_sector(
+        MarketUniverseMember(symbol, name, sector, cap)
+        for (symbol, name, cap), sector in zip(candidates, sectors, strict=True)
+    )
+
+
+def _load_kr_sector(symbol: str) -> str:
+    return _text(yfinance.Ticker(symbol).info, "sector") or "Other"
+
+
+def _top_members_by_sector(
+    members: Iterable[MarketUniverseMember],
+) -> tuple[MarketUniverseMember, ...]:
     sectors: dict[str, list[MarketUniverseMember]] = defaultdict(list)
-    for member in sorted(
-        by_issuer.values(), key=lambda stock: (-stock.market_cap, stock.ticker)
-    ):
+    for member in sorted(members, key=lambda stock: (-stock.market_cap, stock.ticker)):
         tiles = sectors[member.sector]
         if len(tiles) < 15:
             tiles.append(member)
@@ -251,10 +318,17 @@ def _build_universe() -> tuple[MarketUniverseMember, ...]:
     return tuple(member for tiles in sectors.values() for member in tiles)
 
 
-def _fetch_sectors(members: tuple[MarketUniverseMember, ...]) -> list[MarketMapSector]:
+def _fetch_sectors(
+    universe: StoredMarketUniverse, currency: str
+) -> list[MarketMapSector]:
+    is_korean = universe.market == "KR"
+    symbols = [
+        member.ticker if is_korean else _yahoo_symbol(member.ticker)
+        for member in universe.members
+    ]
     try:
         frame = yfinance.download(
-            [_yahoo_symbol(member.ticker) for member in members],
+            symbols,
             period="5d",
             interval="1d",
             auto_adjust=False,
@@ -274,8 +348,7 @@ def _fetch_sectors(members: tuple[MarketUniverseMember, ...]) -> list[MarketMapS
 
     previous, latest = sessions
     tiles_by_sector: dict[str, list[MarketMapTile]] = defaultdict(list)
-    for member in members:
-        symbol = _yahoo_symbol(member.ticker)
+    for member, symbol in zip(universe.members, symbols, strict=True):
         price = _finite_number(latest.get(symbol))
         previous_close = _finite_number(previous.get(symbol))
         if price is None or previous_close is None:
@@ -284,12 +357,12 @@ def _fetch_sectors(members: tuple[MarketUniverseMember, ...]) -> list[MarketMapS
         if math.isfinite(change):
             tiles_by_sector[member.sector].append(
                 MarketMapTile(
-                    ticker=member.ticker,
+                    ticker=member.ticker.split(".")[0] if is_korean else member.ticker,
                     name=member.name,
                     market_cap=member.market_cap,
                     price=price,
                     change_percent=change,
-                    currency="USD",
+                    currency=currency,
                 )
             )
     sectors = [

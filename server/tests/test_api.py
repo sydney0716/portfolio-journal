@@ -1,11 +1,13 @@
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 from fastapi.testclient import TestClient
 from support import InMemoryPortfolioStore
 
-from app import market_map, symbol_search
+from app import main, market_map, symbol_search
 from app.config import Settings
 from app.main import create_app
 from app.market_data import (
@@ -92,7 +94,7 @@ def test_market_map_api_requires_token_and_serializes_contract(monkeypatch):
     endpoint = "/v1/market-data/map"
     assert api.post(endpoint, json={"market": "US"}).status_code == 401
     assert api.post(endpoint, headers=AUTHORIZATION, json={}).status_code == 422
-    for market in ("KR", "other", ""):
+    for market in ("other", ""):
         unavailable = api.post(endpoint, headers=AUTHORIZATION, json={"market": market})
         assert unavailable.status_code == 503
         assert unavailable.json() == {"detail": "Market map data is unavailable."}
@@ -124,7 +126,79 @@ def test_market_map_api_requires_token_and_serializes_contract(monkeypatch):
     assert calls == [["BRK-B"]]
 
 
-def test_market_map_api_returns_503_when_universe_unavailable_or_disabled(monkeypatch):
+@pytest.fixture
+def pending_market_builds(monkeypatch):
+    pending = []
+    monkeypatch.setattr(
+        main,
+        "MarketMapService",
+        partial(market_map.MarketMapService, run_build=pending.append),
+    )
+    return pending
+
+
+def test_market_map_api_serves_kr_after_build(monkeypatch, pending_market_builds):
+    monkeypatch.setattr(
+        market_map.yfinance,
+        "screen",
+        lambda *_, **__: {
+            "quotes": [
+                {
+                    "symbol": "005930.KS",
+                    "exchange": "KSC",
+                    "marketCap": 1000,
+                    "shortName": "Samsung",
+                }
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        market_map.yfinance,
+        "Ticker",
+        lambda _: SimpleNamespace(info={"sector": "Technology"}),
+    )
+
+    def download(symbols, **_):
+        assert symbols == ["005930.KS"]
+        return pd.DataFrame({("Close", "005930.KS"): [50_000, 60_000]})
+
+    monkeypatch.setattr(market_map.yfinance, "download", download)
+    api = client()
+    endpoint = "/v1/market-data/map"
+    response = api.post(endpoint, headers=AUTHORIZATION, json={"market": "KR"})
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Market map data is unavailable."}
+    assert len(pending_market_builds) == 1
+    pending_market_builds.pop()()
+
+    response = api.post(endpoint, headers=AUTHORIZATION, json={"market": "KR"})
+    assert response.status_code == 200
+    assert response.json() == {
+        "market": "KR",
+        "asOf": "2026-08-08T00:00:00Z",
+        "isOpen": False,
+        "sectors": [
+            {
+                "name": "Technology",
+                "marketCap": 1000,
+                "tiles": [
+                    {
+                        "ticker": "005930",
+                        "name": "Samsung",
+                        "marketCap": 1000,
+                        "price": 60_000,
+                        "changePercent": 60_000 / 50_000 - 1,
+                        "currency": "KRW",
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def test_market_map_api_returns_503_when_universe_unavailable_or_disabled(
+    monkeypatch, pending_market_builds
+):
     calls = []
 
     def unavailable(*_, **__):
@@ -136,12 +210,15 @@ def test_market_map_api_returns_503_when_universe_unavailable_or_disabled(monkey
     response = client().post(endpoint, headers=AUTHORIZATION, json={"market": "US"})
     assert response.status_code == 503
     assert response.json() == {"detail": "Market map data is unavailable."}
+    assert len(pending_market_builds) == 1
+    pending_market_builds.pop()()
 
     disabled = client(market_data_setting="disabled")
     response = disabled.post(endpoint, headers=AUTHORIZATION, json={"market": "US"})
     assert response.status_code == 503
     assert response.json() == {"detail": "Server market data is disabled."}
     assert calls == [True]
+    assert pending_market_builds == []
 
 
 def ledger(
