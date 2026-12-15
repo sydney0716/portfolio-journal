@@ -43,6 +43,7 @@ class TossPrice(NamedTuple):
 class TossIndicatorPrice(NamedTuple):
     last_price: float
     timestamp: datetime | None
+    previous_close: float | None = None
 
 
 @dataclass(frozen=True)
@@ -147,7 +148,9 @@ class TossClient:
             price = _number(row.get("lastPrice"))
             if symbol and price is not None:
                 prices[symbol] = TossIndicatorPrice(
-                    price, _timestamp(row.get("timestamp"))
+                    price,
+                    _timestamp(row.get("timestamp")),
+                    _number(row.get("previousClose")),
                 )
         return prices
 

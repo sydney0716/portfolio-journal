@@ -15,7 +15,7 @@ from pydantic import (
 )
 
 AssetTypeName = Literal["stock", "etf", "crypto", "cash", "other"]
-MarketAssetTypeName = Literal["stock", "etf", "other"]
+MarketAssetTypeName = Literal["stock", "etf", "crypto", "other"]
 MarketHistoryAssetTypeName = Literal["stock", "etf", "crypto", "indicator"]
 MarketHistoryRangeName = Literal["1M", "3M", "6M", "1Y"]
 MarketHistoryIntervalName = Literal["1d"]
@@ -478,6 +478,9 @@ class MarketQuoteResponse(BaseModel):
     day_change_percent: float | None = Field(alias="dayChangePercent")
     market_time: datetime | None = Field(alias="marketTime")
     fetched_at: datetime | None = Field(default=None, alias="fetchedAt")
+    source: Literal["toss", "yfinance", "upbit"] | None = Field(
+        default=None, exclude_if=lambda source: source is None
+    )
 
 
 class MarketIndicatorResponse(BaseModel):

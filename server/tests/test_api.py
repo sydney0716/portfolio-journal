@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from support import InMemoryPortfolioStore
 
-from app import main, market_map, symbol_search
+from app import main, market_data, market_map, symbol_search
 from app.config import Settings
 from app.main import create_app
 from app.market_data import (
@@ -16,6 +16,7 @@ from app.market_data import (
     ProviderCandle,
     ProviderHistoryQuery,
     ProviderHistoryResult,
+    ProviderQuote,
     YFinanceMarketDataProvider,
 )
 from app.models import (
@@ -194,6 +195,68 @@ def test_market_map_api_serves_kr_after_build(monkeypatch, pending_market_builds
                 ],
             }
         ],
+    }
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_snapshot_api_wires_toss_and_preserves_legacy_quote_json(
+    monkeypatch, configured
+):
+    def load_yahoo(symbols):
+        assert list(symbols) == ["AAPL"]
+        return {"AAPL": ProviderQuote(110, 100, "USD", NOW)}
+
+    def create_toss(client_id, client_secret):
+        assert configured and (client_id, client_secret) == ("fake-id", "fake-secret")
+        return SimpleNamespace(
+            prices=lambda symbols: (
+                {"AAPL": TossPrice(120, "USD", NOW)} if symbols == ["AAPL"] else {}
+            ),
+            daily_candles=lambda *_: [
+                TossCandle(NOW - timedelta(days=2), 100, 100, 100, 100, 10, "USD")
+            ],
+        )
+
+    monkeypatch.setattr(main, "TossClient", create_toss)
+    monkeypatch.setattr(market_data, "_load_yfinance_quotes", load_yahoo)
+    settings = Settings(
+        "postgresql://unused",
+        TOKEN,
+        "test-server",
+        "primary",
+        toss_client_id="fake-id" if configured else "",
+        toss_client_secret="fake-secret" if configured else "",
+    )
+    request = {
+        "assets": [
+            {"ticker": "AAPL", "type": "stock", "market": "US", "currency": "USD"}
+        ],
+        "includeIndices": False,
+        "includeExchangeRates": False,
+    }
+    with TestClient(
+        create_app(settings=settings, store=InMemoryPortfolioStore())
+    ) as api:
+        response = api.post(
+            "/v1/market-data/snapshot", headers=AUTHORIZATION, json=request
+        )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["provider"] == ("toss" if configured else "yfinance")
+    assert body["failedSymbols"] == []
+    asset = body["quotes"][0]
+    if configured:
+        assert asset.pop("source") == "toss"
+        assert asset.pop("fetchedAt") is not None
+    else:
+        assert asset.pop("fetchedAt") is None
+    assert asset == {
+        "symbol": "AAPL",
+        "providerSymbol": "AAPL",
+        "price": 120 if configured else 110,
+        "currency": "USD",
+        "dayChangePercent": pytest.approx(0.2 if configured else 0.1),
+        "marketTime": "2026-08-08T00:00:00Z",
     }
 
 

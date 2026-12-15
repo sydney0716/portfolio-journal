@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 
 HISTORY_RANGE_DAYS = {"1M": 31, "3M": 93, "6M": 186, "1Y": 366}
 
@@ -19,6 +20,7 @@ class ProviderQuote:
     currency: str
     market_time: datetime | None
     fetched_at: datetime | None = None
+    source: Literal["toss", "yfinance", "upbit"] = "yfinance"
 
 
 @dataclass(frozen=True)

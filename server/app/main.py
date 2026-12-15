@@ -58,20 +58,20 @@ def create_app(
         settings.validate()
         resolved_settings = settings
     resolved_store = store or PostgresPortfolioStore(resolved_settings.database_url)
-    resolved_market_data_provider = market_data_provider or create_market_data_provider(
-        resolved_settings
-    )
-    resolved_market_history_service = MarketHistoryService(
-        provider=resolved_market_data_provider,
-        store=resolved_store,
-        now=market_history_now,
-    )
     toss_client = (
         TossClient(
             resolved_settings.toss_client_id, resolved_settings.toss_client_secret
         )
         if resolved_settings.toss_enabled
         else None
+    )
+    resolved_market_data_provider = market_data_provider or create_market_data_provider(
+        resolved_settings, toss=toss_client
+    )
+    resolved_market_history_service = MarketHistoryService(
+        provider=resolved_market_data_provider,
+        store=resolved_store,
+        now=market_history_now,
     )
     market_map_service = MarketMapService(
         resolved_store, toss=toss_client, now=market_map_now
