@@ -411,6 +411,91 @@ void main() {
     expect((await reopened.getSnapshot()).holdings.single.latestPrice, 130);
   });
 
+  test(
+    'total return replays net trade P&L and income after reopening',
+    () async {
+      const krwStock = Asset(
+        ticker: 'KRW-RETURN',
+        name: 'Return Stock',
+        type: AssetType.stock,
+        market: 'KR',
+        sector: '',
+        currency: 'KRW',
+      );
+      const usdStock = Asset(
+        ticker: 'USD-INCOME',
+        name: 'Income Stock',
+        type: AssetType.stock,
+        market: 'US',
+        sector: '',
+        currency: 'USD',
+      );
+      const krwCash = Asset(
+        ticker: 'KRW',
+        name: 'KRW',
+        type: AssetType.cash,
+        market: 'KR',
+        sector: 'Cash',
+        currency: 'KRW',
+      );
+      const marketData = _FakeMarketDataService({
+        'KRW-RETURN': MarketQuote(
+          symbol: 'KRW-RETURN',
+          price: 16000,
+          currency: 'KRW',
+        ),
+      }, usdRate: 1500);
+      Future<LocalJsonInvestmentRepository> open() =>
+          LocalJsonInvestmentRepository.open(
+            storageFile: storageFile,
+            marketDataService: marketData,
+          );
+
+      final repository = await open();
+      final records = [
+        (TransactionType.deposit, krwCash, 1.0, 100000.0, 0.0, 0.0),
+        (TransactionType.buy, krwStock, 4.0, 10000.0, 1500.0, 500.0),
+        (TransactionType.sell, krwStock, 2.0, 15000.0, 700.0, 300.0),
+        (TransactionType.dividend, usdStock, 1.0, 5.0, 1.0, 1.0),
+        (TransactionType.interest, krwCash, 1.0, 250.0, 0.0, 0.0),
+        (TransactionType.fee, krwCash, 1.0, 100.0, 0.0, 0.0),
+        (TransactionType.tax, krwCash, 1.0, 50.0, 0.0, 0.0),
+        (TransactionType.withdrawal, krwCash, 1.0, 10000.0, 0.0, 0.0),
+      ];
+      for (final (index, (type, asset, quantity, price, fees, tax))
+          in records.indexed) {
+        await repository.addTransaction(
+          TransactionRecord(
+            id: 'return-$index',
+            type: type,
+            asset: asset,
+            date: DateTime.utc(2026, 1, index + 1),
+            quantity: quantity,
+            price: price,
+            fees: fees,
+            tax: tax,
+            memo: '',
+          ),
+        );
+      }
+
+      // The sale price and the initial 1,375 rate are used before refresh.
+      expect((await repository.getSnapshot()).totalReturn, 21225);
+      final refreshed = await repository.refresh();
+      repository.close();
+      final reopened = await open();
+      addTearDown(reopened.close);
+      for (final snapshot in [refreshed, await reopened.getSnapshot()]) {
+        // Remaining basis is 21,000. Sale proceeds are 29,000 after charges.
+        expect(snapshot.unrealizedGainLoss, 11000);
+        expect(snapshot.realizedGainLoss, 8000);
+        expect(snapshot.netIncomeByCurrency, {'KRW': 100.0, 'USD': 3.0});
+        // 11,000 + 8,000 + (3 × 1,500) + 250 - 100 - 50.
+        expect(snapshot.totalReturn, 23600);
+      }
+    },
+  );
+
   test('refresh persists market indicators from the provider', () async {
     final repository = await LocalJsonInvestmentRepository.open(
       storageFile: storageFile,
@@ -638,9 +723,10 @@ void _expectPortfolioOnlyKeys(Map<String, dynamic> json) {
 }
 
 class _FakeMarketDataService extends MarketDataService {
-  const _FakeMarketDataService(this.quotes);
+  const _FakeMarketDataService(this.quotes, {this.usdRate = 1375});
 
   final Map<String, MarketQuote> quotes;
+  final double usdRate;
 
   @override
   Future<MarketDataSnapshot> fetchSnapshot(
@@ -650,7 +736,7 @@ class _FakeMarketDataService extends MarketDataService {
   }) async {
     return MarketDataSnapshot(
       quotes: quotes,
-      exchangeRates: const {'KRW': 1, 'USD': 1375},
+      exchangeRates: {'KRW': 1, 'USD': usdRate},
       exchangeRatesFreshness: const DataFreshness(
         source: 'test-cache',
         status: DataFreshnessStatus.fresh,

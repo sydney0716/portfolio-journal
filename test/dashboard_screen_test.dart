@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:portfolio_journal/charts/allocation_pie.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/services/portfolio_server_client.dart';
 import 'package:portfolio_journal/screens/dashboard_screen.dart';
@@ -181,11 +182,11 @@ void main() {
     expect(find.text('Cash'), findsWidgets);
     expect(find.text('Cash KRW'), findsNothing);
     expect(find.text('Total'), findsNothing);
-    expect(find.text('₩120'), findsOneWidget);
-    expect(find.text('₩50'), findsOneWidget);
-    expect(find.text('Unrealized P&L'), findsNothing);
+    expect(find.text('₩120'), findsWidgets);
+    expect(find.text('₩50'), findsWidgets);
+    expect(find.text('Unrealized P&L'), findsOneWidget);
     expect(find.text('Realized P&L'), findsNothing);
-    expect(find.textContaining('+₩40'), findsOneWidget);
+    expect(find.text('+₩40 Total return'), findsOneWidget);
     expect(find.text('Recent activity'), findsNothing);
     expect(find.text('Buy ACME'), findsNothing);
     expect(find.text(r'2026-05-03 - 2 units at $12.50'), findsNothing);
@@ -204,15 +205,13 @@ void main() {
 
     expect(find.text('No portfolio data yet'), findsOneWidget);
     expect(find.text('No allocation yet'), findsNothing);
-    expect(find.text('No positions to map'), findsOneWidget);
+    expect(find.byType(AllocationPie), findsNothing);
     expect(find.text('Cash KRW'), findsNothing);
     expect(find.text('No transactions recorded yet'), findsNothing);
     expect(find.text('₩0'), findsWidgets);
   });
 
-  testWidgets('dashboard keeps cash in the total and shows an empty treemap', (
-    tester,
-  ) async {
+  testWidgets('dashboard shows a cash-only pie and table', (tester) async {
     final repository = _DashboardRepository(
       () async => PortfolioSnapshot(
         holdings: const [],
@@ -225,9 +224,10 @@ void main() {
     await _pumpDashboard(tester, repository);
     await tester.pumpAndSettle();
 
-    expect(find.text('No positions to map'), findsOneWidget);
+    expect(find.text('No portfolio data yet'), findsNothing);
+    expect(find.text('Cash ₩7,000 (100.0%)'), findsOneWidget);
     expect(find.text('₩7,000'), findsWidgets);
-    expect(find.text('Cash USD'), findsNothing);
+    expect(find.text('Cash (USD)'), findsOneWidget);
     expect(find.text('P/L'), findsNothing);
   });
 
@@ -253,34 +253,127 @@ void main() {
     expect(find.text('Stock'), findsNothing);
   });
 
-  testWidgets('dashboard heatmap toggles between daily change and P/L', (
+  testWidgets('dashboard wraps returns and stacks the pie above the table', (
     tester,
   ) async {
-    final holding = Holding(
+    const holding = Holding(
       asset: _asset,
-      quantity: 10,
-      averagePrice: 8,
-      latestPrice: 12,
-      dayChangePercent: 0.05,
+      quantity: 10000,
+      averagePrice: 8000,
+      latestPrice: 12000,
+      dayChangePercent: .05,
     );
     final repository = _DashboardRepository(
-      () async => _snapshot(holdings: [holding], cash: 50),
+      () async =>
+          _snapshot(holdings: [holding]).copyWith(realizedGainLoss: -50000000),
     );
-
-    await _pumpDashboard(tester, repository);
+    await pumpScreen(
+      tester,
+      DashboardScreen(repository: repository),
+      size: const Size(320, 800),
+    );
     await tester.pumpAndSettle();
 
-    expect(find.text('+5.0%'), findsOneWidget);
-    expect(find.text('+50.0%'), findsNothing);
+    final today = find.text('+₩5,714,286 (+5.0%) Today');
+    final totalReturn = find.text('-₩10,000,000 Total return');
+    final pie = find.byType(AllocationPie);
+    final table = find.byType(DataTable);
+    expect(tester.widget<Text>(today).style?.color, AppTheme.positive);
+    expect(tester.widget<Text>(totalReturn).style?.color, AppTheme.negative);
+    expect(
+      tester.getTopLeft(totalReturn).dy,
+      greaterThan(tester.getTopLeft(today).dy),
+    );
+    expect(tester.getBottomLeft(pie).dy, lessThan(tester.getTopLeft(table).dy));
+    expect(tester.takeException(), isNull);
 
-    await tester.tap(find.text('P/L'));
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
     await tester.pumpAndSettle();
-
-    expect(find.text('+50.0%'), findsOneWidget);
-    expect(find.text('+5.0%'), findsNothing);
+    expect(tester.getTopLeft(totalReturn).dy, tester.getTopLeft(today).dy);
+    expect(tester.getTopRight(pie).dx, lessThan(tester.getTopLeft(table).dx));
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('dashboard heatmap opens asset details', (tester) async {
+  testWidgets('dashboard sorts holdings across markets and keeps cash last', (
+    tester,
+  ) async {
+    const krwAsset = Asset(
+      ticker: 'KR',
+      name: 'KR Stock',
+      market: 'KR',
+      type: AssetType.stock,
+      sector: '',
+      currency: 'KRW',
+    );
+    const usdAsset = Asset(
+      ticker: 'US',
+      name: 'US Stock',
+      market: 'US',
+      type: AssetType.stock,
+      sector: '',
+      currency: 'USD',
+    );
+    final repository = _DashboardRepository(
+      () async => PortfolioSnapshot(
+        holdings: const [
+          Holding(
+            asset: krwAsset,
+            quantity: 10,
+            averagePrice: 8,
+            latestPrice: 12,
+          ),
+          Holding(
+            asset: usdAsset,
+            quantity: 1,
+            averagePrice: 1,
+            latestPrice: 2,
+          ),
+        ],
+        refreshedAt: _refreshedAt,
+        cashBalances: const {'KRW': -50},
+        exchangeRates: const {'USD': 1400},
+      ),
+    );
+    await pumpScreen(
+      tester,
+      DashboardScreen(repository: repository),
+      size: const Size(1280, 800),
+    );
+    await tester.pumpAndSettle();
+
+    DataTable table() => tester.widget<DataTable>(find.byType(DataTable));
+    expect(table().columns.map((column) => (column.label as Text).data), [
+      'Asset',
+      'Qty',
+      'Avg cost',
+      'Value',
+      'Unrealized P&L',
+    ]);
+    expect(table().rows.map((row) => row.key), [
+      const ValueKey('US'),
+      const ValueKey('KR'),
+      null,
+    ]);
+    expect(table().rows.last.cells[1], DataCell.empty);
+    expect(table().rows.last.cells[2], DataCell.empty);
+    expect((table().rows.last.cells[3].child as Text).data, '-₩50');
+    expect(table().rows.last.cells[4], DataCell.empty);
+    expect(find.text(r'+$1.00 (+100.0%)'), findsOneWidget);
+
+    await tester.tap(find.text('Value'));
+    await tester.pumpAndSettle();
+    expect(table().rows.map((row) => row.key), [
+      const ValueKey('KR'),
+      const ValueKey('US'),
+      null,
+    ]);
+    await tester.tap(find.text('₩'));
+    await tester.pumpAndSettle();
+    expect(find.text('+₩1,400 (+100.0%)'), findsOneWidget);
+    expect(table().sortAscending, isTrue);
+  });
+
+  testWidgets('dashboard holding row opens asset details', (tester) async {
     final holding = Holding(
       asset: _asset,
       quantity: 10,
@@ -418,8 +511,8 @@ void main() {
     await tester.pumpAndSettle();
     final refresh = find.byTooltip('Refresh latest prices');
     final initialButton = tester.getRect(refresh);
-    final heatmap = find.text(_asset.name);
-    final initialHeatmap = tester.getRect(heatmap);
+    final holdingRow = find.text(_asset.name);
+    final initialHoldingRow = tester.getRect(holdingRow);
 
     await tester.tap(refresh);
     await tester.pump();
@@ -434,7 +527,7 @@ void main() {
       findsOneWidget,
     );
     expect(tester.getRect(refreshing), initialButton);
-    expect(tester.getRect(heatmap), initialHeatmap);
+    expect(tester.getRect(holdingRow), initialHoldingRow);
 
     completer.complete(_snapshot(holdings: [holding], cash: 60));
     await tester.pumpAndSettle();

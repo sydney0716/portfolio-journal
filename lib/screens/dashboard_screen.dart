@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/portfolio_server_client.dart';
 import '../widgets/data_state_views.dart';
 
-import '../charts/portfolio_heatmap.dart';
+import '../charts/allocation_pie.dart';
 import '../models/models.dart';
 import '../repositories/investment_repository.dart';
 import '../theme/app_theme.dart';
@@ -14,6 +14,7 @@ import '../widgets/refresh_button.dart';
 import '../widgets/section_panel.dart';
 import 'asset_detail_screen.dart';
 import 'indicator_detail_screen.dart';
+import 'portfolio_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({
@@ -35,7 +36,7 @@ class DashboardScreen extends StatefulWidget {
 
 class DashboardScreenState extends State<DashboardScreen> {
   late Future<_DashboardData> _future;
-  var _heatmapMetric = PortfolioHeatmapMetric.dayChange;
+  var _holdingsCurrencyMode = HoldingsCurrencyMode.native;
   bool _refreshInFlight = false;
 
   @override
@@ -106,8 +107,8 @@ class DashboardScreenState extends State<DashboardScreen> {
     });
   }
 
-  void _openAsset(Holding holding) {
-    Navigator.of(context).push(
+  Future<void> _openAsset(Holding holding) async {
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (context) => AssetDetailScreen(
           repository: widget.repository,
@@ -115,6 +116,7 @@ class DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
     );
+    if (mounted) _retry();
   }
 
   void _openIndicator(MarketIndicator indicator) {
@@ -167,36 +169,18 @@ class DashboardScreenState extends State<DashboardScreen> {
                     isRefreshing: isLoading,
                     onRefresh: widget.onRefreshRequested ?? refreshPrices,
                   ),
-                  if (!data.hasHeatmapData) ...[
-                    SizedBox(height: layout.sectionGap),
-                    const _EmptyPortfolioState(),
-                  ],
                   SizedBox(height: layout.sectionGap),
-                  SectionPanel(
-                    title: '',
-                    actions: !data.hasHeatmapData
-                        ? null
-                        : [
-                            _HeatmapMetricToggle(
-                              value: _heatmapMetric,
-                              onChanged: (value) {
-                                setState(() => _heatmapMetric = value);
-                              },
-                            ),
-                          ],
-                    child: !data.hasHeatmapData
-                        ? const _PanelEmptyState(
-                            title: 'No positions to map',
-                            message:
-                                'Record buy transactions to compare position sizes.',
-                          )
-                        : PortfolioHeatmap(
-                            holdings: data.snapshot.holdings,
-                            exchangeRates: data.snapshot.exchangeRates,
-                            metric: _heatmapMetric,
-                            onHoldingSelected: _openAsset,
-                          ),
-                  ),
+                  if (data.hasPortfolioData)
+                    _DashboardAllocation(
+                      snapshot: data.snapshot,
+                      currencyMode: _holdingsCurrencyMode,
+                      onCurrencyChanged: (mode) {
+                        setState(() => _holdingsCurrencyMode = mode);
+                      },
+                      onHoldingSelected: _openAsset,
+                    )
+                  else
+                    const _EmptyPortfolioState(),
                 ],
               ),
             );
@@ -207,25 +191,54 @@ class DashboardScreenState extends State<DashboardScreen> {
   }
 }
 
-class _HeatmapMetricToggle extends StatelessWidget {
-  const _HeatmapMetricToggle({required this.value, required this.onChanged});
+class _DashboardAllocation extends StatelessWidget {
+  const _DashboardAllocation({
+    required this.snapshot,
+    required this.currencyMode,
+    required this.onCurrencyChanged,
+    required this.onHoldingSelected,
+  });
 
-  final PortfolioHeatmapMetric value;
-  final ValueChanged<PortfolioHeatmapMetric> onChanged;
+  final PortfolioSnapshot snapshot;
+  final HoldingsCurrencyMode currencyMode;
+  final ValueChanged<HoldingsCurrencyMode> onCurrencyChanged;
+  final ValueChanged<Holding> onHoldingSelected;
 
   @override
   Widget build(BuildContext context) {
-    return SegmentedButton<PortfolioHeatmapMetric>(
-      showSelectedIcon: false,
-      segments: [
-        for (final metric in PortfolioHeatmapMetric.values)
-          ButtonSegment<PortfolioHeatmapMetric>(
-            value: metric,
-            label: Text(metric.label),
-          ),
-      ],
-      selected: {value},
-      onSelectionChanged: (selected) => onChanged(selected.single),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final sideBySide = constraints.maxWidth >= 840;
+        // Keep both children in the same order so table sorting survives resize.
+        return Flex(
+          direction: sideBySide ? Axis.horizontal : Axis.vertical,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: AppTheme.space24,
+          children: [
+            SizedBox(
+              width: sideBySide ? 260 : constraints.maxWidth,
+              child: AllocationPie(snapshot: snapshot),
+            ),
+            Flexible(
+              flex: sideBySide ? 1 : 0,
+              child: SectionPanel(
+                title: '',
+                actions: [
+                  HoldingsCurrencyToggle(
+                    value: currencyMode,
+                    onChanged: onCurrencyChanged,
+                  ),
+                ],
+                child: HoldingsTable.dashboard(
+                  snapshot: snapshot,
+                  currencyMode: currencyMode,
+                  onHoldingSelected: onHoldingSelected,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -400,7 +413,7 @@ class _DashboardValueHeader extends StatelessWidget {
           child: Semantics(
             container: true,
             label:
-                '${formatCurrency(data.snapshot.totalValue)}, ${formatSignedCurrency(data.unrealizedGainLoss)}',
+                '${formatCurrency(data.snapshot.totalValue)}, ${formatSignedCurrency(data.snapshot.totalReturn)}',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -423,17 +436,25 @@ class _DashboardValueHeader extends StatelessWidget {
                     ],
                   ),
                 ),
-                Text(
-                  '${formatSignedCurrency(data.snapshot.dayChangeValue)} (${formatSignedPercent(data.snapshot.dayChangePercent)}) Today',
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: AppTheme.changeColor(data.snapshot.dayChangeValue),
-                  ),
-                ),
-                Text(
-                  '${formatSignedCurrency(data.unrealizedGainLoss)} (${formatSignedPercent(data.snapshot.unrealizedGainLossPercent)}) Total Return',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: AppTheme.changeColor(data.unrealizedGainLoss),
-                  ),
+                Wrap(
+                  spacing: AppTheme.space16,
+                  runSpacing: AppTheme.space4,
+                  children: [
+                    Text(
+                      '${formatSignedCurrency(data.snapshot.dayChangeValue)} (${formatSignedPercent(data.snapshot.dayChangePercent)}) Today',
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: AppTheme.changeColor(
+                          data.snapshot.dayChangeValue,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${formatSignedCurrency(data.snapshot.totalReturn)} Total return',
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: AppTheme.changeColor(data.snapshot.totalReturn),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: AppTheme.space12),
                 _DashboardValueBreakdown(snapshot: data.snapshot),
@@ -493,7 +514,7 @@ class _DashboardSummaryPair extends StatelessWidget {
         children: [
           Text(label, style: textTheme.labelMedium),
           const SizedBox(width: AppTheme.space8),
-          Text(value, style: textTheme.titleSmall),
+          Flexible(child: Text(value, style: textTheme.titleSmall)),
         ],
       ),
     );
@@ -570,29 +591,6 @@ class _DashboardLoadingState extends StatelessWidget {
   }
 }
 
-class _PanelEmptyState extends StatelessWidget {
-  const _PanelEmptyState({required this.title, required this.message});
-
-  final String title;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppTheme.space8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: textTheme.titleMedium),
-          const SizedBox(height: AppTheme.space4),
-          Text(message, style: textTheme.bodySmall),
-        ],
-      ),
-    );
-  }
-}
-
 class _MetricSkeleton extends StatelessWidget {
   const _MetricSkeleton();
 
@@ -637,8 +635,7 @@ class _DashboardData {
   final PortfolioSnapshot snapshot;
   final List<MarketIndicator> marketIndicators;
 
-  double get unrealizedGainLoss => snapshot.unrealizedGainLoss;
-
-  bool get hasHeatmapData =>
-      snapshot.holdings.any((holding) => holding.asset.type != AssetType.cash);
+  bool get hasPortfolioData =>
+      snapshot.holdings.isNotEmpty ||
+      snapshot.cashBalances.values.any((balance) => balance != 0);
 }

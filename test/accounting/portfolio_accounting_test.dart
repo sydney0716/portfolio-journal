@@ -62,7 +62,7 @@ void main() {
       expect(holding.gainLoss, closeTo(50, 0.0001));
     });
 
-    test('dividends and standalone cash records affect cash only', () {
+    test('dividends and standalone fees contribute to income and cash', () {
       final result = PortfolioAccounting.project(
         exchangeRates: const {'USD': 1},
         openingHoldings: const [
@@ -98,6 +98,8 @@ void main() {
 
       expect(result.cashBalance, closeTo(88.5, 0.0001));
       expect(result.realizedGainLoss, 0);
+
+      expect(result.netIncomeByCurrency, {'USD': -11.5});
 
       final holding = result.holdings.single;
       expect(holding.quantity, 10);
@@ -260,6 +262,7 @@ void main() {
 
       expect(result.cashBalances['USD'], 10);
       expect(result.cashBalances['KRW'], 85850);
+      expect(result.netIncomeByCurrency, {'KRW': -150.0});
     });
 
     test('rejects incomplete and same-currency exchanges', () {

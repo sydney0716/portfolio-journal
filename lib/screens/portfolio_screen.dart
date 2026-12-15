@@ -30,7 +30,7 @@ class PortfolioScreen extends StatefulWidget {
 
 class _PortfolioScreenState extends State<PortfolioScreen> {
   late Future<_PortfolioData> _portfolioFuture;
-  var _holdingsCurrencyMode = _HoldingsCurrencyMode.native;
+  var _holdingsCurrencyMode = HoldingsCurrencyMode.native;
 
   @override
   void initState() {
@@ -128,7 +128,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                               key: Key('valuation-stale-marker'),
                             ),
                           const Spacer(),
-                          _HoldingsCurrencyToggle(
+                          HoldingsCurrencyToggle(
                             value: _holdingsCurrencyMode,
                             onChanged: (value) {
                               setState(() => _holdingsCurrencyMode = value);
@@ -141,8 +141,8 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                         data.snapshot.holdings.isEmpty &&
                             data.cashInBase.isEmpty
                         ? const _EmptyHoldingsState()
-                        : _HoldingsTable(
-                            data: data,
+                        : HoldingsTable._(
+                            data,
                             currencyMode: _holdingsCurrencyMode,
                             twoLineCompactRows: widget.twoLineCompactRows,
                             onHoldingSelected: (holding) =>
@@ -251,28 +251,32 @@ enum _AllocationMode {
   }
 }
 
-enum _HoldingsCurrencyMode {
+enum HoldingsCurrencyMode {
   native(r'$'),
   krw('₩');
 
-  const _HoldingsCurrencyMode(this.label);
+  const HoldingsCurrencyMode(this.label);
 
   final String label;
 }
 
-class _HoldingsCurrencyToggle extends StatelessWidget {
-  const _HoldingsCurrencyToggle({required this.value, required this.onChanged});
+class HoldingsCurrencyToggle extends StatelessWidget {
+  const HoldingsCurrencyToggle({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
 
-  final _HoldingsCurrencyMode value;
-  final ValueChanged<_HoldingsCurrencyMode> onChanged;
+  final HoldingsCurrencyMode value;
+  final ValueChanged<HoldingsCurrencyMode> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    return SegmentedButton<_HoldingsCurrencyMode>(
+    return SegmentedButton<HoldingsCurrencyMode>(
       showSelectedIcon: false,
       segments: [
-        for (final mode in _HoldingsCurrencyMode.values)
-          ButtonSegment<_HoldingsCurrencyMode>(
+        for (final mode in HoldingsCurrencyMode.values)
+          ButtonSegment<HoldingsCurrencyMode>(
             value: mode,
             label: Text(mode.label),
           ),
@@ -347,29 +351,49 @@ enum _HoldingColumn {
   };
 }
 
-class _HoldingsTable extends StatefulWidget {
-  const _HoldingsTable({
-    required this.data,
+class HoldingsTable extends StatefulWidget {
+  HoldingsTable.dashboard({
+    super.key,
+    required PortfolioSnapshot snapshot,
+    required this.currencyMode,
+    required this.onHoldingSelected,
+  }) : _data = _PortfolioData(snapshot, const []),
+       twoLineCompactRows = false,
+       showPortfolioColumns = false;
+
+  const HoldingsTable._(
+    this._data, {
     required this.currencyMode,
     required this.twoLineCompactRows,
     required this.onHoldingSelected,
-  });
+  }) : showPortfolioColumns = true;
 
-  final _PortfolioData data;
-  final _HoldingsCurrencyMode currencyMode;
+  final _PortfolioData _data;
+  final bool showPortfolioColumns;
+  final HoldingsCurrencyMode currencyMode;
   final bool twoLineCompactRows;
   final ValueChanged<Holding> onHoldingSelected;
 
   @override
-  State<_HoldingsTable> createState() => _HoldingsTableState();
+  State<HoldingsTable> createState() => _HoldingsTableState();
 }
 
-class _HoldingsTableState extends State<_HoldingsTable> {
+class _HoldingsTableState extends State<HoldingsTable> {
   final _scrollController = ScrollController();
   var _sortColumn = _HoldingColumn.value;
   var _ascending = false;
 
-  _PortfolioData get _data => widget.data;
+  _PortfolioData get _data => widget._data;
+
+  List<_HoldingColumn> get _columns => widget.showPortfolioColumns
+      ? _HoldingColumn.values
+      : const [
+          _HoldingColumn.asset,
+          _HoldingColumn.quantity,
+          _HoldingColumn.averageCost,
+          _HoldingColumn.value,
+          _HoldingColumn.unrealized,
+        ];
 
   @override
   void dispose() {
@@ -379,7 +403,7 @@ class _HoldingsTableState extends State<_HoldingsTable> {
 
   void _sortBy(int index, bool ascending) {
     setState(() {
-      _sortColumn = _HoldingColumn.values[index];
+      _sortColumn = _columns[index];
       _ascending = ascending;
     });
   }
@@ -403,7 +427,7 @@ class _HoldingsTableState extends State<_HoldingsTable> {
   }
 
   String _formatAmount(double value, String currency, {bool signed = false}) {
-    if (widget.currencyMode == _HoldingsCurrencyMode.krw) {
+    if (widget.currencyMode == HoldingsCurrencyMode.krw) {
       value *= _data.rateFor(currency) / _data.rateFor('KRW');
       currency = 'KRW';
     }
@@ -471,37 +495,47 @@ class _HoldingsTableState extends State<_HoldingsTable> {
       key: ValueKey(holding.asset.ticker),
       onSelectChanged: (_) => widget.onHoldingSelected(holding),
       cells: [
-        DataCell(_assetName(holding, metrics)),
-        DataCell(Text(formatQuantity(holding.quantity))),
-        DataCell(Text(_formatAmount(holding.averagePrice, currency))),
-        DataCell(Text(_formatAmount(holding.latestPrice, currency))),
-        DataCell(Text(_formatAmount(holding.marketValue, currency))),
-        DataCell(Text(_data.weight(_data.valueOf(holding)))),
-        DataCell(_dayChange(holding)),
-        DataCell(_changeText(_formatUnrealized(holding), holding.gainLoss)),
-        DataCell(
-          _changeText(
-            realized == 0
-                ? '–'
-                : _formatAmount(realized, currency, signed: true),
-            realized,
-          ),
-        ),
+        for (final column in _columns)
+          DataCell(switch (column) {
+            _HoldingColumn.asset => _assetName(holding, metrics),
+            _HoldingColumn.quantity => Text(formatQuantity(holding.quantity)),
+            _HoldingColumn.averageCost => Text(
+              _formatAmount(holding.averagePrice, currency),
+            ),
+            _HoldingColumn.price => Text(
+              _formatAmount(holding.latestPrice, currency),
+            ),
+            _HoldingColumn.value => Text(
+              _formatAmount(holding.marketValue, currency),
+            ),
+            _HoldingColumn.weight => Text(_data.weight(_data.valueOf(holding))),
+            _HoldingColumn.day => _dayChange(holding),
+            _HoldingColumn.unrealized => _changeText(
+              _formatUnrealized(holding),
+              holding.gainLoss,
+            ),
+            _HoldingColumn.realized => _changeText(
+              realized == 0
+                  ? '–'
+                  : _formatAmount(realized, currency, signed: true),
+              realized,
+            ),
+          }),
       ],
     );
   }
 
   DataRow _cashRow(MapEntry<String, double> cash) => DataRow(
     cells: [
-      DataCell(Text(cash.key)),
-      DataCell.empty,
-      DataCell.empty,
-      DataCell.empty,
-      DataCell(Text(_formatCash(cash))),
-      DataCell(Text(_data.weight(cash.value))),
-      DataCell.empty,
-      DataCell.empty,
-      DataCell.empty,
+      for (final column in _columns)
+        switch (column) {
+          _HoldingColumn.asset => DataCell(
+            Text(widget.showPortfolioColumns ? cash.key : 'Cash (${cash.key})'),
+          ),
+          _HoldingColumn.value => DataCell(Text(_formatCash(cash))),
+          _HoldingColumn.weight => DataCell(Text(_data.weight(cash.value))),
+          _ => DataCell.empty,
+        },
     ],
   );
 
@@ -515,7 +549,7 @@ class _HoldingsTableState extends State<_HoldingsTable> {
       constraints: BoxConstraints(minWidth: minTableWidth),
       child: DataTable(
         showCheckboxColumn: false,
-        sortColumnIndex: _sortColumn.index,
+        sortColumnIndex: _columns.indexOf(_sortColumn),
         sortAscending: _ascending,
         columnSpacing: metrics.columnSpacing,
         dataRowMinHeight: metrics.dataRowMinHeight,
@@ -523,7 +557,7 @@ class _HoldingsTableState extends State<_HoldingsTable> {
         headingRowHeight: metrics.headingRowHeight,
         horizontalMargin: metrics.horizontalMargin,
         columns: [
-          for (final column in _HoldingColumn.values)
+          for (final column in _columns)
             DataColumn(
               label: Text(column.label),
               numeric: column != _HoldingColumn.asset,
@@ -532,13 +566,13 @@ class _HoldingsTableState extends State<_HoldingsTable> {
         ],
         rows: [
           for (final market in markets.entries) ...[
-            _groupHeader(market.key, _marketValue(market.value)),
+            if (widget.showPortfolioColumns)
+              _groupHeader(market.key, _marketValue(market.value)),
             for (final holding in market.value) _holdingRow(holding, metrics),
           ],
-          if (cash.isNotEmpty) ...[
+          if (widget.showPortfolioColumns && cash.isNotEmpty)
             _groupHeader('Cash', _data.snapshot.cashBalance),
-            for (final balance in cash) _cashRow(balance),
-          ],
+          for (final balance in cash) _cashRow(balance),
         ],
       ),
     );
@@ -596,18 +630,24 @@ class _HoldingsTableState extends State<_HoldingsTable> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Map<String, List<Holding>> _marketGroups() {
     final markets = <String, List<Holding>>{};
     for (final holding in _data.snapshot.holdings) {
       markets.putIfAbsent(_marketFor(holding.asset), () => []).add(holding);
     }
     final marketNames = markets.keys.toList()..sort();
-    final orderedMarkets = {
+    return {
       for (final name in {'US', 'KR', 'Crypto', ...marketNames})
         if (markets[name] case final holdings?)
           name: holdings..sort(_compareHoldings),
     };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final orderedMarkets = widget.showPortfolioColumns
+        ? _marketGroups()
+        : {'': _data.snapshot.holdings.toList()..sort(_compareHoldings)};
     final cash = _data.cashInBase.entries.toList()
       ..sort((a, b) {
         if (_sortColumn == _HoldingColumn.asset) {

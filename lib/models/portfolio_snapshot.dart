@@ -131,11 +131,13 @@ class PortfolioSnapshot {
     this.baseCurrency = 'KRW',
     Map<String, double> exchangeRates = const {'KRW': 1},
     this.realizedGainLoss = 0,
+    Map<String, double> netIncomeByCurrency = const {},
     this.calculationPolicyVersion,
     DataFreshness? priceFreshness,
     DataFreshness? fxFreshness,
     this.refreshOutcome,
   }) : holdings = List.unmodifiable(holdings),
+       netIncomeByCurrency = Map.unmodifiable(netIncomeByCurrency),
        cashBalances = Map.unmodifiable(
          cashBalances ?? {baseCurrency.toUpperCase(): cashBalance ?? 0},
        ),
@@ -152,6 +154,7 @@ class PortfolioSnapshot {
   final Map<String, double> cashBalances;
   final Map<String, double> exchangeRates;
   final double realizedGainLoss;
+  final Map<String, double> netIncomeByCurrency;
   final String? calculationPolicyVersion;
   final DataFreshness priceFreshness;
   final DataFreshness fxFreshness;
@@ -202,6 +205,14 @@ class PortfolioSnapshot {
 
   double get unrealizedGainLoss => investedValue - costBasis;
 
+  double get totalReturn =>
+      unrealizedGainLoss +
+      realizedGainLoss +
+      ExchangeRateHelper.baseCashBalance(
+        cashBalances: netIncomeByCurrency,
+        exchangeRates: exchangeRates,
+      );
+
   double get dayChangeValue {
     return holdings.fold<double>(0, (sum, holding) {
       if (holding.dayChangePercent == null) return sum;
@@ -235,6 +246,7 @@ class PortfolioSnapshot {
     String? baseCurrency,
     Map<String, double>? exchangeRates,
     double? realizedGainLoss,
+    Map<String, double>? netIncomeByCurrency,
     String? calculationPolicyVersion,
     DataFreshness? priceFreshness,
     DataFreshness? fxFreshness,
@@ -247,6 +259,7 @@ class PortfolioSnapshot {
       baseCurrency: baseCurrency ?? this.baseCurrency,
       exchangeRates: exchangeRates ?? this.exchangeRates,
       realizedGainLoss: realizedGainLoss ?? this.realizedGainLoss,
+      netIncomeByCurrency: netIncomeByCurrency ?? this.netIncomeByCurrency,
       calculationPolicyVersion:
           calculationPolicyVersion ?? this.calculationPolicyVersion,
       priceFreshness: priceFreshness ?? this.priceFreshness,

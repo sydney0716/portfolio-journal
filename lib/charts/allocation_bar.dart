@@ -21,32 +21,14 @@ class AllocationBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final grouped = <String, double>{};
-    for (final entry in values.entries) {
-      if (entry.value == 0) continue;
-      final name = entry.value > 0 && total > 0 && entry.value < total * .02
-          ? 'Other'
-          : entry.key;
-      grouped.update(
-        name,
-        (value) => value + entry.value,
-        ifAbsent: () => entry.value,
-      );
-    }
-    final segments = grouped.entries.toList()
-      ..sort((a, b) {
-        final byValue = b.value.compareTo(a.value);
-        return byValue == 0 ? a.key.compareTo(b.key) : byValue;
-      });
-
-    var paletteIndex = 0;
-    final colors = [
-      for (final segment in segments)
-        cashLabels.contains(segment.key)
-            ? AppTheme.surfaceHover
-            : AppTheme.chartPalette[paletteIndex++ %
-                  AppTheme.chartPalette.length],
-    ];
+    final segments = allocationSegments([
+      for (final entry in values.entries)
+        (
+          name: entry.key,
+          value: entry.value,
+          isCash: cashLabels.contains(entry.key),
+        ),
+    ], total);
     // Signed exposures retain their net-portfolio percentages in the legend.
     // Use magnitudes for the widths since a segment cannot have negative width.
     final magnitude = segments.fold<double>(
@@ -96,7 +78,7 @@ class AllocationBar extends StatelessWidget {
                                       ),
                               ),
                             ),
-                            child: ColoredBox(color: colors[index]),
+                            child: ColoredBox(color: segments[index].color),
                           ),
                         ),
                     ],
@@ -104,35 +86,122 @@ class AllocationBar extends StatelessWidget {
                 ),
         ),
         if (segments.isNotEmpty)
-          Wrap(
-            spacing: AppTheme.space16,
-            runSpacing: AppTheme.space4,
+          AllocationLegend(
+            segments: segments,
+            total: total,
+            currency: currency,
+          ),
+      ],
+    );
+  }
+}
+
+typedef AllocationValue = ({String name, double value, bool isCash});
+typedef AllocationSegment = ({
+  String name,
+  double value,
+  bool isCash,
+  Color color,
+});
+
+List<AllocationSegment> allocationSegments(
+  Iterable<AllocationValue> values,
+  double total, {
+  bool keepCashSeparate = false,
+}) {
+  final segments = <AllocationValue>[];
+  var other = 0.0;
+  var otherIsCash = false;
+  for (final entry in values) {
+    if (entry.value == 0) continue;
+    if ((!keepCashSeparate || !entry.isCash) &&
+        entry.value > 0 &&
+        total > 0 &&
+        entry.value < total * .02) {
+      other += entry.value;
+    } else {
+      segments.add(entry);
+    }
+    if (entry.name == 'Other' && entry.isCash) otherIsCash = true;
+  }
+  if (other > 0) {
+    // The bar uses map keys as categories, so merge into an existing Other.
+    final existing = keepCashSeparate
+        ? -1
+        : segments.indexWhere((entry) => entry.name == 'Other');
+    if (existing == -1) {
+      segments.add((name: 'Other', value: other, isCash: otherIsCash));
+    } else {
+      final entry = segments[existing];
+      segments[existing] = (
+        name: entry.name,
+        value: entry.value + other,
+        isCash: entry.isCash,
+      );
+    }
+  }
+  segments.sort((a, b) {
+    final byValue = b.value.compareTo(a.value);
+    return byValue == 0 ? a.name.compareTo(b.name) : byValue;
+  });
+
+  var paletteIndex = 0;
+  return [
+    for (final entry in segments)
+      (
+        name: entry.name,
+        value: entry.value,
+        isCash: entry.isCash,
+        color: entry.isCash
+            ? AppTheme.surfaceHover
+            : AppTheme.chartPalette[paletteIndex++ %
+                  AppTheme.chartPalette.length],
+      ),
+  ];
+}
+
+class AllocationLegend extends StatelessWidget {
+  const AllocationLegend({
+    super.key,
+    required this.segments,
+    required this.total,
+    required this.currency,
+  });
+
+  final List<AllocationSegment> segments;
+  final double total;
+  final String currency;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Wrap(
+      spacing: AppTheme.space16,
+      runSpacing: AppTheme.space4,
+      children: [
+        for (final segment in segments)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: AppTheme.space4,
             children: [
-              for (var index = 0; index < segments.length; index++)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: AppTheme.space4,
-                  children: [
-                    Container(
-                      width: AppTheme.space8,
-                      height: AppTheme.space8,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: colors[index],
-                        border: cashLabels.contains(segments[index].key)
-                            ? Border.all(color: AppTheme.borderStrong)
-                            : null,
-                      ),
-                    ),
-                    Flexible(
-                      child: Text(
-                        '${segments[index].key} ${formatCurrency(segments[index].value, currency: currency)} ('
-                        '${total == 0 ? '–' : formatPercent(segments[index].value / total)})',
-                        style: textTheme.bodySmall,
-                      ),
-                    ),
-                  ],
+              Container(
+                width: AppTheme.space8,
+                height: AppTheme.space8,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: segment.color,
+                  border: segment.isCash
+                      ? Border.all(color: AppTheme.borderStrong)
+                      : null,
                 ),
+              ),
+              Flexible(
+                child: Text(
+                  '${segment.name} ${formatCurrency(segment.value, currency: currency)} ('
+                  '${total == 0 ? '–' : formatPercent(segment.value / total)})',
+                  style: textTheme.bodySmall,
+                ),
+              ),
             ],
           ),
       ],

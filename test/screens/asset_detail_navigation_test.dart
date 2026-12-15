@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/app/investment_app.dart';
-import 'package:portfolio_journal/charts/portfolio_heatmap.dart';
 import 'package:portfolio_journal/models/models.dart';
 import '../support/memory_refresh_preferences_store.dart';
 
@@ -28,10 +27,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('P/L'));
+      await tester.tap(find.text('Value'));
       await tester.pumpAndSettle();
-      expect(_selectedHeatmapMetric(tester), PortfolioHeatmapMetric.gainLoss);
+      expect(_dashboardTable(tester).sortAscending, isTrue);
 
+      await tester.ensureVisible(find.text('Apple Inc.'));
       await tester.tap(find.text('Apple Inc.'));
       await tester.pumpAndSettle();
 
@@ -48,20 +48,14 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Dashboard'), findsWidgets);
-      expect(_selectedHeatmapMetric(tester), PortfolioHeatmapMetric.gainLoss);
+      expect(_dashboardTable(tester).sortAscending, isTrue);
       expect(repository.ledgerWrites, 0);
     },
   );
 }
 
-PortfolioHeatmapMetric _selectedHeatmapMetric(WidgetTester tester) {
-  return tester
-      .widget<SegmentedButton<PortfolioHeatmapMetric>>(
-        find.byType(SegmentedButton<PortfolioHeatmapMetric>),
-      )
-      .selected
-      .single;
-}
+DataTable _dashboardTable(WidgetTester tester) =>
+    tester.widget<DataTable>(find.byType(DataTable));
 
 class _WriteTrackingRepository extends MockInvestmentRepository {
   _WriteTrackingRepository() : super.seeded();

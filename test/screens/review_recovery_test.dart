@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:portfolio_journal/charts/portfolio_heatmap.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
 import 'package:portfolio_journal/screens/app_shell.dart';
@@ -17,7 +16,7 @@ import '../support/mock_investment_repository.dart';
 
 void main() {
   testWidgets(
-    'destination selection and automatic refresh preserve heatmap choice',
+    'destination selection and automatic refresh preserve dashboard sorting',
     (tester) async {
       final repository = _RefreshRepository();
       final store = MemoryRefreshPreferencesStore(
@@ -39,33 +38,23 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('P/L'));
+      await tester.tap(find.text('Value'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('nav-portfolio')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('nav-dashboard')));
       await tester.pumpAndSettle();
       expect(
-        tester
-            .widget<SegmentedButton<PortfolioHeatmapMetric>>(
-              find.byType(SegmentedButton<PortfolioHeatmapMetric>),
-            )
-            .selected
-            .single,
-        PortfolioHeatmapMetric.gainLoss,
+        tester.widget<DataTable>(find.byType(DataTable)).sortAscending,
+        isTrue,
       );
       repository.pending.complete();
       await tester.pump();
       await tester.pumpAndSettle();
       expect(repository.refreshes, 1);
       expect(
-        tester
-            .widget<SegmentedButton<PortfolioHeatmapMetric>>(
-              find.byType(SegmentedButton<PortfolioHeatmapMetric>),
-            )
-            .selected
-            .single,
-        PortfolioHeatmapMetric.gainLoss,
+        tester.widget<DataTable>(find.byType(DataTable)).sortAscending,
+        isTrue,
       );
     },
   );

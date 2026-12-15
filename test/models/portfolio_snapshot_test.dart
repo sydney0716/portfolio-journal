@@ -20,6 +20,22 @@ const _krwAsset = Asset(
 );
 
 void main() {
+  test('total return converts net income at the snapshot rate', () {
+    final snapshot = PortfolioSnapshot(
+      holdings: const [],
+      refreshedAt: DateTime.utc(2026),
+      realizedGainLoss: 1000,
+      netIncomeByCurrency: const {'USD': 2, 'KRW': -500},
+      exchangeRates: const {'USD': 1400},
+    );
+
+    expect(snapshot.totalReturn, 3300);
+    expect(
+      snapshot.copyWith(exchangeRates: const {'USD': 1500}).totalReturn,
+      3500,
+    );
+  });
+
   group('stale valuation', () {
     const stale = DataFreshness(status: DataFreshnessStatus.stale);
     const usdHolding = Holding(

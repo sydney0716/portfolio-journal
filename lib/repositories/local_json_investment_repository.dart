@@ -134,6 +134,7 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
       exchangeRates: projection.exchangeRates,
       refreshedAt: _state.lastRefresh,
       realizedGainLoss: projection.realizedGainLoss,
+      netIncomeByCurrency: projection.netIncomeByCurrency,
       calculationPolicyVersion: PortfolioAccounting.policyVersion,
       priceFreshness: priceFreshness ?? _state.priceFreshness,
       fxFreshness: _state.exchangeRatesFreshness,

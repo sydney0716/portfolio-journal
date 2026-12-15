@@ -17,6 +17,7 @@ class PortfolioAccounting {
   }) {
     final openLots = <_MutableLot>[];
     final realizedEvents = <RealizedPnLEvent>[];
+    final netIncomeByCurrency = <String, _Decimal>{};
     final latestByTicker = Map<String, double>.of(latestPrices);
     final latestDayChangeByTicker = Map<String, double>.of(latestDayChanges);
     final protectedLatestTickers = latestByTicker.keys.toSet();
@@ -190,11 +191,14 @@ class PortfolioAccounting {
               remainingToSell -= matchedQuantity;
             }
           case TransactionType.dividend:
-          case TransactionType.deposit:
           case TransactionType.interest:
-          case TransactionType.withdrawal:
           case TransactionType.fee:
           case TransactionType.tax:
+            final impact = _Decimal.fromDouble(transaction.cashImpact);
+            _addCash(cashByCurrency, transactionCurrency, impact);
+            _addCash(netIncomeByCurrency, transactionCurrency, impact);
+          case TransactionType.deposit:
+          case TransactionType.withdrawal:
             _addCash(
               cashByCurrency,
               transactionCurrency,
@@ -211,17 +215,26 @@ class PortfolioAccounting {
             if (transaction.linkedAsset != null) {
               final sourceCurrency = transaction.linkedAsset!.currency
                   .toUpperCase();
+              final charges =
+                  _Decimal.fromDouble(transaction.fees) +
+                  _Decimal.fromDouble(transaction.tax);
               final sourceDeduction =
                   _Decimal.fromDouble(
                     transaction.quantity,
                   ).times(_Decimal.fromDouble(transaction.price)) +
-                  _Decimal.fromDouble(transaction.fees) +
-                  _Decimal.fromDouble(transaction.tax);
+                  charges;
               _addCash(
                 cashByCurrency,
                 sourceCurrency,
                 _Decimal.zero - sourceDeduction,
               );
+              if (charges > _Decimal.zero) {
+                _addCash(
+                  netIncomeByCurrency,
+                  sourceCurrency,
+                  _Decimal.zero - charges,
+                );
+              }
             }
         }
       } on PortfolioAccountingException catch (error) {
@@ -271,6 +284,10 @@ class PortfolioAccounting {
       baseCurrency: normalizedBaseCurrency,
       exchangeRates: Map.unmodifiable(rates),
       realizedGainLoss: realizedGainLoss,
+      netIncomeByCurrency: Map.unmodifiable({
+        for (final entry in netIncomeByCurrency.entries)
+          if (entry.value != _Decimal.zero) entry.key: entry.value.toDouble(),
+      }),
       realizedEvents: List.unmodifiable(realizedEvents),
     );
   }
@@ -400,6 +417,7 @@ class PortfolioAccountingResult {
     this.baseCurrency = 'KRW',
     Map<String, double> exchangeRates = const {'KRW': 1},
     required this.realizedGainLoss,
+    this.netIncomeByCurrency = const {},
     required this.realizedEvents,
   }) : cashBalances = Map.unmodifiable(
          cashBalances ?? {baseCurrency.toUpperCase(): cashBalance ?? 0},
@@ -414,6 +432,7 @@ class PortfolioAccountingResult {
   final String baseCurrency;
   final Map<String, double> exchangeRates;
   final double realizedGainLoss;
+  final Map<String, double> netIncomeByCurrency;
   final List<RealizedPnLEvent> realizedEvents;
 
   double get cashBalance {
