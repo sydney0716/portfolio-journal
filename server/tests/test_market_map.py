@@ -1,13 +1,16 @@
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from threading import Event
+from threading import Event, current_thread
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+from fastapi.testclient import TestClient
 from support import InMemoryPortfolioStore
 
 from app import market_map
+from app.config import Settings
+from app.main import create_app
 from app.market_data import MarketDataUnavailable
 from app.market_map import MarketMapService
 from app.store import MarketUniverseMember, StoredMarketUniverse
@@ -77,7 +80,10 @@ def test_selects_top_15_deduplicates_by_issuer_and_maps_provider_symbol(fake_sou
     closes = {symbol: [95, 100, 110] for symbol in caps}
     seen = fake_sources(rows, caps, closes)
     store = InMemoryPortfolioStore()
-    result = MarketMapService(store, now=lambda: OPEN).fetch_map("US")
+    service = MarketMapService(store, now=lambda: OPEN, run_build=lambda build: build())
+    with pytest.raises(MarketDataUnavailable):
+        service.fetch_map("US")
+    result = service.fetch_map("US")
 
     technology, financials = result.sectors
     expected = ["GOOGL", *(f"T{i}" for i in range(17, 3, -1))]
@@ -93,49 +99,129 @@ def test_selects_top_15_deduplicates_by_issuer_and_maps_provider_symbol(fake_sou
     assert store.get_market_universe("US").built_at == OPEN
 
 
-def test_universe_weekly_refresh_reuses_persisted_universe_after_failure(fake_sources):
+@pytest.mark.parametrize("fail_write", [False, True])
+def test_failed_rebuild_retries_one_hour_after_failure(
+    monkeypatch, fake_sources, fail_write
+):
     clock = SimpleNamespace(now=OPEN)
-    caps = {"BRK-B": BRK.market_cap}
+    caps = {"BRK-B": 700}
     seen = fake_sources(
         [(BRK.ticker, BRK.name, BRK.sector, "901")], caps, {"BRK-B": [98, 100, 98]}
     )
     store = InMemoryPortfolioStore()
-    MarketMapService(store, now=lambda: clock.now).fetch_map("US")
-    original = store.get_market_universe("US")
-    reopened = MarketMapService(store, now=lambda: clock.now)
-    clock.now += timedelta(days=7)
-    reopened.fetch_map("US")
-    assert seen.wiki == 1
+    original = StoredMarketUniverse("US", OPEN - timedelta(days=7), (BRK,))
+    store.upsert_market_universe(original)
+    pending = []
+    service = MarketMapService(store, now=lambda: clock.now, run_build=pending.append)
+    assert service.fetch_map("US").sectors[0].market_cap == BRK.market_cap
+    assert pending == []
 
     clock.now += timedelta(seconds=1)
-    seen.fail_wiki = True
-    assert reopened.fetch_map("US").sectors[0].market_cap == BRK.market_cap
-    assert seen.wiki == 2
+    assert service.fetch_map("US").sectors[0].market_cap == BRK.market_cap
+    assert len(pending) == 1
+    clock.now += timedelta(minutes=10)
+    with monkeypatch.context() as patch:
+        if fail_write:
+
+            def unavailable(_):
+                raise OSError("store unavailable")
+
+            patch.setattr(store, "upsert_market_universe", unavailable)
+        else:
+            patch.setattr(seen, "fail_wiki", True)
+        pending.pop()()
+    assert seen.wiki == 1
     assert store.get_market_universe("US") == original
 
-    seen.fail_wiki = False
-    caps["BRK-B"] = 700
-    assert reopened.fetch_map("US").sectors[0].market_cap == 700
-    assert seen.wiki == 3
+    clock.now += timedelta(minutes=59, seconds=59)
+    assert service.fetch_map("US").sectors[0].market_cap == BRK.market_cap
+    assert pending == []
+    clock.now += timedelta(seconds=1)
+    assert service.fetch_map("US").sectors[0].market_cap == BRK.market_cap
+    assert len(pending) == 1
+    pending.pop()()
+    assert service.fetch_map("US").sectors[0].market_cap == 700
+    assert seen.wiki == 2
     assert store.get_market_universe("US").built_at == clock.now
 
 
-def test_no_universe_on_failed_build_then_recovers(fake_sources):
+@pytest.mark.parametrize("has_universe", [False, True])
+def test_market_map_requests_use_storage_while_daemon_builds(
+    monkeypatch, fake_sources, has_universe
+):
+    clock = SimpleNamespace(now=OPEN)
+    closes = {"BRK-B": [98, 100, 98]}
     seen = fake_sources(
-        [(BRK.ticker, BRK.name, BRK.sector, "901")],
-        {"BRK-B": BRK.market_cap},
-        {"BRK-B": [98, 100, 98]},
+        [(BRK.ticker, BRK.name, BRK.sector, "901")], {"BRK-B": 700}, closes
     )
     store = InMemoryPortfolioStore()
-    service = MarketMapService(store, now=lambda: OPEN)
-    seen.fail_wiki = True
-    with pytest.raises(MarketDataUnavailable):
-        service.fetch_map("US")
-    assert store.get_market_universe("US") is None
-    assert seen.quotes == []
+    original = StoredMarketUniverse("US", OPEN - timedelta(days=8), (BRK,))
+    if has_universe:
+        store.upsert_market_universe(original)
+    started, release = Event(), Event()
+    workers = []
+    build_universe = market_map._build_universe
 
-    seen.fail_wiki = False
-    assert service.fetch_map("US").sectors
+    def held_build():
+        workers.append(current_thread())
+        started.set()
+        assert release.wait(5)
+        return build_universe()
+
+    monkeypatch.setattr(market_map, "_build_universe", held_build)
+    token = "test-token-that-is-at-least-thirty-two-characters"
+    app = create_app(
+        settings=Settings("postgresql://unused", token, "test-server", "primary"),
+        store=store,
+        market_map_now=lambda: clock.now,
+    )
+    with TestClient(app) as api:
+
+        def post_map():
+            return api.post(
+                "/v1/market-data/map",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"market": "US"},
+            )
+
+        try:
+            first = post_map()
+            assert started.wait(5)
+            assert workers[0].daemon
+            clock.now += timedelta(minutes=5)
+            closes["BRK-B"][-1] = 105
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                calls = [executor.submit(post_map) for _ in range(2)]
+                later = [call.result(timeout=5) for call in calls]
+            if has_universe:
+                assert first.status_code == 200
+                assert first.json()["sectors"][0]["tiles"][0]["price"] == 98
+                for response in later:
+                    assert response.status_code == 200
+                    sector = response.json()["sectors"][0]
+                    assert sector["marketCap"] == BRK.market_cap
+                    assert sector["tiles"][0]["price"] == 105
+                assert len(seen.quotes) == 2
+            else:
+                for response in (first, *later):
+                    assert response.status_code == 503
+                    assert response.json() == {
+                        "detail": "Market map data is unavailable."
+                    }
+                assert seen.quotes == []
+            assert store.get_market_universe("US") == (
+                original if has_universe else None
+            )
+        finally:
+            release.set()
+            for worker in workers:
+                worker.join(timeout=5)
+        assert len(workers) == 1
+        assert not workers[0].is_alive()
+        assert seen.wiki == 1
+        response = post_map()
+        assert response.status_code == 200
+        assert response.json()["sectors"][0]["marketCap"] == 700
 
 
 def test_rate_limited_cap_rebuild_keeps_previous_universe(monkeypatch, fake_sources):
@@ -155,7 +241,8 @@ def test_rate_limited_cap_rebuild_keeps_previous_universe(monkeypatch, fake_sour
     store = InMemoryPortfolioStore()
     original = StoredMarketUniverse("US", OPEN - timedelta(days=8), (BRK,))
     store.upsert_market_universe(original)
-    result = MarketMapService(store, now=lambda: OPEN).fetch_map("US")
+    service = MarketMapService(store, now=lambda: OPEN, run_build=lambda build: build())
+    result = service.fetch_map("US")
     assert result.sectors[0].market_cap == BRK.market_cap
     assert store.get_market_universe("US") == original
 
@@ -240,45 +327,41 @@ def test_missing_current_or_previous_quote_drops_tiles_and_empty_sector(fake_sou
     assert len(seen.quotes) == 1
 
 
-@pytest.mark.parametrize("fail_build", [False, True])
-def test_concurrent_requests_share_refresh_and_failure(
-    monkeypatch, fake_sources, fail_build
-):
-    seen = fake_sources(
-        [(BRK.ticker, BRK.name, BRK.sector, "901")],
-        {"BRK-B": BRK.market_cap},
-        {"BRK-B": [95, 100, 110]},
-    )
-    build_started, waiter_joined, resume_build = Event(), Event(), Event()
-    actual_get = market_map.requests.get
+@pytest.mark.parametrize("fail_quotes", [False, True])
+def test_concurrent_requests_share_quote_refresh_and_failure(monkeypatch, fail_quotes):
+    quote_started, waiter_joined, resume_quotes = Event(), Event(), Event()
+    calls = []
 
-    def held_get(*args, **kwargs):
-        build_started.set()
-        assert resume_build.wait(5)
-        return actual_get(*args, **kwargs)
+    def held_download(symbols, **_):
+        calls.append(symbols)
+        quote_started.set()
+        assert resume_quotes.wait(5)
+        if fail_quotes:
+            raise OSError("quotes unavailable")
+        return frame({"BRK-B": [95, 100, 110]})
 
     class ObservedFuture(Future):
         def result(self, timeout=None):
             waiter_joined.set()
             return super().result(timeout)
 
-    monkeypatch.setattr(market_map.requests, "get", held_get)
+    monkeypatch.setattr(market_map.yfinance, "download", held_download)
     monkeypatch.setattr(market_map, "Future", ObservedFuture)
-    seen.fail_wiki = fail_build
-    service = MarketMapService(InMemoryPortfolioStore(), now=lambda: OPEN)
+    store = InMemoryPortfolioStore()
+    store.upsert_market_universe(StoredMarketUniverse("US", OPEN, (BRK,)))
+    service = MarketMapService(store, now=lambda: OPEN)
     with ThreadPoolExecutor(max_workers=2) as executor:
         first = executor.submit(service.fetch_map, "US")
-        assert build_started.wait(5)
+        assert quote_started.wait(5)
         second = executor.submit(service.fetch_map, "US")
         try:
             assert waiter_joined.wait(5)
         finally:
-            resume_build.set()
-        if fail_build:
+            resume_quotes.set()
+        if fail_quotes:
             for call in (first, second):
                 with pytest.raises(MarketDataUnavailable):
                     call.result(timeout=5)
         else:
             assert first.result(timeout=5) == second.result(timeout=5)
-    assert seen.wiki == 1
-    assert len(seen.quotes) == (0 if fail_build else 1)
+    assert calls == [["BRK-B"]]

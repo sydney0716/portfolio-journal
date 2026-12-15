@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import logging
 import math
 from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
-from threading import Lock
+from threading import Lock, Thread
 from zoneinfo import ZoneInfo
 
 import requests
@@ -20,11 +21,17 @@ from .store import MarketUniverseMember, MarketUniverseStore, StoredMarketUniver
 
 _CONSTITUENTS_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 _UNIVERSE_TTL = timedelta(days=7)
+_UNIVERSE_RETRY_DELAY = timedelta(hours=1)
 _QUOTE_TTL = timedelta(minutes=5)
 _NEW_YORK = ZoneInfo("America/New_York")
 _OPEN = time(9, 30)
 _CLOSE = time(16)
 _UNAVAILABLE = "Market map data is unavailable."
+_logger = logging.getLogger(__name__)
+
+
+def _start_background_build(build: Callable[[], None]) -> None:
+    Thread(target=build, name="market-map-universe", daemon=True).start()
 
 
 @dataclass(frozen=True)
@@ -49,12 +56,16 @@ class MarketMapService:
         store: MarketUniverseStore,
         *,
         now: Callable[[], datetime] | None = None,
+        run_build: Callable[[Callable[[], None]], None] = _start_background_build,
     ) -> None:
         self._store = store
         self._now = now or (lambda: datetime.now(UTC))
+        self._run_build = run_build
         self._batch: _QuoteBatch | None = None
         self._lock = Lock()
         self._in_flight: Future[MarketMapResponse] | None = None
+        self._rebuilding_universe = False
+        self._universe_retry_at: datetime | None = None
 
     def fetch_map(self, market: str) -> MarketMapResponse:
         if market != "US":
@@ -106,18 +117,47 @@ class MarketMapService:
         )
 
     def _get_universe(self) -> StoredMarketUniverse:
-        universe = self._store.get_market_universe("US")
-        if universe is not None and self._now() - universe.built_at <= _UNIVERSE_TTL:
-            return universe
+        with self._lock:
+            # Keep the snapshot and scheduling decision together as a build finishes.
+            universe = self._store.get_market_universe("US")
+            now = self._now()
+            stale = universe is None or now - universe.built_at > _UNIVERSE_TTL
+            start_build = (
+                stale
+                and not self._rebuilding_universe
+                and (self._universe_retry_at is None or now >= self._universe_retry_at)
+            )
+            if start_build:
+                self._rebuilding_universe = True
+
+        if start_build:
+            try:
+                self._run_build(self._rebuild_universe)
+            except Exception:
+                self._record_rebuild_failure()
+                _logger.exception("Could not start US market map universe rebuild")
+        if universe is None:
+            raise MarketDataUnavailable(_UNAVAILABLE)
+        return universe
+
+    def _rebuild_universe(self) -> None:
         try:
             members = _build_universe()
-        except MarketDataUnavailable:
-            if universe is None:
-                raise
-            return universe
-        universe = StoredMarketUniverse("US", self._now(), members)
-        self._store.upsert_market_universe(universe)
-        return universe
+            self._store.upsert_market_universe(
+                StoredMarketUniverse("US", self._now(), members)
+            )
+        except Exception:
+            self._record_rebuild_failure()
+            _logger.exception("US market map universe rebuild failed")
+        else:
+            with self._lock:
+                self._universe_retry_at = None
+                self._rebuilding_universe = False
+
+    def _record_rebuild_failure(self) -> None:
+        with self._lock:
+            self._universe_retry_at = self._now() + _UNIVERSE_RETRY_DELAY
+            self._rebuilding_universe = False
 
 
 def _session_open(now: datetime) -> datetime | None:
