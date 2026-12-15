@@ -18,7 +18,6 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
   ServerBackedInvestmentRepository._({
     required this._client,
     required this._cache,
-    required this._backupDirectory,
     required this._metadataFile,
     required this._metadata,
     required this._serverAvailable,
@@ -31,11 +30,12 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
 
   final PortfolioServerApi _client;
   final LocalJsonInvestmentRepository _cache;
-  final Directory _backupDirectory;
   final File _metadataFile;
   _ServerCacheMetadata _metadata;
   bool _serverAvailable;
   bool _cacheDurabilityWarning = false;
+  bool _brokerSyncInFlight = false;
+  bool _closed = false;
   final JsonWriteCheckpoint? metadataWriteCheckpoint;
   final int minimumServerRevision;
   final _operations = SerialOperationQueue();
@@ -57,9 +57,6 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
             : await LocalJsonInvestmentRepository.defaultStorageFile(
                 fileName: cacheFileName,
               ));
-    final backupDirectory = Directory.fromUri(
-      resolvedCacheFile.uri.resolve('backups/'),
-    );
     var resolvedMetadataFile =
         metadataFile ??
         File.fromUri(resolvedCacheFile.uri.resolve(metadataFileName));
@@ -150,7 +147,6 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
         return ServerBackedInvestmentRepository._(
           client: client,
           cache: cache,
-          backupDirectory: backupDirectory,
           metadataFile: resolvedMetadataFile,
           metadata: savedMetadata,
           serverAvailable: false,
@@ -171,7 +167,6 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
       return ServerBackedInvestmentRepository._(
         client: client,
         cache: cache,
-        backupDirectory: backupDirectory,
         metadataFile: resolvedMetadataFile,
         metadata: metadata,
         serverAvailable: true,
@@ -193,6 +188,7 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
 
   @override
   void close() {
+    _closed = true;
     _cache.close();
     final client = _client;
     if (client is HttpPortfolioServerClient) client.close();
@@ -248,10 +244,6 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
   Future<bool> reconnect() => _serializeOperation(
     () async => _serverAvailable || await _refreshServerState(),
   );
-
-  /// Opening a replacement session can update this session's cache files.
-  Future<T> openReplacement<T>(Future<T> Function() open) =>
-      _serializeOperation(open);
 
   Future<bool> _refreshServerState() async {
     try {
@@ -339,80 +331,75 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
   }
 
   @override
-  Future<BrokerSyncResult?> syncBrokers({
-    required Future<bool> Function(int transactionCount) confirmReplacement,
-  }) => _serializeOperation(() async {
-    if (!_serverAvailable) {
-      throw const BrokerImportException(
-        'Connect to the server to sync brokers.',
-      );
-    }
-    final client = _client;
-    if (client is! PortfolioServerBrokerApi) {
-      throw const BrokerImportException('Broker sync is unavailable.');
-    }
-    final brokerApi = client as PortfolioServerBrokerApi;
-    final Map<Broker, BrokerHistory> histories;
+  Future<BrokerSyncOutcome?> syncBrokers() async {
+    if (_closed || !_serverAvailable || _brokerSyncInFlight) return null;
+    _brokerSyncInFlight = true;
     try {
-      histories = await brokerApi.fetchBrokerRecords();
-    } on PortfolioServerTransportException {
-      _serverAvailable = false;
-      rethrow;
+      final existing = await _cache.getTransactions();
+      if (_closed ||
+          !_serverAvailable ||
+          !existing.any((transaction) => transaction.broker != null)) {
+        return null;
+      }
+      final client = _client;
+      if (client is! PortfolioServerBrokerApi) {
+        throw const BrokerImportException('Broker sync is unavailable.');
+      }
+      final histories = await (client as PortfolioServerBrokerApi)
+          .fetchBrokerRecords();
+      return await _serializeOperation(() => _mergeBrokerHistory(histories));
+    } finally {
+      _brokerSyncInFlight = false;
     }
+  }
+
+  Future<BrokerSyncOutcome?> _mergeBrokerHistory(
+    Map<Broker, BrokerHistory> histories,
+  ) async {
+    if (_closed || !_serverAvailable) return null;
     final current = _cache.exportLedgerDocument();
-    final existing = await _cache.getTransactions();
+    final existing = [
+      for (final row
+          in (current['transactions'] as List).cast<Map<String, dynamic>>())
+        TransactionRecord.fromJson(row),
+    ];
     final existingBrokers = existing
         .map((transaction) => transaction.broker)
         .whereType<Broker>()
         .toSet();
+    if (existingBrokers.isEmpty) return null;
     for (final broker in existingBrokers.difference(histories.keys.toSet())) {
       throw BrokerImportException(
         'Broker history unavailable for ${broker.label}.',
       );
     }
-    final firstSync = existingBrokers.isEmpty;
-    final skipped = <BrokerSkipReason, int>{};
-    for (final history in histories.values) {
-      for (final entry in history.skipped.entries) {
-        skipped.update(
-          entry.key,
-          (count) => count + entry.value,
-          ifAbsent: () => entry.value,
-        );
-      }
-    }
+    final catalog = _cache.allAssets;
     final imported = BrokerImport(
       records: histories[Broker.toss]?.records ?? const [],
       kisRecords: histories[Broker.kis]?.records ?? const [],
-      catalog: _cache.allAssets,
-      skipped: skipped,
+      catalog: catalog,
     );
-    final transactions = orderBrokerTransactions([
-      if (!firstSync)
-        ...existing.where((transaction) => transaction.broker == null),
-      ...imported.transactions,
-    ]);
-    final ids = {for (final transaction in transactions) transaction.id};
+    final transactions = mergeBrokerTransactions(
+      existing,
+      imported.transactions,
+    );
+    final referencedTickers = {
+      for (final asset in catalog) asset.ticker,
+      for (final transaction in transactions) ...[
+        transaction.asset.ticker,
+        if (transaction.linkedAsset case final linked?) linked.ticker,
+      ],
+    };
+    final assets =
+        imported.assets
+            .where((asset) => referencedTickers.contains(asset.ticker))
+            .toList()
+          ..sort((a, b) => a.ticker.compareTo(b.ticker));
     final candidate = <String, dynamic>{
       ...current,
-      if (firstSync)
-        'cashBalances': {
-          for (final key
-              in (current['cashBalances'] as Map<String, dynamic>).keys)
-            key: 0,
-        },
-      'assets': [for (final asset in imported.assets) asset.toJson()],
+      'assets': [for (final asset in assets) asset.toJson()],
       'transactions': [
         for (final transaction in transactions) transaction.toJson(),
-      ],
-      'journalEntries': [
-        for (final entry
-            in (current['journalEntries'] as List).cast<Map<String, dynamic>>())
-          if (ids.contains(entry['transactionId']) ||
-              entry['transactionId'] == null)
-            entry
-          else
-            {...entry, 'transactionId': null},
       ],
     };
     final Map<String, dynamic> validated;
@@ -432,34 +419,43 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
       );
     }
 
-    if (firstSync) {
-      if (!await confirmReplacement(existing.length)) return null;
-      final now = DateTime.now().toUtc();
-      final file = File.fromUri(
-        _backupDirectory.uri.resolve(
-          'before-broker-sync-${now.microsecondsSinceEpoch}.json',
-        ),
+    final changed =
+        _brokerLedgerComparison(validated) != _brokerLedgerComparison(current);
+    if (changed) {
+      await _replaceRemoteState(
+        validated,
+        collectionName: 'broker-import',
+        recordId: ledgerSha256(validated),
       );
-      try {
-        await DurableJsonFile.write(
-          file,
-          LedgerBackup.create(current, createdAt: now),
-        );
-      } on FileSystemException {
-        throw const BrokerImportException('Could not back up the ledger.');
-      }
     }
-    await _replaceRemoteState(
-      validated,
-      collectionName: 'broker-import',
-      recordId: ledgerSha256(validated),
-    );
     final snapshot = await _cache.getSnapshot();
-    return imported.result.withHoldingsCheck(
+    final result = imported.result.withHoldingsCheck(
       snapshot.holdings,
       histories.values.expand((history) => history.holdings),
     );
-  });
+    return (changed: changed, holdingsMismatches: result.holdingsMismatches);
+  }
+
+  static String _brokerLedgerComparison(Map<String, dynamic> ledger) {
+    // Only the relative order of broker buys at the same timestamp
+    // affects replay. Historical manual edits may be appended out of order.
+    final transactions = <String, Map<String, dynamic>>{};
+    final brokerBuysByDate = <String, List<String>>{};
+    for (final row
+        in (ledger['transactions'] as List).cast<Map<String, dynamic>>()) {
+      final id = row['id'] as String;
+      transactions[id] = row;
+      if (row['type'] == TransactionType.buy.name &&
+          Broker.fromTransactionId(id) != null) {
+        (brokerBuysByDate[row['date'] as String] ??= []).add(id);
+      }
+    }
+    return canonicalJson({
+      ...ledger,
+      'transactions': transactions,
+      'brokerBuysByDate': brokerBuysByDate,
+    });
+  }
 
   static BrokerImportException _brokerValidationError(
     List<TransactionRecord> transactions,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -41,13 +42,49 @@ void main() {
   group('broker sync', () {
     late _BrokerApi api;
     late ServerBackedInvestmentRepository repository;
-    late Directory backups;
+
+    Future<ServerBackedInvestmentRepository> open() =>
+        ServerBackedInvestmentRepository.open(
+          client: api,
+          cacheFile: cacheFile,
+          metadataFile: metadataFile,
+          marketDataService: _NoMarketDataService(),
+        );
 
     setUp(() async {
-      final ledger = {
+      api = _BrokerApi(initialLedger);
+    });
+
+    Future<void> openWithBrokerHistory() async {
+      final imported = BrokerImport(
+        records: api.rows,
+        kisRecords: api.kisRows,
+        catalog: [_asset],
+      );
+      final transactions = orderBrokerTransactions(imported.transactions);
+      final linked = transactions.first;
+      api.seed({
         ...initialLedger,
         'cashBalances': {'KRW': 1000.0, 'USD': 250.0},
-        'journalEntries': [_journal(memo: 'Keep this entry').toJson()],
+        'assets': imported.assets.map((asset) => asset.toJson()).toList(),
+        'transactions': [
+          ...initialLedger['transactions'] as List,
+          for (final transaction in transactions) transaction.toJson(),
+        ],
+        'journalEntries': [
+          _journal(memo: 'Keep this entry').toJson(),
+          TradeJournalEntry(
+            id: 'journal-broker-buy',
+            transactionId: linked.id,
+            asset: linked.asset,
+            side: linked.type,
+            date: linked.date,
+            memo: 'Keep this broker link',
+            investmentRationale: '',
+            postTradeEvaluation: '',
+            tags: const [],
+          ).toJson(),
+        ],
         'assetProfiles': [
           AssetProfile.create(
             assetTicker: 'PORT',
@@ -67,251 +104,384 @@ void main() {
             tags: [],
           ).toJson(),
         ],
-      };
-      api = _BrokerApi(ledger);
-      backups = Directory('${directory.path}/backups');
-      repository = await ServerBackedInvestmentRepository.open(
-        client: api,
-        cacheFile: cacheFile,
-        metadataFile: metadataFile,
-        marketDataService: _NoMarketDataService(),
-      );
+      });
+      repository = await open();
       addTearDown(repository.close);
+    }
+
+    test(
+      'a ledger without broker transactions never fetches or writes',
+      () async {
+        repository = await open();
+        addTearDown(repository.close);
+
+        expect(await repository.syncBrokers(), isNull);
+        expect(api.brokerFetches, 0);
+        expect(api.expectedRevisions, isEmpty);
+        expect(api.state!.ledger, initialLedger);
+        expect(await Directory('${directory.path}/backups').exists(), isFalse);
+      },
+    );
+
+    test('an offline ledger with a broker transaction never fetches', () async {
+      await openWithBrokerHistory();
+      api.fetchError = const PortfolioServerTransportException('Offline');
+      final offline = await open();
+      addTearDown(offline.close);
+
+      expect(offline.storageStatus.isReadOnlyCache, isTrue);
+      expect(await offline.syncBrokers(), isNull);
+      expect(api.brokerFetches, 0);
+      expect(api.expectedRevisions, isEmpty);
+    });
+
+    test('unchanged history checks holdings without writing', () async {
+      await openWithBrokerHistory();
+      // Historical manual transactions are appended by the normal edit path.
+      await repository.addTransaction(_buy(id: 'backdated-manual-buy'));
+      final result = await repository.syncBrokers();
+
+      expect(result!.changed, isFalse);
+      expect(result.holdingsMismatches.single, (
+        ticker: 'PORT',
+        ledgerQuantity: 4.0,
+        brokerQuantity: 3.0,
+      ));
+      expect(api.expectedRevisions, [1]);
+      expect(api.state!.revision, 2);
     });
 
     test(
-      'cancellation prompts once and writes neither ledger nor backup',
+      'empty and partial histories keep broker trades and journal links',
       () async {
-        final prompts = <int>[];
+        final first = api.rows.single;
+        api.rows.add({
+          ...first,
+          'price': 52,
+          'transactionTime': '2026-08-16T08:00:00',
+        });
+        await openWithBrokerHistory();
         final original = api.state!.ledger;
+        final originalTransactions = original['transactions'];
+
+        api.rows.removeAt(0);
+        expect((await repository.syncBrokers())!.changed, isFalse);
+        api.rows.clear();
+        expect((await repository.syncBrokers())!.changed, isFalse);
+        expect(api.expectedRevisions, isEmpty);
+
+        final reopened = await open();
+        addTearDown(reopened.close);
         expect(
-          await repository.syncBrokers(
-            confirmReplacement: (count) async {
-              prompts.add(count);
-              return false;
-            },
-          ),
-          isNull,
+          (await reopened.getTransactions()).map((tx) => tx.toJson()),
+          unorderedEquals(originalTransactions as List),
         );
-        expect(prompts, [1]);
-        expect(await backups.exists(), isFalse);
+        final linkedEntry = (await reopened.getEntries()).singleWhere(
+          (entry) => entry.id == 'journal-broker-buy',
+        );
+        expect(
+          linkedEntry.transactionId,
+          (originalTransactions[1] as Map)['id'],
+        );
+      },
+    );
+
+    test(
+      'partial replies preserve FIFO order for clamped broker buys',
+      () async {
+        final firstBuy = api.rows.single..['quantity'] = 1;
+        api.rows.addAll([
+          {...firstBuy, 'price': 60, 'transactionTime': '2026-08-15T09:00:00'},
+          {
+            ...firstBuy,
+            'type': 'SELL',
+            'quantity': 2,
+            'price': 70,
+            'transactionTime': '2026-08-15T07:00:00',
+          },
+        ]);
+        await openWithBrokerHistory();
+
+        // One manual buy and the first broker buy were sold.
+        expect(
+          (await repository.getSnapshot()).holdings.single.averagePrice,
+          60,
+        );
+        api.rows.removeRange(1, 3);
+        expect((await repository.syncBrokers())!.changed, isFalse);
+        expect(api.expectedRevisions, isEmpty);
+        expect(
+          (await repository.getSnapshot()).holdings.single.averagePrice,
+          60,
+        );
+      },
+    );
+
+    test(
+      'adds and persists late records dated before the last broker trade',
+      () async {
+        await openWithBrokerHistory();
+        final original = api.state!.ledger;
+        api.rows
+          ..add({
+            ...api.rows.single,
+            'transactionTime': '2026-08-01T08:00:00',
+            'settlementDate': '2026-08-03',
+          })
+          ..removeAt(0);
+
+        expect((await repository.syncBrokers())!.changed, isTrue);
+        final reopened = await open();
+        addTearDown(reopened.close);
+        final buys = (await reopened.getTransactions())
+            .where((tx) => tx.broker == Broker.toss)
+            .toList();
+        expect(buys.map((tx) => tx.date), [
+          DateTime.utc(2026, 8, 14, 23),
+          DateTime.utc(2026, 7, 31, 23),
+        ]);
+        expect(api.state!.ledger['journalEntries'], original['journalEntries']);
+        expect((await reopened.syncBrokers())!.changed, isFalse);
+        expect(api.expectedRevisions, [1]);
+      },
+    );
+
+    test('a KIS fill and late fee update the order in place', () async {
+      api.kisRows.add(_kisBuy());
+      await openWithBrokerHistory();
+      final original = api.state!.ledger;
+      api.kisRows.single
+        ..['quantity'] = 3
+        ..['commission'] = 25;
+
+      expect((await repository.syncBrokers())!.changed, isTrue);
+      final orders = (await repository.getTransactions()).where(
+        (tx) => tx.broker == Broker.kis,
+      );
+      expect(orders.single.id, 'kis:20260815-0001');
+      expect(orders.single.quantity, 3);
+      expect(orders.single.fees, 25);
+      expect(api.state!.ledger['journalEntries'], original['journalEntries']);
+      expect((await repository.syncBrokers())!.changed, isFalse);
+      expect(api.expectedRevisions, [1]);
+    });
+
+    test(
+      'a Toss ISIN and timestamp change on the same KST day is a no-op',
+      () async {
+        await openWithBrokerHistory();
+        final original = api.state!.ledger;
+        api.rows.single
+          ..['symbol'] = 'US9314271084'
+          ..['name'] = 'Walgreens Boots Alliance'
+          ..['transactionTime'] = '2026-08-15T15:00:00+09:00';
+
+        // The UTC calendar dates differ while both times fall on August 15 KST.
+        expect((await repository.syncBrokers())!.changed, isFalse);
         expect(api.expectedRevisions, isEmpty);
         expect(api.state!.ledger, original);
+        expect(repository.allAssets.map((asset) => asset.ticker), ['PORT']);
       },
     );
 
     test(
-      'first backup precedes the write and repeat sync preserves manual records',
+      'Toss fallback matches one to one after reserving exact IDs',
       () async {
-        final original = api.state!.ledger;
-        final prompts = <int>[];
-        api.beforeReplace = () async {
-          final backup = await backups.list().single;
-          expect(
-            LedgerBackup.decode(
-              jsonDecode(await (backup as File).readAsString())
-                  as Map<String, dynamic>,
-            ),
-            original,
-          );
-        };
-
-        final first = await repository.syncBrokers(
-          confirmReplacement: (count) async {
-            prompts.add(count);
-            return true;
-          },
+        final buy = api.rows.single;
+        api.rows.add(Map.of(buy));
+        await openWithBrokerHistory();
+        final originalIds = (await repository.getTransactions()).map(
+          (tx) => tx.id,
         );
-        expect(prompts, [1]);
-        expect(first!.imported, 1);
-        expect(first.skippedCount, 2);
-        expect(api.state!.ledger['cashBalances'], {'KRW': 0, 'USD': 0});
-        expect(first.holdingsMismatches.single, (
-          ticker: 'PORT',
-          ledgerQuantity: 2.0,
-          brokerQuantity: 3.0,
-        ));
+        final renamed = {...buy, 'symbol': 'US9314271084'};
+        api.rows
+          ..removeLast()
+          ..addAll([renamed, Map.of(renamed)]);
 
-        final importedId = (await repository.getTransactions()).single.id;
-        expect(importedId, startsWith('toss:'));
-        final entry = (await repository.getEntries()).single;
-        expect(entry.transactionId, isNull);
-        expect(entry.memo, 'Keep this entry');
-        for (final key in ['assetProfiles', 'notes']) {
+        expect((await repository.syncBrokers())!.changed, isTrue);
+        final trades = (await repository.getTransactions()).where(
+          (tx) => tx.broker == Broker.toss,
+        );
+        expect(trades, hasLength(3));
+        expect(
+          trades.map((tx) => tx.id),
+          containsAll(originalIds.where((id) => id.startsWith('toss:'))),
+        );
+        expect(
+          trades.map((tx) => tx.asset.ticker),
+          unorderedEquals(['PORT', 'PORT', 'US9314271084']),
+        );
+        expect((await repository.syncBrokers())!.changed, isFalse);
+        expect(api.expectedRevisions, [1]);
+      },
+    );
+
+    test(
+      'the fetch leaves the queue free and the merge keeps intervening edits',
+      () async {
+        await openWithBrokerHistory();
+        final original = api.state!.ledger;
+        final fetched = Completer<void>();
+        api.pendingFetch = fetched;
+        api.rows.add({...api.rows.single, 'price': 51});
+        final syncing = repository.syncBrokers();
+        await api.fetchStarted.future;
+
+        expect(await repository.syncBrokers(), isNull);
+        await repository.addTransaction(_buy(id: 'manual-buy'));
+        await repository.refreshMarketData();
+        expect(api.brokerFetches, 1);
+        expect(api.expectedRevisions, [1]);
+
+        api.commitThenTransportError = true;
+        fetched.complete();
+        expect((await syncing)!.changed, isTrue);
+        expect(api.expectedRevisions, [1, 2]);
+        final reopened = await open();
+        addTearDown(reopened.close);
+        final transactions = await reopened.getTransactions();
+        expect(
+          transactions.map((tx) => tx.id),
+          unorderedEquals([
+            'remote-buy',
+            'manual-buy',
+            startsWith('toss:'),
+            startsWith('toss:'),
+          ]),
+        );
+        expect(
+          transactions
+              .where((tx) => tx.broker == Broker.toss)
+              .map((tx) => tx.price),
+          unorderedEquals([50, 51]),
+        );
+        for (final key in [
+          'cashBalances',
+          'journalEntries',
+          'assetProfiles',
+          'notes',
+        ]) {
           expect(api.state!.ledger[key], original[key]);
         }
-        expect(
-          api.state!.ledger['assets'],
-          containsAll(original['assets'] as List),
-        );
-        await repository.addTransaction(_buy(id: 'manual-buy'));
-        api.commitThenTransportError = true;
-        final second = await repository.syncBrokers(
-          confirmReplacement: (_) async {
-            fail('Later sync must not prompt.');
-          },
-        );
-        expect(second!.imported, 1);
-        expect((await repository.getTransactions()).map((tx) => tx.id), [
-          importedId,
-          'manual-buy',
-        ]);
-        final saved = api.state!.ledger['transactions'] as List;
-        expect(saved.map((row) => row['id']), ['manual-buy', importedId]);
-        expect(api.expectedRevisions, [1, 2, 3]);
-        expect(await backups.list().length, 1);
-        final reopened = await ServerBackedInvestmentRepository.open(
-          client: api,
-          cacheFile: cacheFile,
-          metadataFile: metadataFile,
-          marketDataService: _NoMarketDataService(),
-        );
-        addTearDown(reopened.close);
-        expect((await reopened.getTransactions()).map((tx) => tx.id), [
-          importedId,
-          'manual-buy',
-        ]);
-        api.rows.single['price'] = 51;
-        await reopened.syncBrokers(
-          confirmReplacement: (_) async {
-            fail('Later sync must not prompt.');
-          },
-        );
-        final replaced = await reopened.getTransactions();
-        expect(replaced.first.id, isNot(importedId));
-        expect(replaced.first.price, 51);
-        expect(replaced.last.id, 'manual-buy');
+        expect((await reopened.syncBrokers())!.changed, isFalse);
+        expect(api.expectedRevisions, [1, 2]);
       },
     );
 
     test(
-      'sync imports KIS alongside Toss and preserves later opening cash edits',
+      'a fetch finishing after the cache goes offline cannot save',
       () async {
-        api.kisRows.add({
-          'id': 'kis:20260815-0001',
-          'type': 'BUY',
-          'symbol': '005930',
-          'name': 'Test fund',
-          'securityType': 'STOCK',
-          'marketCountry': 'KR',
-          'currency': 'KRW',
-          'quantity': 1,
-          'price': 1000,
-          'commission': 1,
-          'tax': 0,
-          'transactionTime': '2026-08-15T09:00:00+09:00',
-        });
-        final first = await repository.syncBrokers(
-          confirmReplacement: (_) async => true,
-        );
-        expect(first!.imported, 2);
-        expect(
-          (await repository.getTransactions()).map((tx) => tx.broker),
-          unorderedEquals([Broker.toss, Broker.kis]),
-        );
-        await api.replaceState(
-          expectedRevision: 2,
-          ledger: {
-            ...api.state!.ledger,
-            'cashBalances': {'KRW': 250.0, 'USD': 10.0},
-          },
-          idempotencyKey: 'updated-opening-cash',
-        );
+        await openWithBrokerHistory();
+        final fetched = Completer<void>();
+        api.pendingFetch = fetched;
+        api.rows.single['price'] = 51;
+        final syncing = repository.syncBrokers();
+        await api.fetchStarted.future;
+
+        api.fetchError = const PortfolioServerTransportException('Offline');
         await repository.refresh();
-        await repository.syncBrokers(
-          confirmReplacement: (_) async => fail('Unexpected first sync'),
-        );
-        expect(api.state!.ledger['cashBalances'], {'KRW': 250.0, 'USD': 10.0});
-        expect(await backups.list().length, 1);
+        expect(repository.storageStatus.isReadOnlyCache, isTrue);
+        fetched.complete();
+
+        expect(await syncing, isNull);
+        expect(api.expectedRevisions, isEmpty);
       },
     );
 
-    test('broker failure prevents a partial write or confirmation', () async {
+    test('an eligible sync can merge KIS alongside Toss', () async {
+      await openWithBrokerHistory();
+      api.kisRows.add(_kisBuy());
+
+      expect((await repository.syncBrokers())!.changed, isTrue);
+      expect(
+        (await repository.getTransactions())
+            .map((tx) => tx.broker)
+            .whereType<Broker>(),
+        unorderedEquals([Broker.toss, Broker.kis]),
+      );
+      expect(api.state!.ledger['cashBalances'], {'KRW': 1000.0, 'USD': 250.0});
+      expect((await repository.syncBrokers())!.changed, isFalse);
+      expect(api.expectedRevisions, [1]);
+    });
+
+    test('unavailable broker history prevents a partial write', () async {
+      await openWithBrokerHistory();
       api.brokerError = const PortfolioServerException(
         'Broker history unavailable for KIS.',
       );
       await expectLater(
-        repository.syncBrokers(
-          confirmReplacement: (_) async => fail('Invalid sync must not prompt'),
-        ),
-        throwsA(
-          isA<PortfolioServerException>().having(
-            (error) => error.message,
-            'message',
-            contains('KIS'),
-          ),
-        ),
+        repository.syncBrokers(),
+        throwsA(isA<PortfolioServerException>()),
       );
       expect(api.expectedRevisions, isEmpty);
-      expect(await backups.exists(), isFalse);
-      expect((await repository.getTransactions()).single.id, 'remote-buy');
-    });
 
-    test(
-      'invalid inventory reports date and ticker before prompting or writing',
-      () async {
-        api.rows.single['type'] = 'SELL';
-        final before = await cacheFile.readAsString();
-        await expectLater(
-          repository.syncBrokers(
-            confirmReplacement: (_) async =>
-                fail('Invalid history must not prompt.'),
-          ),
-          throwsA(
-            isA<BrokerImportException>().having(
-              (error) => error.message,
-              'message',
-              allOf(
-                contains('2026-08-15'),
-                contains('PORT'),
-                contains('available long quantity'),
-              ),
-            ),
-          ),
-        );
-        expect(await cacheFile.readAsString(), before);
-        expect(await backups.exists(), isFalse);
-        expect(api.expectedRevisions, isEmpty);
-      },
-    );
-
-    test('failed backup aborts the confirmed write', () async {
-      await File(
-        backups.path,
-      ).writeAsString('Blocks creation of backup directory');
+      api.brokerError = null;
+      api.omitToss = true;
       await expectLater(
-        repository.syncBrokers(confirmReplacement: (_) async => true),
+        repository.syncBrokers(),
         throwsA(
           isA<BrokerImportException>().having(
             (error) => error.message,
             'message',
-            'Could not back up the ledger.',
+            contains('Toss'),
           ),
         ),
       );
       expect(api.expectedRevisions, isEmpty);
-      expect((await repository.getTransactions()).single.id, 'remote-buy');
+    });
+
+    test('invalid inventory reports date and ticker without writing', () async {
+      await openWithBrokerHistory();
+      api.rows.single
+        ..['type'] = 'SELL'
+        ..['quantity'] = 999;
+      final before = await cacheFile.readAsString();
+      await expectLater(
+        repository.syncBrokers(),
+        throwsA(
+          isA<BrokerImportException>().having(
+            (error) => error.message,
+            'message',
+            allOf(
+              contains('2026-08-15'),
+              contains('PORT'),
+              contains('available long quantity'),
+            ),
+          ),
+        ),
+      );
+      expect(await cacheFile.readAsString(), before);
+      expect(api.expectedRevisions, isEmpty);
     });
 
     test(
-      'a concurrent edit wins and is never covered by stale confirmation',
+      'a newer remote revision wins if the broker merge conflicts',
       () async {
-        await expectLater(
-          repository.syncBrokers(
-            confirmReplacement: (_) async {
-              await api.replaceState(
-                expectedRevision: 1,
-                ledger: api.state!.ledger,
-                idempotencyKey: 'another-device',
-              );
-              return true;
-            },
-          ),
+        await openWithBrokerHistory();
+        final remoteLedger = api.state!.ledger;
+        final fetched = Completer<void>();
+        api.pendingFetch = fetched;
+        api.rows.single['price'] = 51;
+        final syncing = repository.syncBrokers();
+        final failed = expectLater(
+          syncing,
           throwsA(isA<PortfolioServerConflictException>()),
         );
+        await api.fetchStarted.future;
+
+        await api.replaceState(
+          expectedRevision: 1,
+          ledger: {
+            ...remoteLedger,
+            'cashBalances': {'KRW': 99.0, 'USD': 0.0},
+          },
+          idempotencyKey: 'another-device',
+        );
+        fetched.complete();
+        await failed;
         expect(api.state!.revision, 2);
-        expect((await repository.getTransactions()).single.id, 'remote-buy');
-        expect(await backups.list().length, 1);
+        expect(api.state!.ledger['cashBalances'], {'KRW': 99.0, 'USD': 0.0});
+        expect(api.state!.ledger['transactions'], remoteLedger['transactions']);
       },
     );
   });
@@ -1046,6 +1216,21 @@ class _FakePortfolioServerApi implements PortfolioServerApi {
   }
 }
 
+Map<String, dynamic> _kisBuy() => {
+  'id': 'kis:20260815-0001',
+  'type': 'BUY',
+  'symbol': '005930',
+  'name': 'Test fund',
+  'securityType': 'STOCK',
+  'marketCountry': 'KR',
+  'currency': 'KRW',
+  'quantity': 1,
+  'price': 1000,
+  'commission': 1,
+  'tax': 0,
+  'transactionTime': '2026-08-15T09:00:00+09:00',
+};
+
 class _BrokerApi extends _FakePortfolioServerApi
     implements PortfolioServerBrokerApi {
   _BrokerApi(super.ledger);
@@ -1063,38 +1248,39 @@ class _BrokerApi extends _FakePortfolioServerApi
       'settlementDate': '2026-08-17',
     },
   ];
-  Future<void> Function()? beforeReplace;
+  Completer<void>? pendingFetch;
+  final fetchStarted = Completer<void>();
+  int brokerFetches = 0;
+  bool omitToss = false;
+
+  void seed(Map<String, dynamic> ledger) {
+    state = PortfolioServerState(
+      serverId: state!.serverId,
+      portfolioId: state!.portfolioId,
+      revision: state!.revision,
+      updatedAt: state!.updatedAt,
+      ledger: ledger,
+    );
+  }
 
   final kisRows = <Map<String, dynamic>>[];
   PortfolioServerException? brokerError;
 
   @override
   Future<Map<Broker, BrokerHistory>> fetchBrokerRecords() async {
+    brokerFetches++;
+    if (!fetchStarted.isCompleted) fetchStarted.complete();
+    await pendingFetch?.future;
     if (brokerError case final error?) throw error;
     return {
-      Broker.toss: (
-        records: rows,
-        skipped: {BrokerSkipReason.unsettled: 2},
-        holdings: [(ticker: 'PORT', market: 'US', quantity: 3.0)],
-      ),
+      if (!omitToss)
+        Broker.toss: (
+          records: rows,
+          skipped: {BrokerSkipReason.unsettled: 2},
+          holdings: [(ticker: 'PORT', market: 'US', quantity: 3.0)],
+        ),
       Broker.kis: (records: kisRows, skipped: {}, holdings: []),
     };
-  }
-
-  @override
-  Future<PortfolioServerState> replaceState({
-    required int expectedRevision,
-    required Map<String, dynamic> ledger,
-    required String idempotencyKey,
-  }) async {
-    final callback = beforeReplace;
-    beforeReplace = null;
-    await callback?.call();
-    return super.replaceState(
-      expectedRevision: expectedRevision,
-      ledger: ledger,
-      idempotencyKey: idempotencyKey,
-    );
   }
 }
 

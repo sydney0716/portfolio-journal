@@ -15,17 +15,7 @@ void main() {
     expect(find.text('Dashboard'), findsOneWidget);
     expect(find.byType(AppBar), findsNothing);
     final status = find.byKey(const Key('sidebar-storage-status'));
-    expect(tester.widget<TextButton>(status).child, isA<Text>());
-    expect(
-      find.descendant(of: status, matching: find.text('Local')),
-      findsOneWidget,
-    );
-    expect(
-      tester.getTopLeft(status).dy,
-      greaterThan(
-        tester.getBottomLeft(find.byKey(const Key('nav-settings'))).dy,
-      ),
-    );
+    expect(status, findsNothing);
 
     expect(find.text('Portfolio Journal'), findsOneWidget);
     for (final label in [
@@ -43,7 +33,7 @@ void main() {
       );
     }
 
-    await tester.tap(status);
+    await tester.tap(find.byKey(const Key('nav-settings')));
     await tester.pumpAndSettle();
 
     final toggle = find.text('Status chip');
@@ -61,7 +51,7 @@ void main() {
 
     expect(find.byKey(const Key('nav-dashboard')), findsNothing);
     expect(find.widgetWithText(AppBar, 'Dashboard'), findsOneWidget);
-    expect(find.widgetWithText(AppBar, 'Local'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'Local'), findsNothing);
     expect(find.byKey(const Key('sidebar-storage-status')), findsNothing);
 
     await tester.tap(find.byTooltip('Open navigation menu'));

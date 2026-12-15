@@ -8,13 +8,11 @@ class ConnectScreen extends StatefulWidget {
     this.initialUrl = '',
     this.initialError,
     required this.onConnect,
-    this.onCancel,
   });
 
   final String initialUrl;
   final String? initialError;
   final Future<String?> Function(String url, String token) onConnect;
-  final VoidCallback? onCancel;
 
   @override
   State<ConnectScreen> createState() => _ConnectScreenState();
@@ -102,13 +100,6 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       onPressed: _connecting ? null : _submit,
                       child: const Text('Connect'),
                     ),
-                    if (widget.onCancel != null) ...[
-                      const SizedBox(height: AppTheme.space8),
-                      TextButton(
-                        onPressed: _connecting ? null : widget.onCancel,
-                        child: const Text('Cancel'),
-                      ),
-                    ],
                   ],
                 ),
               ),

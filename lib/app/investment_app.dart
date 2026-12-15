@@ -7,7 +7,6 @@ import '../models/models.dart';
 import '../repositories/investment_repository.dart';
 import '../repositories/investment_repository_factory.dart';
 import '../repositories/local_json_investment_repository.dart';
-import '../repositories/server_backed_investment_repository.dart';
 import '../screens/app_shell.dart';
 import '../screens/connect_screen.dart';
 import '../services/display_preferences_store.dart';
@@ -133,12 +132,7 @@ class _InvestmentAppState extends State<InvestmentApp> {
     );
   }
 
-  Future<String?> _connect(
-    String url,
-    String token, {
-    InvestmentRepository? replacing,
-    VoidCallback? onConnected,
-  }) async {
+  Future<String?> _connect(String url, String token) async {
     _AppDependencies? dependencies;
     final AppConfiguration configuration;
     try {
@@ -164,40 +158,10 @@ class _InvestmentAppState extends State<InvestmentApp> {
         _serverConfiguration = configuration;
         _dependenciesFuture = Future.value(dependencies);
       });
-      replacing?.close();
-      onConnected?.call();
     } else {
       dependencies.repository.close();
     }
     return null;
-  }
-
-  Future<bool> _changeConnectedServer(
-    BuildContext context,
-    InvestmentRepository repository,
-  ) async {
-    final navigator = Navigator.of(context);
-    final url = _serverConfiguration!.serverUrl.toString();
-    final switched = await navigator.push<bool>(
-      MaterialPageRoute(
-        builder: (context) => ConnectScreen(
-          initialUrl: url,
-          onCancel: () => navigator.pop(false),
-          onConnect: (url, token) {
-            Future<String?> connect() => _connect(
-              url,
-              token,
-              replacing: repository,
-              onConnected: () => navigator.pop(true),
-            );
-            return repository is ServerBackedInvestmentRepository
-                ? repository.openReplacement(connect)
-                : connect();
-          },
-        ),
-      ),
-    );
-    return switched ?? false;
   }
 
   void _retry() {
@@ -239,10 +203,6 @@ class _InvestmentAppState extends State<InvestmentApp> {
             return AppShell(
               key: ObjectKey(repository),
               repository: repository,
-              serverHost: _serverConfiguration?.serverUrl.host,
-              onChangeServer: _serverConfiguration == null
-                  ? null
-                  : () => _changeConnectedServer(context, repository),
               refreshPreferencesStore: dependencies.refreshPreferencesStore,
               initialRefreshPreferences: dependencies.refreshPreferences,
               displayPreferencesStore: dependencies.displayPreferencesStore,

@@ -6,16 +6,13 @@ import '../models/models.dart';
 import '../models/utc_timestamp.dart';
 
 enum BrokerSkipReason {
-  unsettled('Unsettled'),
-  cancellation('Cancellations'),
-  securitiesTransfer('Securities transfers'),
-  stockDividend('Stock dividends'),
-  unpairedExchange('Unpaired exchange rows'),
-  unsupportedAsset('Unsupported assets'),
-  unsupportedType('Unsupported types');
-
-  const BrokerSkipReason(this.label);
-  final String label;
+  unsettled,
+  cancellation,
+  securitiesTransfer,
+  stockDividend,
+  unpairedExchange,
+  unsupportedAsset,
+  unsupportedType,
 }
 
 typedef BrokerHistory = ({
@@ -41,8 +38,6 @@ class BrokerSyncResult {
   final int imported;
   final Map<BrokerSkipReason, int> skipped;
   final List<BrokerHoldingMismatch> holdingsMismatches;
-
-  int get skippedCount => skipped.values.fold(0, (sum, count) => sum + count);
 
   BrokerSyncResult withHoldingsCheck(
     Iterable<Holding> ledger,
@@ -131,9 +126,72 @@ class BrokerImport {
   late final BrokerSyncResult result;
 }
 
-List<TransactionRecord> orderBrokerTransactions(
-  Iterable<TransactionRecord> transactions,
+List<TransactionRecord> mergeBrokerTransactions(
+  List<TransactionRecord> existing,
+  List<TransactionRecord> fetched,
 ) {
+  final fetchedIds = {for (final transaction in fetched) transaction.id};
+  final existingIds = {for (final transaction in existing) transaction.id};
+  // Exact IDs take precedence. Each omitted Toss record can absorb one new ID.
+  final unmatchedToss = <_TossMatch, int>{};
+  for (final transaction in existing) {
+    if (transaction.broker == Broker.toss &&
+        !fetchedIds.contains(transaction.id)) {
+      final match = _tossMatch(transaction);
+      unmatchedToss.update(match, (count) => count + 1, ifAbsent: () => 1);
+    }
+  }
+
+  final accepted = <TransactionRecord>[];
+  for (final transaction in fetched) {
+    if (transaction.broker == Broker.toss &&
+        !existingIds.contains(transaction.id)) {
+      final match = _tossMatch(transaction);
+      final count = unmatchedToss[match] ?? 0;
+      if (count > 0) {
+        unmatchedToss[match] = count - 1;
+        continue;
+      }
+    }
+    accepted.add(transaction);
+  }
+  if (accepted.isEmpty) return existing;
+  return orderBrokerTransactions([
+    for (final transaction in existing)
+      if (!fetchedIds.contains(transaction.id)) transaction,
+    ...accepted,
+  ], existing: existing);
+}
+
+typedef _TossMatch = ({
+  int day,
+  TransactionType type,
+  String currency,
+  double quantity,
+  double price,
+  double fees,
+  double tax,
+});
+
+_TossMatch _tossMatch(TransactionRecord transaction) => (
+  day: _kstDay(transaction.date),
+  type: transaction.type,
+  currency: transaction.asset.currency,
+  quantity: transaction.quantity,
+  price: transaction.price,
+  fees: transaction.fees,
+  tax: transaction.tax,
+);
+
+List<TransactionRecord> orderBrokerTransactions(
+  Iterable<TransactionRecord> transactions, {
+  List<TransactionRecord> existing = const [],
+}) {
+  final existingBuyOrder = {
+    for (final (index, transaction) in existing.indexed)
+      if (transaction.broker != null && transaction.type == TransactionType.buy)
+        transaction.id: (transaction.date, index),
+  };
   final firstSell = <(String, int), DateTime>{};
   final ordered = transactions.toList();
   for (final transaction in ordered) {
@@ -157,6 +215,14 @@ List<TransactionRecord> orderBrokerTransactions(
         : transaction.date;
   }
 
+  // The persisted date can have been clamped to a sell. Preserve the lot
+  // order for existing buys that still share that timestamp after the merge.
+  (DateTime, int) buyOrder(TransactionRecord transaction, DateTime date) {
+    final previous = existingBuyOrder[transaction.id];
+    if (previous != null && previous.$1 == date) return previous;
+    return (transaction.date, existing.length);
+  }
+
   final dated =
       [
         for (final transaction in ordered)
@@ -167,8 +233,15 @@ List<TransactionRecord> orderBrokerTransactions(
         final aBuy = a.$1.broker != null && a.$1.type == TransactionType.buy;
         final bBuy = b.$1.broker != null && b.$1.type == TransactionType.buy;
         if (aBuy != bBuy) return aBuy ? -1 : 1;
-        final time = a.$1.date.compareTo(b.$1.date);
-        return time == 0 ? a.$1.id.compareTo(b.$1.id) : time;
+        if (aBuy) {
+          final aOrder = buyOrder(a.$1, a.$2);
+          final bOrder = buyOrder(b.$1, b.$2);
+          final time = aOrder.$1.compareTo(bOrder.$1);
+          if (time != 0) return time;
+          final index = aOrder.$2.compareTo(bOrder.$2);
+          if (index != 0) return index;
+        }
+        return a.$1.id.compareTo(b.$1.id);
       });
   return [
     for (final (transaction, date) in dated)

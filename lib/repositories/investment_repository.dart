@@ -1,6 +1,11 @@
 import '../models/models.dart';
 import '../services/broker_import.dart';
 
+typedef BrokerSyncOutcome = ({
+  bool changed,
+  List<BrokerHoldingMismatch> holdingsMismatches,
+});
+
 class RepositoryStorageStatus {
   const RepositoryStorageStatus({
     required this.label,
@@ -54,9 +59,7 @@ abstract class InvestmentRepository {
   Future<PortfolioSnapshot> getSnapshot();
   Future<PortfolioSnapshot> refresh();
   Future<bool> reconnect() async => false;
-  Future<BrokerSyncResult?> syncBrokers({
-    required Future<bool> Function(int transactionCount) confirmReplacement,
-  });
+  Future<BrokerSyncOutcome?> syncBrokers() async => null;
   Future<PortfolioSnapshot> refreshMarketData({
     Set<MarketDataCategory> categories = allMarketDataCategories,
   }) => refresh();

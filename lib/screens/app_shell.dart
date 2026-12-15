@@ -8,6 +8,8 @@ import '../models/models.dart';
 import '../models/display_preferences.dart';
 import '../services/display_preferences_store.dart';
 import '../repositories/investment_repository.dart';
+import '../services/broker_import.dart';
+import '../services/portfolio_server_client.dart';
 import '../services/market_refresh_preferences_store.dart';
 import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
@@ -26,8 +28,6 @@ class AppShell extends StatefulWidget {
     required this.initialRefreshPreferences,
     this.initialDisplayPreferences = const DisplayPreferences(),
     this.displayPreferencesStore,
-    this.serverHost,
-    this.onChangeServer,
   });
 
   final InvestmentRepository repository;
@@ -35,8 +35,6 @@ class AppShell extends StatefulWidget {
   final MarketRefreshPreferences initialRefreshPreferences;
   final DisplayPreferences initialDisplayPreferences;
   final DisplayPreferencesStore? displayPreferencesStore;
-  final String? serverHost;
-  final Future<bool> Function()? onChangeServer;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -44,6 +42,7 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   static const _settingsLabel = 'Settings';
+  static const _brokerSyncInterval = Duration(hours: 1);
   static const _dashboardIndex = 0;
   static const _portfolioIndex = 1;
   static const _transactionsIndex = 2;
@@ -58,7 +57,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Timer? _autoRefreshTimer;
   bool _autoRefreshInFlight = false;
   bool _appIsResumed = true;
-  bool _changingServer = false;
+  Timer? _brokerSyncTimer;
+  bool _brokerSyncInFlight = false;
+  String? _brokerSyncIssue;
   Future<bool>? _reconnection;
   var _marketDataRevision = 0;
   final _dashboardKey = GlobalKey<DashboardScreenState>();
@@ -184,6 +185,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       label: 'Transactions',
       builder: () => TransactionsScreen(
         key: _transactionsKey,
+        brokerSyncIssue: _brokerSyncIssue,
         repository: widget.repository,
         dataRevision: _marketDataRevision,
         onLedgerChanged: () => setState(() => _marketDataRevision += 1),
@@ -209,8 +211,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       builder: () => SettingsScreen(
         key: _settingsKey,
         repository: widget.repository,
-        serverHost: widget.serverHost,
-        onChangeServer: widget.onChangeServer == null ? null : _changeServer,
         showStatusChip: _showStatusChip,
         onShowStatusChipChanged: (value) {
           setState(() => _showStatusChip = value);
@@ -224,7 +224,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         refreshPreferences: _refreshPreferences,
         onRefreshPreferencesChanged: _updateRefreshPreferences,
         onRefreshAttempted: _recordManualRefreshAttempt,
-        onBrokerSynced: () => setState(() => _marketDataRevision += 1),
       ),
     ),
   ];
@@ -238,13 +237,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         widget.initialDisplayPreferences.twoLineCompactHoldings;
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _scheduleNextAutomaticRefresh();
+      if (!mounted) return;
+      _scheduleNextAutomaticRefresh();
+      unawaited(_syncBrokersIfDue());
     });
   }
 
   @override
   void dispose() {
     _autoRefreshTimer?.cancel();
+    _brokerSyncTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -253,7 +255,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appIsResumed = state == AppLifecycleState.resumed;
     if (_appIsResumed) {
-      if (_isOffline) unawaited(_reconnect());
+      if (_isOffline) {
+        unawaited(_reconnect());
+      } else {
+        unawaited(_syncBrokersIfDue());
+      }
       _scheduleNextAutomaticRefresh();
     } else {
       _autoRefreshTimer?.cancel();
@@ -284,16 +290,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               ? AppBar(
                   toolbarHeight: layout.appBarHeight,
                   title: Text(selected.label),
-                  actions: _showStatusChip
+                  actions: _showStatusChip && _isOffline
                       ? [
                           Padding(
                             padding: const EdgeInsets.only(
                               right: AppTheme.space16,
                             ),
-                            child: _ModeChip(
-                              storageStatus: widget.repository.storageStatus,
-                              onPressed: _isOffline ? _retryConnection : null,
-                            ),
+                            child: _ModeChip(onPressed: _retryConnection),
                           ),
                         ]
                       : null,
@@ -345,15 +348,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             children: navigation,
                           ),
                         ),
-                        if (_showStatusChip)
+                        if (_showStatusChip && _isOffline)
                           Padding(
                             padding: const EdgeInsets.all(AppTheme.space8),
-                            child: _ModeChip(
-                              storageStatus: widget.repository.storageStatus,
-                              onPressed: _isOffline
-                                  ? _retryConnection
-                                  : () => _selectDestination(_settingsIndex),
-                            ),
+                            child: _ModeChip(onPressed: _retryConnection),
                           ),
                       ],
                     ),
@@ -376,18 +374,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _selectDestination(int index) {
-    if (_changingServer) return;
     setState(() => _selectedIndex = index);
   }
 
   void _newTransaction() {
-    if (_changingServer) return;
     _selectDestination(_transactionsIndex);
     unawaited(_transactionsKey.currentState?.showAddDialog());
   }
 
   void _refreshPrices() {
-    if (_changingServer) return;
     if (_isOffline) {
       unawaited(_refreshAfterReconnect());
       return;
@@ -400,7 +395,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _refreshAfterReconnect() async {
-    if (await _retryConnection() && mounted && !_changingServer) {
+    if (await _retryConnection() && mounted) {
       _dashboardKey.currentState?.refreshPrices(marketDataOnly: true);
     }
   }
@@ -408,7 +403,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool get _isOffline => widget.repository.storageStatus.isReadOnlyCache;
 
   Future<bool> _reconnect() async {
-    if (_changingServer) return false;
     if (_reconnection case final pending?) return pending;
     if (!_isOffline) return true;
     final pending = _tryReconnect();
@@ -423,7 +417,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<bool> _tryReconnect() async {
     try {
       if (!await widget.repository.reconnect()) return false;
-      if (mounted) setState(() => _marketDataRevision += 1);
+      if (mounted) {
+        setState(() => _marketDataRevision += 1);
+        unawaited(_syncBrokersIfDue());
+      }
       return true;
     } catch (_) {
       return false;
@@ -432,7 +429,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   Future<bool> _retryConnection() async {
     final connected = await _reconnect();
-    if (!connected && mounted && !_changingServer) {
+    if (!connected && mounted) {
       final messenger = ScaffoldMessenger.of(context);
       messenger.removeCurrentSnackBar();
       final layout = AdaptiveLayout.of(
@@ -450,18 +447,64 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return connected;
   }
 
-  Future<void> _changeServer() async {
-    if (_changingServer) return;
-    _changingServer = true;
-    _autoRefreshTimer?.cancel();
-    var switched = false;
+  Future<void> _syncBrokersIfDue() async {
+    final status = widget.repository.storageStatus;
+    if (!_appIsResumed ||
+        !status.isServerBacked ||
+        status.isReadOnlyCache ||
+        _brokerSyncTimer != null ||
+        _brokerSyncInFlight) {
+      return;
+    }
+
+    _brokerSyncInFlight = true;
+    _brokerSyncTimer = Timer(_brokerSyncInterval, _onBrokerSyncDue);
     try {
-      switched = await widget.onChangeServer!();
+      final result = await widget.repository.syncBrokers();
+      if (!mounted || result == null) return;
+      final mismatches = result.holdingsMismatches;
+      setState(() {
+        _brokerSyncIssue = mismatches.isEmpty
+            ? null
+            : [
+                'Holdings mismatches',
+                for (final mismatch in mismatches)
+                  '${mismatch.ticker} · ledger ${mismatch.ledgerQuantity} · broker ${mismatch.brokerQuantity}',
+              ].join('\n');
+        if (result.changed) _marketDataRevision += 1;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _brokerSyncIssue = switch (error) {
+          BrokerImportException() => error.message,
+          PortfolioServerException() => error.message,
+          FormatException() => error.message,
+          _ => 'Broker sync failed.',
+        };
+      });
     } finally {
-      if (!switched) {
-        _changingServer = false;
-        if (mounted) _scheduleNextAutomaticRefresh();
+      _brokerSyncInFlight = false;
+      // A fetch can outlast the interval. Run the next due check on completion.
+      if (mounted && _brokerSyncTimer == null) {
+        _onBrokerSyncDue();
       }
+    }
+  }
+
+  void _onBrokerSyncDue() {
+    _brokerSyncTimer = null;
+    if (!_appIsResumed) return;
+    if (_isOffline) {
+      unawaited(_reconnectForBrokerSync());
+    } else {
+      unawaited(_syncBrokersIfDue());
+    }
+  }
+
+  Future<void> _reconnectForBrokerSync() async {
+    if (!await _reconnect() && mounted && _appIsResumed) {
+      _brokerSyncTimer ??= Timer(_brokerSyncInterval, _onBrokerSyncDue);
     }
   }
 
@@ -523,7 +566,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _scheduleNextAutomaticRefresh() {
     _autoRefreshTimer?.cancel();
-    if (!_appIsResumed || _autoRefreshInFlight || _changingServer) return;
+    if (!_appIsResumed || _autoRefreshInFlight) return;
 
     final now = DateTime.now().toUtc();
     final dueCategories = <MarketDataCategory>{};
@@ -566,7 +609,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     try {
       await _saveRefreshPreferences(preferences);
       try {
-        if (!mounted || _changingServer) return;
+        if (!mounted) return;
         await widget.repository.refreshMarketData(categories: categories);
         if (mounted) {
           setState(() => _marketDataRevision += 1);
@@ -646,39 +689,20 @@ class _NavigationItem extends StatelessWidget {
 }
 
 class _ModeChip extends StatelessWidget {
-  const _ModeChip({required this.storageStatus, this.onPressed});
+  const _ModeChip({required this.onPressed});
 
-  final RepositoryStorageStatus storageStatus;
-  final VoidCallback? onPressed;
+  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final label = storageStatus.isReadOnlyCache
-        ? 'Offline cache'
-        : storageStatus.isServerBacked
-        ? 'Server'
-        : 'Local';
-    final textStyle = Theme.of(context).textTheme.labelMedium;
-    if (onPressed != null) {
-      return TextButton(
-        key: const Key('sidebar-storage-status'),
-        style: TextButton.styleFrom(
-          foregroundColor: AppTheme.textMuted,
-          textStyle: textStyle,
-        ),
-        onPressed: onPressed,
-        child: Text(label),
-      );
-    }
-    return Tooltip(
-      message: storageStatus.label,
-      child: Center(
-        widthFactor: 1,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppTheme.space8),
-          child: Text(label, style: textStyle),
-        ),
+    return TextButton(
+      key: const Key('sidebar-storage-status'),
+      style: TextButton.styleFrom(
+        foregroundColor: AppTheme.textMuted,
+        textStyle: Theme.of(context).textTheme.labelMedium,
       ),
+      onPressed: onPressed,
+      child: const Text('Offline cache'),
     );
   }
 }

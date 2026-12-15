@@ -7,6 +7,7 @@ import 'package:portfolio_journal/app/investment_app.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
 import 'package:portfolio_journal/screens/dashboard_screen.dart';
+import 'package:portfolio_journal/services/broker_import.dart';
 import 'package:portfolio_journal/screens/journal_screen.dart';
 import 'package:portfolio_journal/screens/markets_screen.dart';
 import 'package:portfolio_journal/screens/portfolio_screen.dart';
@@ -177,13 +178,14 @@ void main() {
       await tester.tap(find.text('Offline cache'));
       await tester.pumpAndSettle();
       expect(repository.reconnects, 2);
-      expect(find.text('Server'), findsOneWidget);
+      expect(find.byKey(const Key('sidebar-storage-status')), findsNothing);
 
       _menuItem(tester, 'New Transaction').onSelected!();
       await tester.pumpAndSettle();
       expect(find.text('Record ledger entry'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: macOS,
   );
@@ -209,8 +211,9 @@ void main() {
     _menuItem(tester, 'Refresh Prices').onSelected!();
     await tester.pumpAndSettle();
     expect(repository.reconnects, 3);
-    expect(find.text('Server'), findsOneWidget);
+    expect(find.byKey(const Key('sidebar-storage-status')), findsNothing);
     expect(find.byType(PortfolioScreen), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   }, variant: macOS);
 
   testWidgets('compact storage status can retry while offline', (tester) async {
@@ -225,7 +228,126 @@ void main() {
     await tester.tap(status);
     await tester.pumpAndSettle();
     expect(repository.reconnects, 1);
-    expect(find.text('Server'), findsOneWidget);
+    expect(find.byKey(const Key('sidebar-storage-status')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('the Status chip switch can hide the offline retry', (
+    tester,
+  ) async {
+    await _pumpApp(tester, repository: _ReadOnlyRepository());
+    expect(find.byKey(const Key('sidebar-storage-status')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('nav-settings')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Status chip'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sidebar-storage-status')), findsNothing);
+
+    await tester.tap(find.text('Status chip'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sidebar-storage-status')), findsOneWidget);
+  });
+
+  testWidgets('broker sync is hourly and never overlaps', (tester) async {
+    final repository = _BackgroundBrokerRepository();
+    await _pumpApp(tester, repository: repository);
+    expect(repository.syncs, hasLength(1));
+
+    void lifecycle(AppLifecycleState state) =>
+        tester.binding.handleAppLifecycleStateChanged(state);
+    lifecycle(AppLifecycleState.paused);
+    lifecycle(AppLifecycleState.resumed);
+    await tester.pump(const Duration(minutes: 59));
+    expect(repository.syncs, hasLength(1));
+
+    await tester.pump(const Duration(minutes: 1));
+    expect(repository.syncs, hasLength(1));
+    repository.syncs.first.complete(_unchangedBrokerSync);
+    await tester.pump();
+    expect(repository.syncs, hasLength(2));
+
+    repository.syncs.last.complete(_unchangedBrokerSync);
+    await tester.pump();
+    lifecycle(AppLifecycleState.paused);
+    await tester.pump(const Duration(hours: 1));
+    expect(repository.syncs, hasLength(2));
+    lifecycle(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(repository.syncs, hasLength(3));
+    repository.syncs.last.complete(_unchangedBrokerSync);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('offline shell starts broker sync only after reconnect', (
+    tester,
+  ) async {
+    final repository = _BackgroundBrokerRepository(true);
+    await _pumpApp(tester, repository: repository);
+    await tester.pump(const Duration(hours: 1));
+    expect(repository.syncs, isEmpty);
+
+    await tester.tap(find.text('Offline cache'));
+    await tester.pumpAndSettle();
+    expect(repository.syncs, hasLength(1));
+    expect(find.text('Offline cache'), findsNothing);
+    repository.syncs.last.complete(_unchangedBrokerSync);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('sync issue shows failure and mismatches until a clean sync', (
+    tester,
+  ) async {
+    final repository = _BackgroundBrokerRepository();
+    await _pumpApp(tester, repository: repository);
+    await tester.tap(find.byKey(const Key('nav-transactions')));
+    await tester.pumpAndSettle();
+    var revision = tester
+        .widget<TransactionsScreen>(find.byType(TransactionsScreen))
+        .dataRevision;
+
+    repository.syncs.single.completeError(
+      const BrokerImportException('Broker history unavailable for Toss.'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Sync issue'), findsOneWidget);
+    expect(
+      find.byTooltip('Broker history unavailable for Toss.'),
+      findsOneWidget,
+    );
+    expect(find.byType(SnackBar), findsNothing);
+
+    await tester.pump(const Duration(hours: 1));
+    expect(find.text('Sync issue'), findsOneWidget);
+    repository.syncs.last.complete((
+      changed: true,
+      holdingsMismatches: [
+        (ticker: 'PORT', ledgerQuantity: 2.0, brokerQuantity: 3.0),
+      ],
+    ));
+    await tester.pumpAndSettle();
+    expect(
+      find.byTooltip('Holdings mismatches\nPORT · ledger 2.0 · broker 3.0'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<TransactionsScreen>(find.byType(TransactionsScreen))
+          .dataRevision,
+      ++revision,
+    );
+
+    await tester.pump(const Duration(hours: 1));
+    repository.syncs.last.complete(_unchangedBrokerSync);
+    await tester.pumpAndSettle();
+    expect(find.text('Sync issue'), findsNothing);
+    expect(
+      tester
+          .widget<TransactionsScreen>(find.byType(TransactionsScreen))
+          .dataRevision,
+      revision,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('Refresh Prices is ignored during automatic refresh', (
@@ -359,6 +481,38 @@ class _ReadOnlyRepository extends MockInvestmentRepository {
   }) {
     marketRefreshes++;
     return super.refreshMarketData(categories: categories);
+  }
+}
+
+const BrokerSyncOutcome _unchangedBrokerSync = (
+  changed: false,
+  holdingsMismatches: [],
+);
+
+class _BackgroundBrokerRepository extends MockInvestmentRepository {
+  _BackgroundBrokerRepository([this._offline = false]) : super.seeded();
+
+  bool _offline;
+  final syncs = <Completer<BrokerSyncOutcome?>>[];
+
+  @override
+  RepositoryStorageStatus get storageStatus => RepositoryStorageStatus(
+    label: _offline ? 'Offline cache' : 'Server',
+    isServerBacked: true,
+    isReadOnlyCache: _offline,
+  );
+
+  @override
+  Future<bool> reconnect() async {
+    _offline = false;
+    return true;
+  }
+
+  @override
+  Future<BrokerSyncOutcome?> syncBrokers() {
+    final sync = Completer<BrokerSyncOutcome?>();
+    syncs.add(sync);
+    return sync.future;
   }
 }
 

@@ -5,7 +5,6 @@ import '../models/models.dart';
 import '../services/market_data_service.dart';
 import '../services/serial_operation_queue.dart';
 import 'durable_json_file.dart';
-import '../services/broker_import.dart';
 import 'investment_repository.dart';
 import 'ledger_codec.dart';
 
@@ -438,13 +437,6 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
       assetProfiles: _state.assetProfiles,
     );
   }
-
-  @override
-  Future<BrokerSyncResult?> syncBrokers({
-    required Future<bool> Function(int transactionCount) confirmReplacement,
-  }) async => throw const BrokerImportException(
-    'Connect to the server to sync brokers.',
-  );
 
   /// Validates a storage candidate without opening or changing its files. Used
   /// to pair interrupted server-cache writes with their matching metadata.

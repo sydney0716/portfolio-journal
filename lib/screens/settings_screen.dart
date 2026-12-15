@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../repositories/investment_repository.dart';
-import '../services/broker_import.dart';
-import '../services/portfolio_server_client.dart';
 import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../widgets/freshness_status.dart';
@@ -20,9 +18,6 @@ class SettingsScreen extends StatefulWidget {
     required this.refreshPreferences,
     required this.onRefreshPreferencesChanged,
     this.onRefreshAttempted,
-    this.onBrokerSynced,
-    this.serverHost,
-    this.onChangeServer,
   });
 
   final InvestmentRepository repository;
@@ -33,9 +28,6 @@ class SettingsScreen extends StatefulWidget {
   final MarketRefreshPreferences refreshPreferences;
   final ValueChanged<MarketRefreshPreferences> onRefreshPreferencesChanged;
   final VoidCallback? onRefreshAttempted;
-  final VoidCallback? onBrokerSynced;
-  final String? serverHost;
-  final VoidCallback? onChangeServer;
 
   @override
   State<SettingsScreen> createState() => SettingsScreenState();
@@ -44,90 +36,8 @@ class SettingsScreen extends StatefulWidget {
 class SettingsScreenState extends State<SettingsScreen> {
   bool _refreshing = false;
   RefreshOutcome? _refreshOutcome;
-  bool _syncingBrokers = false;
-  BrokerSyncResult? _brokerResult;
-  String? _brokerError;
 
   bool get isRefreshing => _refreshing;
-
-  Future<void> _syncBrokers() async {
-    setState(() {
-      _syncingBrokers = true;
-      _brokerResult = null;
-      _brokerError = null;
-    });
-    try {
-      final result = await widget.repository.syncBrokers(
-        confirmReplacement: _confirmBrokerReplacement,
-      );
-      if (!mounted) return;
-      setState(() => _brokerResult = result);
-      if (result != null) widget.onBrokerSynced?.call();
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _brokerError = switch (error) {
-          BrokerImportException() => error.message,
-          PortfolioServerException() => error.message,
-          FormatException() => error.message,
-          _ => 'Broker sync failed.',
-        };
-      });
-    } finally {
-      if (mounted) setState(() => _syncingBrokers = false);
-    }
-  }
-
-  Future<bool> _confirmBrokerReplacement(int count) async {
-    if (!mounted) return false;
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text('Replace all $count transactions with broker history?'),
-            content: const Text('Opening cash balances will be set to zero.'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Replace'),
-              ),
-            ],
-          ),
-        ) ??
-        false;
-  }
-
-  void _showBrokerDetails(BrokerSyncResult result) {
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Broker sync'),
-        scrollable: true,
-        content: Text(
-          [
-            'Skipped records',
-            for (final reason in BrokerSkipReason.values)
-              '${reason.label} · ${result.skipped[reason] ?? 0}',
-            if (result.holdingsMismatches.isNotEmpty) ...[
-              '',
-              'Holdings mismatches',
-              for (final mismatch in result.holdingsMismatches)
-                '${mismatch.ticker} · ledger ${mismatch.ledgerQuantity} · broker ${mismatch.brokerQuantity}',
-            ],
-          ].join('\n'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
 
   Future<void> _refreshMarketData() async {
     setState(() {
@@ -159,7 +69,6 @@ class SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final storageStatus = widget.repository.storageStatus;
     final bodyStyle = Theme.of(context).textTheme.bodyMedium;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -168,81 +77,10 @@ class SettingsScreenState extends State<SettingsScreen> {
           padding: layout.screenPadding,
           child: Column(
             children: [
-              if (widget.serverHost case final host?) ...[
-                SectionPanel(
-                  title: 'Server',
-                  child: _SettingsList(
-                    children: [
-                      _SettingsTile(
-                        label: host,
-                        control: OutlinedButton(
-                          onPressed: _syncingBrokers
-                              ? null
-                              : widget.onChangeServer,
-                          child: const Text('Change server'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(height: layout.sectionGap),
-              ],
-              SectionPanel(
-                title: 'Brokers',
-                child: _SettingsList(
-                  children: [
-                    _SettingsTile(
-                      label: 'Toss and KIS',
-                      control: FilledButton(
-                        onPressed:
-                            _syncingBrokers ||
-                                !storageStatus.isServerBacked ||
-                                storageStatus.isReadOnlyCache
-                            ? null
-                            : _syncBrokers,
-                        child: _syncingBrokers
-                            ? const SizedBox.square(
-                                dimension: AppTheme.space16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  semanticsLabel: 'Syncing brokers',
-                                ),
-                              )
-                            : const Text('Sync'),
-                      ),
-                    ),
-                    if (_brokerResult case final result?)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton(
-                          onPressed: () => _showBrokerDetails(result),
-                          child: Text(
-                            'Imported ${result.imported} · skipped ${result.skippedCount}'
-                            '${result.holdingsMismatches.isEmpty ? '' : ' · mismatches ${result.holdingsMismatches.length}'}',
-                          ),
-                        ),
-                      ),
-                    if (_brokerError case final message?)
-                      Text(
-                        message,
-                        style: bodyStyle?.copyWith(color: AppTheme.negative),
-                      ),
-                  ],
-                ),
-              ),
-              SizedBox(height: layout.sectionGap),
               SectionPanel(
                 title: 'Data',
                 child: _SettingsList(
                   children: [
-                    _SettingsTile(
-                      label: 'Portfolio storage',
-                      control: Text(
-                        storageStatus.label,
-                        textAlign: TextAlign.end,
-                        style: bodyStyle?.copyWith(color: AppTheme.textMuted),
-                      ),
-                    ),
                     _SettingsTile(
                       label: 'Latest price refresh',
                       control: FilledButton(

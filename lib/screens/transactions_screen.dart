@@ -26,12 +26,14 @@ class TransactionsScreen extends StatefulWidget {
     this.initialTicker = '',
     this.dataRevision = 0,
     this.onLedgerChanged,
+    this.brokerSyncIssue,
   });
 
   final InvestmentRepository repository;
   final String initialTicker;
   final int dataRevision;
   final VoidCallback? onLedgerChanged;
+  final String? brokerSyncIssue;
 
   @override
   State<TransactionsScreen> createState() => TransactionsScreenState();
@@ -242,6 +244,16 @@ class TransactionsScreenState extends State<TransactionsScreen> {
           child: SectionPanel(
             title: '',
             actions: [
+              if (widget.brokerSyncIssue case final issue?)
+                Tooltip(
+                  message: issue,
+                  child: Text(
+                    'Sync issue',
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelMedium?.copyWith(color: AppTheme.negative),
+                  ),
+                ),
               _TransactionSortToggle(value: _sortMode, onChanged: _setSortMode),
               OutlinedButton(
                 key: const Key('transaction-filter-button'),
