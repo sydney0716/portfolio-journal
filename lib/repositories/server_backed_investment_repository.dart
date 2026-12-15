@@ -429,11 +429,11 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
       );
     }
     final snapshot = await _cache.getSnapshot();
-    final result = imported.result.withHoldingsCheck(
+    final holdingsMismatches = compareBrokerHoldings(
       snapshot.holdings,
       histories.values.expand((history) => history.holdings),
     );
-    return (changed: changed, holdingsMismatches: result.holdingsMismatches);
+    return (changed: changed, holdingsMismatches: holdingsMismatches);
   }
 
   static String _brokerLedgerComparison(Map<String, dynamic> ledger) {

@@ -147,29 +147,28 @@ void main() {
       sector: '',
       currency: 'KRW',
     );
-    final result = const BrokerSyncResult(imported: 2, skipped: {})
-        .withHoldingsCheck(
-          [
-            const Holding(
-              asset: stock,
-              quantity: 7,
-              averagePrice: 1,
-              latestPrice: 1,
-            ),
-          ],
-          [
-            (ticker: '012340', market: 'KR', quantity: 3.0),
-            (ticker: '012340', market: 'KR', quantity: 2.0),
-            (ticker: 'OTHER', market: 'US', quantity: 1.0),
-          ],
-        );
-    expect(result.holdingsMismatches, [
+    final mismatches = compareBrokerHoldings(
+      [
+        const Holding(
+          asset: stock,
+          quantity: 7,
+          averagePrice: 1,
+          latestPrice: 1,
+        ),
+      ],
+      [
+        (ticker: '012340', market: 'KR', quantity: 3.0),
+        (ticker: '012340', market: 'KR', quantity: 2.0),
+        (ticker: 'OTHER', market: 'US', quantity: 1.0),
+      ],
+    );
+    expect(mismatches, [
       (ticker: '012340', ledgerQuantity: 7.0, brokerQuantity: 5.0),
       (ticker: 'OTHER', ledgerQuantity: 0.0, brokerQuantity: 1.0),
     ]);
   });
 
-  test('maps trades and each cash type, including net dividend proceeds', () {
+  test('maps supported trades and cash types and omits unsupported rows', () {
     const catalogAsset = Asset(
       ticker: '005930.KS',
       market: 'KR',
@@ -217,7 +216,7 @@ void main() {
     );
     final mapped = {for (final tx in imported.transactions) tx.type: tx};
     expect(
-      mapped.keys,
+      imported.transactions.map((tx) => tx.type),
       unorderedEquals([
         TransactionType.buy,
         TransactionType.sell,
@@ -246,15 +245,9 @@ void main() {
     expect(mapped[TransactionType.withdrawal]!.cashImpact, -29);
     expect(mapped[TransactionType.fee]!.cashImpact, -3);
     expect(mapped[TransactionType.interest]!.cashImpact, 4);
-    expect(imported.result.imported, 7);
-    expect(imported.result.skipped, {
-      BrokerSkipReason.securitiesTransfer: 1,
-      BrokerSkipReason.unsupportedAsset: 1,
-      BrokerSkipReason.unsupportedType: 1,
-    });
   });
 
-  test('pairs exchange legs by time and reproduces both cash changes', () {
+  test('pairs exchange legs by time and omits unmatched legs', () {
     final randomOrder = [
       record('EXCHANGE_IN', {'netAmount': 10}),
       record('EXCHANGE_OUT', {'currency': 'KRW', 'netAmount': -13165}),
@@ -267,7 +260,6 @@ void main() {
       record('EXCHANGE_IN', {'netAmount': 20, 'currency': 'KRW'}),
     ];
     final imported = BrokerImport(catalog: [], records: randomOrder);
-    expect(imported.result.skipped, {BrokerSkipReason.unpairedExchange: 3});
     final exchange = imported.transactions.single;
     expect(exchange.type, TransactionType.exchange);
     expect(exchange.asset.ticker, 'USD');
@@ -285,6 +277,23 @@ void main() {
       records: randomOrder.reversed.toList(),
     );
     expect(again.transactions.single.id, exchange.id);
+  });
+
+  test('rejects an invalid exchange date even without a transaction time', () {
+    final exchange = record('EXCHANGE_IN', {
+      'transactionTime': null,
+      'settlementDate': 'invalid',
+    });
+    expect(
+      () => BrokerImport(catalog: [], records: [exchange]),
+      throwsA(
+        isA<BrokerImportException>().having(
+          (error) => error.message,
+          'message',
+          contains('Invalid broker date'),
+        ),
+      ),
+    );
   });
 
   test('duplicate records have distinct stable hashes across fetches', () {

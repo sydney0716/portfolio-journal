@@ -1,15 +1,10 @@
 part of '../asset_detail_screen.dart';
 
 class _ProfileValue extends StatelessWidget {
-  const _ProfileValue({
-    required this.label,
-    required this.value,
-    this.valueKey,
-  });
+  const _ProfileValue({required this.label, required this.value});
 
   final String label;
   final String value;
-  final Key? valueKey;
 
   @override
   Widget build(BuildContext context) {
@@ -21,11 +16,7 @@ class _ProfileValue extends StatelessWidget {
         children: [
           Text(label, style: textTheme.labelMedium),
           const SizedBox(height: AppTheme.space4),
-          Text(
-            value.trim().isEmpty ? '—' : value,
-            key: valueKey,
-            style: textTheme.titleSmall,
-          ),
+          Text(value.trim().isEmpty ? '—' : value, style: textTheme.titleSmall),
         ],
       ),
     );
@@ -130,11 +121,7 @@ class _AssetProfileDialogState extends State<_AssetProfileDialog> {
                       label: 'Currency',
                       value: widget.asset.currency,
                     ),
-                    _ProfileValue(
-                      label: 'Sector',
-                      value: widget.asset.sector,
-                      valueKey: const Key('asset-detail-settings-sector'),
-                    ),
+                    _ProfileValue(label: 'Sector', value: widget.asset.sector),
                   ],
                 ),
                 const SizedBox(height: AppTheme.space16),

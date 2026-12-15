@@ -5,19 +5,8 @@ import 'package:crypto/crypto.dart';
 import '../models/models.dart';
 import '../models/utc_timestamp.dart';
 
-enum BrokerSkipReason {
-  unsettled,
-  cancellation,
-  securitiesTransfer,
-  stockDividend,
-  unpairedExchange,
-  unsupportedAsset,
-  unsupportedType,
-}
-
 typedef BrokerHistory = ({
   List<Map<String, dynamic>> records,
-  Map<BrokerSkipReason, int> skipped,
   List<BrokerHolding> holdings,
 });
 
@@ -28,62 +17,45 @@ typedef BrokerHoldingMismatch = ({
   double brokerQuantity,
 });
 
-class BrokerSyncResult {
-  const BrokerSyncResult({
-    required this.imported,
-    required this.skipped,
-    this.holdingsMismatches = const [],
-  });
-
-  final int imported;
-  final Map<BrokerSkipReason, int> skipped;
-  final List<BrokerHoldingMismatch> holdingsMismatches;
-
-  BrokerSyncResult withHoldingsCheck(
-    Iterable<Holding> ledger,
-    Iterable<BrokerHolding> broker,
-  ) {
-    final quantities = <String, double>{};
-    final expected = <String, double>{};
-    for (final holding in ledger) {
-      final ticker = _holdingSymbol(holding.asset.ticker, holding.asset.market);
-      quantities.update(
-        ticker,
-        (value) => value + holding.quantity,
-        ifAbsent: () => holding.quantity,
-      );
-    }
-    for (final holding in broker) {
-      final ticker = _holdingSymbol(holding.ticker, holding.market);
-      expected.update(
-        ticker,
-        (value) => value + holding.quantity,
-        ifAbsent: () => holding.quantity,
-      );
-    }
-    final tickers = {...quantities.keys, ...expected.keys}.toList()..sort();
-    return BrokerSyncResult(
-      imported: imported,
-      skipped: skipped,
-      holdingsMismatches: List.unmodifiable([
-        for (final ticker in tickers)
-          if (((quantities[ticker] ?? 0) - (expected[ticker] ?? 0)).abs() >
-              1e-12)
-            (
-              ticker: ticker,
-              ledgerQuantity: quantities[ticker] ?? 0,
-              brokerQuantity: expected[ticker] ?? 0,
-            ),
-      ]),
+List<BrokerHoldingMismatch> compareBrokerHoldings(
+  Iterable<Holding> ledger,
+  Iterable<BrokerHolding> broker,
+) {
+  final quantities = <String, double>{};
+  final expected = <String, double>{};
+  for (final holding in ledger) {
+    final ticker = _holdingSymbol(holding.asset.ticker, holding.asset.market);
+    quantities.update(
+      ticker,
+      (value) => value + holding.quantity,
+      ifAbsent: () => holding.quantity,
     );
   }
-
-  static String _holdingSymbol(String ticker, String market) {
-    final symbol = ticker.toUpperCase();
-    return market.toUpperCase() == 'KR'
-        ? symbol.replaceFirst(RegExp(r'\.(KS|KQ)$'), '')
-        : symbol;
+  for (final holding in broker) {
+    final ticker = _holdingSymbol(holding.ticker, holding.market);
+    expected.update(
+      ticker,
+      (value) => value + holding.quantity,
+      ifAbsent: () => holding.quantity,
+    );
   }
+  final tickers = {...quantities.keys, ...expected.keys}.toList()..sort();
+  return List.unmodifiable([
+    for (final ticker in tickers)
+      if (((quantities[ticker] ?? 0) - (expected[ticker] ?? 0)).abs() > 1e-12)
+        (
+          ticker: ticker,
+          ledgerQuantity: quantities[ticker] ?? 0,
+          brokerQuantity: expected[ticker] ?? 0,
+        ),
+  ]);
+}
+
+String _holdingSymbol(String ticker, String market) {
+  final symbol = ticker.toUpperCase();
+  return market.toUpperCase() == 'KR'
+      ? symbol.replaceFirst(RegExp(r'\.(KS|KQ)$'), '')
+      : symbol;
 }
 
 class BrokerImportException implements Exception {
@@ -108,22 +80,16 @@ class BrokerImport {
     required List<Map<String, dynamic>> records,
     List<Map<String, dynamic>> kisRecords = const [],
     required Iterable<Asset> catalog,
-    Map<BrokerSkipReason, int> skipped = const {},
   }) {
-    final mapper = _BrokerMapper(catalog, skipped);
+    final mapper = _BrokerMapper(catalog);
     mapper.mapToss(records);
     mapper.mapKis(kisRecords);
     assets = List.unmodifiable(mapper.assets.values);
     transactions = List.unmodifiable(mapper.transactions);
-    result = BrokerSyncResult(
-      imported: transactions.length,
-      skipped: Map.unmodifiable(mapper.skipped),
-    );
   }
 
   late final List<Asset> assets;
   late final List<TransactionRecord> transactions;
-  late final BrokerSyncResult result;
 }
 
 List<TransactionRecord> mergeBrokerTransactions(
@@ -255,13 +221,11 @@ int _kstDay(DateTime date) {
 }
 
 class _BrokerMapper {
-  _BrokerMapper(Iterable<Asset> catalog, Map<BrokerSkipReason, int> skipped)
-    : assets = {for (final asset in catalog) asset.ticker.toUpperCase(): asset},
-      skipped = Map.of(skipped);
+  _BrokerMapper(Iterable<Asset> catalog)
+    : assets = {for (final asset in catalog) asset.ticker.toUpperCase(): asset};
 
   final Map<String, Asset> assets;
   final List<TransactionRecord> transactions = [];
-  final Map<BrokerSkipReason, int> skipped;
   final Map<String, int> _occurrences = {};
 
   void mapToss(List<Map<String, dynamic>> records) {
@@ -269,18 +233,13 @@ class _BrokerMapper {
     for (final json in records) {
       final type = json['type'];
       switch (type) {
-        case 'SECURITIES_TRANSFER_OUT':
-          _skip(BrokerSkipReason.securitiesTransfer);
         case 'EXCHANGE_OUT' || 'EXCHANGE_IN':
           final record = _BrokerRecord(json);
           if (record.hasTransactionTime) {
             (exchanges[record.date] ??= []).add(record);
-          } else {
-            _skip(BrokerSkipReason.unpairedExchange);
           }
         case 'BUY' || 'SELL' || 'DIVIDEND' || 'SECURITIES_TRANSFER_IN':
           if (json['assetClass'] != null && json['assetClass'] != 'STOCK') {
-            _skip(BrokerSkipReason.unsupportedAsset);
             continue;
           }
           final record = _BrokerRecord(json);
@@ -326,8 +285,6 @@ class _BrokerMapper {
                 ? amount.abs()
                 : amount,
           );
-        default:
-          _skip(BrokerSkipReason.unsupportedType);
       }
     }
     for (final rows in exchanges.values) {
@@ -341,10 +298,7 @@ class _BrokerMapper {
         final match = incoming.indexWhere(
           (row) => row.currency != source.currency,
         );
-        if (match < 0) {
-          _skip(BrokerSkipReason.unpairedExchange);
-          continue;
-        }
+        if (match < 0) continue;
         final target = incoming.removeAt(match);
         final quantity = target.number('netAmount');
         if (quantity <= 0) target.fail('Invalid exchange proceeds.');
@@ -357,9 +311,6 @@ class _BrokerMapper {
           price: source.number('netAmount').abs() / quantity,
           exchangeSource: source,
         );
-      }
-      for (final _ in incoming) {
-        _skip(BrokerSkipReason.unpairedExchange);
       }
     }
   }
@@ -396,9 +347,6 @@ class _BrokerMapper {
       );
     }
   }
-
-  void _skip(BrokerSkipReason reason) =>
-      skipped.update(reason, (count) => count + 1, ifAbsent: () => 1);
 
   Asset _security(_BrokerRecord record, {bool requireSecurityType = false}) {
     final ticker = record.json['symbol'];

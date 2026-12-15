@@ -48,11 +48,6 @@ class Asset {
         normalizedTicker.endsWith('.KQ');
   }
 
-  String get chartLabel {
-    if (isKoreanListing && name.trim().isNotEmpty) return name;
-    return ticker;
-  }
-
   Map<String, dynamic> toJson() {
     return {
       'ticker': ticker,

@@ -228,61 +228,6 @@ class PortfolioSnapshot {
     return unrealizedGainLoss / costBasis;
   }
 
-  Map<String, double> allocationByAssetType() {
-    final allocations = <String, double>{};
-    for (final holding in holdings) {
-      final value = holding.marketValueInBase(exchangeRates);
-      allocations.update(
-        holding.asset.displayType,
-        (current) => current + value,
-        ifAbsent: () => value,
-      );
-    }
-    if (cashBalance > 0) {
-      allocations['Cash'] = cashBalance;
-    }
-    return allocations;
-  }
-
-  Map<String, double> allocationByCurrency() {
-    final allocations = <String, double>{};
-    for (final holding in holdings) {
-      final value = holding.marketValueInBase(exchangeRates);
-      allocations.update(
-        holding.asset.currency.toUpperCase(),
-        (current) => current + value,
-        ifAbsent: () => value,
-      );
-    }
-    for (final entry in cashBalances.entries) {
-      final value =
-          entry.value * ExchangeRateHelper.rateFor(entry.key, exchangeRates);
-      if (value <= 0) continue;
-      allocations.update(
-        entry.key.toUpperCase(),
-        (current) => current + value,
-        ifAbsent: () => value,
-      );
-    }
-    return allocations;
-  }
-
-  Map<String, double> allocationByAsset() {
-    final allocations = <String, double>{};
-    for (final holding in holdings) {
-      final value = holding.marketValueInBase(exchangeRates);
-      allocations.update(
-        holding.asset.chartLabel,
-        (current) => current + value,
-        ifAbsent: () => value,
-      );
-    }
-    if (cashBalance > 0) {
-      allocations['Cash'] = cashBalance;
-    }
-    return allocations;
-  }
-
   PortfolioSnapshot copyWith({
     List<Holding>? holdings,
     DateTime? refreshedAt,

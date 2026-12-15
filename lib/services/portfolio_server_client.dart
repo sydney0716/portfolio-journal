@@ -578,22 +578,8 @@ class HttpPortfolioServerClient
         !records.every((item) => item is Map<String, dynamic>)) {
       throw const FormatException('Invalid broker history response.');
     }
-    const counts = {
-      BrokerSkipReason.unsettled: 'skippedUnsettled',
-      BrokerSkipReason.cancellation: 'skippedCancellation',
-      BrokerSkipReason.stockDividend: 'skippedStockDividend',
-    };
-    final skipped = <BrokerSkipReason, int>{};
-    for (final entry in counts.entries) {
-      final count = result[entry.value];
-      if (count is! int || count < 0) {
-        throw const FormatException('Invalid broker history response.');
-      }
-      if (count > 0) skipped[entry.key] = count;
-    }
     return (
       records: records.cast<Map<String, dynamic>>(),
-      skipped: skipped,
       holdings: [for (final row in holdings) _brokerHolding(_jsonMap(row))],
     );
   }

@@ -1312,10 +1312,9 @@ class _BrokerApi extends _FakePortfolioServerApi
       if (!omitToss)
         Broker.toss: (
           records: rows,
-          skipped: {BrokerSkipReason.unsettled: 2},
           holdings: [(ticker: 'PORT', market: 'US', quantity: 3.0)],
         ),
-      Broker.kis: (records: kisRows, skipped: {}, holdings: []),
+      Broker.kis: (records: kisRows, holdings: []),
     };
   }
 }

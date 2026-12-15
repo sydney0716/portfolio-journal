@@ -4,17 +4,13 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/transaction_record.dart';
-import 'package:portfolio_journal/services/broker_import.dart';
 import 'package:portfolio_journal/services/portfolio_server_client.dart';
 
 void main() {
   test(
     'requests both brokers together and reads independent histories',
     () async {
-      final transport = _BrokerTransport([
-        _history('toss'),
-        _history('kis', skippedStockDividend: 2),
-      ]);
+      final transport = _BrokerTransport([_history('toss'), _history('kis')]);
       final histories = await _client(transport).fetchBrokerRecords();
       expect(transport.method, 'POST');
       expect(transport.uri.path, '/api/v1/brokers/records');
@@ -26,9 +22,8 @@ void main() {
         'brokers': ['toss', 'kis'],
       });
       expect(histories.keys, [Broker.toss, Broker.kis]);
-      expect(histories[Broker.kis]!.skipped, {
-        BrokerSkipReason.stockDividend: 2,
-      });
+      expect(histories[Broker.toss]!.records, isEmpty);
+      expect(histories[Broker.kis]!.records, isEmpty);
       expect(histories[Broker.kis]!.holdings.single, (
         ticker: '012340',
         market: 'KR',
@@ -36,6 +31,15 @@ void main() {
       ));
     },
   );
+
+  test('ignores absent or malformed skip counts in broker histories', () async {
+    final toss = _history('toss')..remove('skippedUnsettled');
+    final kis = _history('kis')..['skippedStockDividend'] = 'unavailable';
+    final histories = await _client(
+      _BrokerTransport([toss, kis]),
+    ).fetchBrokerRecords();
+    expect(histories.keys, [Broker.toss, Broker.kis]);
+  });
 
   test('a broker failure rejects even a successful sibling history', () async {
     final transport = _BrokerTransport([
@@ -74,18 +78,17 @@ HttpPortfolioServerClient _client(HttpClient transport) =>
       httpClient: transport,
     );
 
-Map<String, dynamic> _history(String broker, {int skippedStockDividend = 0}) =>
-    {
-      'broker': broker,
-      'records': [],
-      'holdings': [
-        {'symbol': '012340', 'marketCountry': 'KR', 'quantity': 3},
-      ],
-      'skippedUnsettled': 0,
-      'skippedCancellation': 0,
-      'skippedStockDividend': skippedStockDividend,
-      'fetchedAt': '2026-08-15T00:00:00Z',
-    };
+Map<String, dynamic> _history(String broker) => {
+  'broker': broker,
+  'records': [],
+  'holdings': [
+    {'symbol': '012340', 'marketCountry': 'KR', 'quantity': 3},
+  ],
+  'skippedUnsettled': 0,
+  'skippedCancellation': 0,
+  'skippedStockDividend': broker == 'kis' ? 2 : 0,
+  'fetchedAt': '2026-08-15T00:00:00Z',
+};
 
 class _BrokerTransport extends Fake implements HttpClient {
   _BrokerTransport(Object payload) : request = _Request(payload);
