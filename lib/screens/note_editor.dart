@@ -532,7 +532,9 @@ class _NoteEditorState extends State<_NoteEditor> {
             key: const Key('note-editor-tags'),
             controller: _tags,
             enabled: editable,
-            decoration: const InputDecoration(labelText: 'Tags'),
+            decoration: const InputDecoration(
+              labelText: 'Tags (comma-separated)',
+            ),
             validator: (_) => _parsedTags.length > Note.maxTags
                 ? 'Use at most ${Note.maxTags} tags'
                 : null,

@@ -33,7 +33,7 @@ void main() {
 
     await _tapText(tester, 'Notes');
     expect(find.text('Needs a note'), findsNothing);
-    expect(find.text('26-08-04 · Microsoft Corp. · earnings'), findsOneWidget);
+    expect(find.text('26-08-04, Microsoft Corp., earnings'), findsOneWidget);
     expect(find.text('First line'), findsNWidgets(3));
     expect(find.textContaining('Second line'), findsNothing);
     expect(
@@ -330,7 +330,7 @@ void main() {
     expect(find.text(r'Apple Inc. $100.00 (26-12-11)'), findsOneWidget);
     expect(repository.historyRequests, isEmpty);
     await _tapText(tester, 'Price review');
-    final now = find.textContaining('· now', findRichText: true);
+    final now = find.textContaining(', now', findRichText: true);
     expect(now, findsNWidgets(2));
     expect(
       find.text(r'Microsoft Corp. $200.00 (26-12-11)', findRichText: true),
@@ -451,7 +451,7 @@ void main() {
       ]);
       expect(
         find.text(
-          '$frozen · now '
+          '$frozen, now '
           r'$10.00',
           findRichText: true,
         ),
@@ -459,7 +459,7 @@ void main() {
       );
       expect(
         find.text(
-          r'Apple Inc. $8.00 (26-12-11) · now $10.00 +25.00%',
+          r'Apple Inc. $8.00 (26-12-11), now $10.00 +25.00%',
           findRichText: true,
         ),
         findsOneWidget,
@@ -494,7 +494,7 @@ void main() {
         repository.trades.firstWhere((trade) => trade.id == 'sell').date,
       );
       expect(
-        find.text('$sellDate · Sell · Apple Inc. · 2 @ \$100.00'),
+        find.text('$sellDate Sell Apple Inc. 2 @ \$100.00'),
         findsOneWidget,
       );
       expect(
@@ -539,6 +539,8 @@ void main() {
       tester.widget<TextField>(_note).controller!.text,
       'Original sell memo',
     );
+    expect(find.text('Tags (comma-separated)'), findsOneWidget);
+    expect(find.text('Separate tags with commas'), findsNothing);
     await tester.enterText(_note, 'Reviewed sale\nFollow-up detail');
     await tester.tap(find.text('Bad'));
     await tester.pumpAndSettle();
@@ -588,8 +590,8 @@ void main() {
       tester.getTopLeft(_entry('linked')).dy,
       lessThan(tester.getTopLeft(_entry('standalone')).dy),
     );
-    expect(find.text('Good · review · earnings'), findsOneWidget);
-    expect(find.text('Moderate · review'), findsOneWidget);
+    expect(find.text('Good, review, earnings'), findsOneWidget);
+    expect(find.text('Moderate, review'), findsOneWidget);
     expect(find.text('First rationale line'), findsOneWidget);
     expect(find.textContaining('Second rationale line'), findsNothing);
 
@@ -641,7 +643,7 @@ void main() {
     for (final row in [_needsNote('sell'), _entry('linked')]) {
       await tester.tap(row);
       await tester.pumpAndSettle();
-      expect(find.text('Offline · read-only journal'), findsOneWidget);
+      expect(find.text('Offline'), findsOneWidget);
       expect(tester.widget<TextField>(_note).readOnly, isTrue);
       expect(tester.widget<FilledButton>(_save).onPressed, isNull);
       expect(find.text('Gross amount'), findsOneWidget);

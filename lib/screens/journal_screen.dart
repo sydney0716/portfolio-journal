@@ -187,8 +187,8 @@ class _JournalScreenState extends State<JournalScreen> {
                       key: ValueKey('journal-needs-note-${trade.id}'),
                       contentPadding: EdgeInsets.zero,
                       title: Text(
-                        '${formatDate(trade.date)} · ${trade.typeLabel} · '
-                        '${trade.asset.name} · $summary',
+                        '${formatDate(trade.date)} ${trade.typeLabel} '
+                        '${trade.asset.name} $summary',
                       ),
                       onTap: () => _openJournal(
                         transaction: trade,
@@ -262,12 +262,12 @@ class _JournalScreenState extends State<JournalScreen> {
                     key: ValueKey('journal-entry-${entry.id}'),
                     contentPadding: EdgeInsets.zero,
                     title: Text(
-                      '${formatDate(entry.date)} · ${entry.side.label} · ${entry.asset.name}',
+                      '${formatDate(entry.date)} ${entry.side.label} ${entry.asset.name}',
                     ),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text([entry.rating.label, ...entry.tags].join(' · ')),
+                        Text([entry.rating.label, ...entry.tags].join(', ')),
                         if (preview != null)
                           Text(
                             preview,

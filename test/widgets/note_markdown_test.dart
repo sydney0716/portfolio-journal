@@ -90,19 +90,19 @@ void main() {
       find.text(r'Apple Inc. $100.00 (26-12-14)', findRichText: true),
       findsOneWidget,
     );
-    expect(find.textContaining('· now', findRichText: true), findsNothing);
+    expect(find.textContaining(', now', findRichText: true), findsNothing);
 
     await tester.pumpWidget(build({'AAPL': 110, '005930': 72300}));
     expect(
       find.text(
-        r'Apple Inc. $100.00 (26-12-14) · now $110.00 +10.00%',
+        r'Apple Inc. $100.00 (26-12-14), now $110.00 +10.00%',
         findRichText: true,
       ),
       findsOneWidget,
     );
     expect(
       find.text(
-        r'Apple Inc. $125.00 (26-12-14) · now $110.00 -12.00%',
+        r'Apple Inc. $125.00 (26-12-14), now $110.00 -12.00%',
         findRichText: true,
       ),
       findsOneWidget,
@@ -158,21 +158,21 @@ void main() {
       );
       expect(
         find.text(
-          r'Apple Inc. MA5 $9.50 (26-12-14) · now $10.00',
+          r'Apple Inc. MA5 $9.50 (26-12-14), now $10.00',
           findRichText: true,
         ),
         findsOneWidget,
       );
       expect(
         find.text(
-          r'Apple Inc. BB2,2.5 $13.00 / $7.00 (26-12-14) · now $13.50 / $8.50',
+          r'Apple Inc. BB2,2.5 $13.00 / $7.00 (26-12-14), now $13.50 / $8.50',
           findRichText: true,
         ),
         findsOneWidget,
       );
       expect(
         find.text(
-          'Apple Inc. RSI2 50.00 (26-12-14) · now 100.00',
+          'Apple Inc. RSI2 50.00 (26-12-14), now 100.00',
           findRichText: true,
         ),
         findsOneWidget,

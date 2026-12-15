@@ -26,10 +26,10 @@ void main() {
     );
 
     final labels = [
-      'Health ₩480 · 48.0%',
-      'Technology ₩480 · 48.0%',
-      'Cash ₩20 · 2.0%',
-      'Other ₩20 · 2.0%',
+      'Health ₩480 (48.0%)',
+      'Technology ₩480 (48.0%)',
+      'Cash ₩20 (2.0%)',
+      'Other ₩20 (2.0%)',
     ];
     for (final label in labels) {
       expect(find.text(label), findsOneWidget);
@@ -67,8 +67,8 @@ void main() {
       ),
     );
 
-    expect(find.text(r'Stock $100.00 · 200.0%'), findsOneWidget);
-    expect(find.text(r'Cash -$50.00 · -100.0%'), findsOneWidget);
+    expect(find.text(r'Stock $100.00 (200.0%)'), findsOneWidget);
+    expect(find.text(r'Cash -$50.00 (-100.0%)'), findsOneWidget);
 
     await pumpScreen(
       tester,
@@ -80,8 +80,8 @@ void main() {
       ),
     );
 
-    expect(find.text(r'Stock $100.00 · –'), findsOneWidget);
-    expect(find.text(r'Cash -$100.00 · –'), findsOneWidget);
+    expect(find.text(r'Stock $100.00 (–)'), findsOneWidget);
+    expect(find.text(r'Cash -$100.00 (–)'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

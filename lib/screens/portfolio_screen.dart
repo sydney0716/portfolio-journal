@@ -66,14 +66,8 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   Future<_PortfolioData> _loadPortfolio() async {
     final repository = widget.repository;
     final snapshot = await repository.getSnapshot();
-    final (transactions, profiles) = await (
-      repository.getTransactions(),
-      Future.wait([
-        for (final holding in snapshot.holdings)
-          repository.getAssetProfile(holding.asset.ticker),
-      ]),
-    ).wait;
-    return _PortfolioData(snapshot, transactions, profiles);
+    final transactions = await repository.getTransactions();
+    return _PortfolioData(snapshot, transactions);
   }
 
   @override
@@ -166,14 +160,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
 }
 
 class _PortfolioData {
-  _PortfolioData(
-    this.snapshot,
-    List<TransactionRecord> transactions,
-    List<AssetProfile?> profiles,
-  ) : sectorOverrides = {
-        for (final profile in profiles.nonNulls)
-          profile.assetTicker.toUpperCase(): ?profile.sectorOverride,
-      } {
+  _PortfolioData(this.snapshot, List<TransactionRecord> transactions) {
     final exchangeRates = snapshot.exchangeRates;
     for (final entry in snapshot.cashBalances.entries) {
       if (entry.value == 0) continue;
@@ -199,7 +186,6 @@ class _PortfolioData {
   }
 
   final PortfolioSnapshot snapshot;
-  final Map<String, String> sectorOverrides;
   final cashInBase = <String, double>{};
   final realizedByTicker = <String, double>{};
   late final double total = snapshot.totalValue;
@@ -239,17 +225,13 @@ enum _AllocationMode {
 
   final String label;
 
-  String _labelFor(Asset asset, Map<String, String> sectorOverrides) {
+  String _labelFor(Asset asset) {
     return switch (this) {
       type => asset.displayType,
       market => asset.type == AssetType.cash ? 'Cash' : _marketFor(asset),
-      sector => switch ((
-        asset.type,
-        sectorOverrides[asset.ticker.toUpperCase()],
-      )) {
-        (AssetType.cash, _) => 'Cash',
-        (_, final override?) => override,
-        (AssetType.etf, null) => 'ETF',
+      sector => switch (asset.type) {
+        AssetType.cash => 'Cash',
+        AssetType.etf => 'ETF',
         _ => asset.sector.trim().isEmpty ? 'Unknown' : asset.sector.trim(),
       },
       currency => asset.currency.toUpperCase(),
@@ -261,7 +243,7 @@ enum _AllocationMode {
         ? Map<String, double>.of(data.cashInBase)
         : {'Cash': data.snapshot.cashBalance};
     for (final holding in data.snapshot.holdings) {
-      final label = _labelFor(holding.asset, data.sectorOverrides);
+      final label = _labelFor(holding.asset);
       final amount = data.valueOf(holding);
       values.update(label, (value) => value + amount, ifAbsent: () => amount);
     }

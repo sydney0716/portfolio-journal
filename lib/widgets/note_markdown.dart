@@ -242,10 +242,10 @@ class _NoteValueBuilder extends MarkdownElementBuilder {
           TextSpan(text: value.dateText, style: style),
           if (current != null) ...[
             if (isIndicator)
-              TextSpan(text: ' · now ${value.valueText(current)}', style: style)
+              TextSpan(text: ', now ${value.valueText(current)}', style: style)
             else if (since != null && since.isFinite) ...[
               TextSpan(
-                text: ' · now ${value.valueText(current)} ',
+                text: ', now ${value.valueText(current)} ',
                 style: style,
               ),
               signed(formatSignedPercent(since, decimals: 2), since),

@@ -135,7 +135,7 @@ void main() {
       await _pump(tester, JournalScreen(repository: repository));
       await tester.tap(find.byKey(Key('journal-entry-${entry.id}')));
       await tester.pumpAndSettle();
-      expect(find.text('Offline · read-only journal'), findsOneWidget);
+      expect(find.text('Offline'), findsOneWidget);
       expect(
         tester
             .widget<TextField>(
@@ -182,18 +182,18 @@ void main() {
     await tester.tap(find.byKey(const Key('asset-edit-profile')));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.byKey(const Key('asset-name-override')),
-      'My retained name',
+      find.byKey(const Key('asset-profile-memo')),
+      'My retained note',
     );
     await tester.tap(find.byKey(const Key('asset-profile-save')));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(
       tester
-          .widget<TextFormField>(find.byKey(const Key('asset-name-override')))
+          .widget<TextFormField>(find.byKey(const Key('asset-profile-memo')))
           .controller!
           .text,
-      'My retained name',
+      'My retained note',
     );
     expect(find.byKey(const Key('profile-save-error')), findsOneWidget);
     repository.fail = false;
@@ -201,8 +201,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     expect(
-      (await repository.getAssetProfile(asset.ticker))!.nameOverride,
-      'My retained name',
+      (await repository.getAssetProfile(asset.ticker))!.memo,
+      'My retained note',
     );
   });
 

@@ -304,7 +304,7 @@ def test_market_map_api_uses_configured_toss_client(monkeypatch, pending_market_
         assert response.status_code == 200
     body = response.json()
     assert set(body) == {"market", "asOf", "isOpen", "sectors"}
-    assert [sector["name"] for sector in body["sectors"]] == ["IT·전자"]
+    assert [sector["name"] for sector in body["sectors"]] == ["IT/전자"]
     assert body["sectors"][0]["tiles"][0] == {
         "ticker": "005930",
         "name": "Samsung",

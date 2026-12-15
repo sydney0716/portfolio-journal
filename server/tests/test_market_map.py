@@ -140,7 +140,7 @@ def test_toss_groups_korean_sectors_and_assigns_by_raw_sector_cap(caplog):
     saved = store.get_market_universe("KR")
     assert saved.source == "toss"
     response = service.fetch_map("KR")
-    assert [sector.name for sector in response.sectors] == ["반도체", "IT·전자", "기타"]
+    assert [sector.name for sector in response.sectors] == ["반도체", "IT/전자", "기타"]
     semiconductors, electronics, other = response.sectors
     assert [tile.ticker for tile in semiconductors.tiles] == ["000660", "005930"]
     assert [tile.ticker for tile in electronics.tiles] == [

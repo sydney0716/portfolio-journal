@@ -160,7 +160,7 @@ class _JournalNotesTabState extends State<_JournalNotesTab>
                             formatDate(note.date),
                             ?note.asset?.name,
                             ...note.tags,
-                          ].join(' · '),
+                          ].join(', '),
                         ),
                         if (preview.isNotEmpty)
                           Text(

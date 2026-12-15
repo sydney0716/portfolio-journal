@@ -94,7 +94,7 @@ class BrokerImportException implements Exception {
     String ticker,
     String message,
   ) => BrokerImportException(
-    '${date.toUtc().add(const Duration(hours: 9)).toIso8601String().split('T').first} · $ticker: $message',
+    '${date.toUtc().add(const Duration(hours: 9)).toIso8601String().split('T').first} $ticker: $message',
   );
 
   final String message;
@@ -520,7 +520,7 @@ class _BrokerRecord {
       );
     } on FormatException {
       throw BrokerImportException(
-        '${time ?? settlement ?? 'Unknown date'} · $ticker: Invalid broker date.',
+        '${time ?? settlement ?? 'Unknown date'} $ticker: Invalid broker date.',
       );
     }
   }

@@ -80,7 +80,7 @@ class _AssetPickerState extends State<AssetPicker> {
                     final asset = assets[index];
                     return ListTile(
                       title: Text(asset.name),
-                      subtitle: Text('${asset.ticker} · ${asset.market}'),
+                      subtitle: Text('${asset.ticker} ${asset.market}'),
                       onTap: () => Navigator.pop(context, asset),
                     );
                   },

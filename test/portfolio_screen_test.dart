@@ -126,7 +126,7 @@ void main() {
     );
     Navigator.of(tester.element(find.text('Current position'))).pop();
     await tester.pumpAndSettle();
-    expect(find.textContaining('Updated sector'), findsOneWidget);
+    expect(find.textContaining('Updated sector'), findsNothing);
   });
 
   testWidgets('portfolio holdings toggle currency display', (tester) async {
@@ -222,47 +222,45 @@ void main() {
       }
 
       checkBar('type', [
-        'Stock ₩5,500 · 55.0%',
-        'Cash ₩2,400 · 24.0%',
-        'ETF ₩2,000 · 20.0%',
-        'Other ₩100 · 1.0%',
+        'Stock ₩5,500 (55.0%)',
+        'Cash ₩2,400 (24.0%)',
+        'ETF ₩2,000 (20.0%)',
+        'Other ₩100 (1.0%)',
       ]);
       checkBar('market', [
-        'US ₩6,000 · 60.0%',
-        'Cash ₩2,400 · 24.0%',
-        'KR ₩1,500 · 15.0%',
-        'Other ₩100 · 1.0%',
+        'US ₩6,000 (60.0%)',
+        'Cash ₩2,400 (24.0%)',
+        'KR ₩1,500 (15.0%)',
+        'Other ₩100 (1.0%)',
       ]);
       checkBar('sector', [
-        'Custom sector ₩4,000 · 40.0%',
-        'Cash ₩2,400 · 24.0%',
-        'ETF ₩2,000 · 20.0%',
-        'Unknown ₩1,500 · 15.0%',
-        'Other ₩100 · 1.0%',
+        'Technology ₩4,000 (40.0%)',
+        'Cash ₩2,400 (24.0%)',
+        'ETF ₩2,000 (20.0%)',
+        'Unknown ₩1,500 (15.0%)',
+        'Other ₩100 (1.0%)',
       ]);
-      checkBar('currency', ['USD ₩7,000 · 70.0%', 'KRW ₩3,000 · 30.0%']);
+      checkBar('currency', ['USD ₩7,000 (70.0%)', 'KRW ₩3,000 (30.0%)']);
 
       await tester.tap(find.text('₩'));
       await tester.pumpAndSettle();
-      checkBar('currency', ['USD ₩7,000 · 70.0%', 'KRW ₩3,000 · 30.0%']);
+      checkBar('currency', ['USD ₩7,000 (70.0%)', 'KRW ₩3,000 (30.0%)']);
       expect(_tableRows(tester)['Apple Inc.']![8], '+₩1,400');
     },
   );
 
-  testWidgets('an ETF sector override takes precedence over ETF grouping', (
-    tester,
-  ) async {
+  testWidgets('ETF grouping ignores a stored sector override', (tester) async {
     await _pumpPortfolio(
       tester,
       _KnownPortfolioRepository(fundSectorOverride: 'Bonds'),
     );
     final bar = find.byKey(const ValueKey('allocation-sector'));
     expect(
-      find.descendant(of: bar, matching: find.text('Bonds ₩2,000 · 20.0%')),
+      find.descendant(of: bar, matching: find.text('ETF ₩2,000 (20.0%)')),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: bar, matching: find.textContaining('ETF')),
+      find.descendant(of: bar, matching: find.textContaining('Bonds')),
       findsNothing,
     );
   });

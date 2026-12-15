@@ -342,7 +342,7 @@ def _kis_dividends(
             tax,
             security_type,
             amount=quantity * per_share,
-            memo="Dividend (KSD calc)",
+            memo="",
         )
         if record_id in records and records[record_id] != record:
             raise KisUnavailable("conflicting-dividend")

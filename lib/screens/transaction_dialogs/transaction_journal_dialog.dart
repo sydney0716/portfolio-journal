@@ -96,8 +96,7 @@ class _TransactionJournalDialogState extends State<TransactionJournalDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (widget.isReadOnly)
-                  const Text('Offline · read-only journal'),
+                if (widget.isReadOnly) const Text('Offline'),
                 if (_saveError != null)
                   Text(
                     _saveError!,
@@ -150,8 +149,7 @@ class _TransactionJournalDialogState extends State<TransactionJournalDialog> {
                   controller: _tags,
                   readOnly: widget.isReadOnly || _saving,
                   decoration: const InputDecoration(
-                    labelText: 'Tags',
-                    helperText: 'Separate tags with commas',
+                    labelText: 'Tags (comma-separated)',
                   ),
                 ),
                 const SizedBox(height: AppTheme.space16),

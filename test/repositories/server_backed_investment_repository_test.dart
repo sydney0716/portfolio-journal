@@ -266,6 +266,42 @@ void main() {
       expect(api.expectedRevisions, [1]);
     });
 
+    test('KIS dividend sync clears only the generated memo', () async {
+      const id = 'kis:div:005930:20260816';
+      final dividend = {
+        ..._kisBuy(),
+        'id': id,
+        'type': 'DIVIDEND',
+        'transactionTime': '2026-09-01T00:00:00+09:00',
+        'price': 850,
+        'tax': 130,
+        'memo': 'Dividend (KSD calc)',
+      };
+      api.kisRows.addAll([_kisBuy(), dividend]);
+      await openWithBrokerHistory();
+      final before = api.state!.ledger;
+      final beforeTransactions = (before['transactions'] as List)
+          .cast<Map<String, dynamic>>();
+
+      dividend['memo'] = '';
+      expect((await repository.syncBrokers())!.changed, isTrue);
+      expect(api.state!.ledger, {
+        ...before,
+        'assets': (before['assets'] as List).toList()
+          ..sort(
+            (a, b) => (a['ticker'] as String).compareTo(b['ticker'] as String),
+          ),
+        'transactions': [
+          for (final row in beforeTransactions)
+            if (row['id'] == id) {...row, 'memo': ''} else row,
+        ],
+      });
+      final reopened = await open();
+      addTearDown(reopened.close);
+      expect((await reopened.syncBrokers())!.changed, isFalse);
+      expect(api.expectedRevisions, [1]);
+    });
+
     test(
       'a Toss ISIN and timestamp change on the same KST day is a no-op',
       () async {

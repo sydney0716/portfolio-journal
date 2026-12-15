@@ -126,8 +126,8 @@ class AllocationBar extends StatelessWidget {
                     ),
                     Flexible(
                       child: Text(
-                        '${segments[index].key} ${formatCurrency(segments[index].value, currency: currency)} · '
-                        '${total == 0 ? '–' : formatPercent(segments[index].value / total)}',
+                        '${segments[index].key} ${formatCurrency(segments[index].value, currency: currency)} ('
+                        '${total == 0 ? '–' : formatPercent(segments[index].value / total)})',
                         style: textTheme.bodySmall,
                       ),
                     ),

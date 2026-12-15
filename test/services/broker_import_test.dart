@@ -94,12 +94,12 @@ void main() {
             ...kisRecord('0003', 'DIVIDEND', 10, 361, '00:00:00'),
             'id': 'kis:div:012340:20260813',
             'tax': 550,
-            'memo': 'Dividend (KSD calc)',
+            'memo': '',
           },
         ],
       ).transactions.single;
       expect(tx.id, 'kis:div:012340:20260813');
-      expect(tx.memo, 'Dividend (KSD calc)');
+      expect(tx.memo, isEmpty);
       expect(tx.cashImpact, 3060);
     },
   );

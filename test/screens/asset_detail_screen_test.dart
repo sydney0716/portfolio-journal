@@ -486,103 +486,82 @@ void main() {
     );
   });
 
-  testWidgets(
-    'asset profile edits persist and blank overrides reset catalog values',
-    (tester) async {
-      final repository = _AssetDetailRepository(
-        holdings: const [],
-        transactions: const [],
-      );
-      await _pumpAssetDetail(tester, repository);
+  testWidgets('asset settings shows catalog fields and saves only the note', (
+    tester,
+  ) async {
+    final repository = _AssetDetailRepository(
+      holdings: const [],
+      transactions: const [],
+    );
+    await repository.saveAssetProfile(
+      assetTicker: 'AAPL',
+      nameOverride: 'Long-term Apple',
+      sectorOverride: 'Platform technology',
+      memo: 'Previous note.',
+    );
+    await _pumpAssetDetail(tester, repository);
 
-      await tester.ensureVisible(find.byKey(const Key('asset-edit-profile')));
-      await tester.tap(find.byKey(const Key('asset-edit-profile')));
-      await tester.pumpAndSettle();
+    for (final key in const [
+      Key('asset-detail-appbar-name'),
+      Key('asset-detail-header-name'),
+    ]) {
+      expect(tester.widget<Text>(find.byKey(key)).data, 'Apple Inc.');
+    }
+
+    final settings = find.byKey(const Key('asset-edit-profile'));
+    await tester.ensureVisible(settings);
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    final dialog = find.byKey(const Key('asset-settings-dialog'));
+    for (final text in [
+      'Type',
+      'Stock',
+      'Market',
+      'US',
+      'Currency',
+      'USD',
+      'Sector',
+      'Technology',
+      'Asset note',
+    ]) {
       expect(
-        find.textContaining('accounting data are read-only'),
+        find.descendant(of: dialog, matching: find.text(text)),
         findsOneWidget,
       );
-      await tester.enterText(
-        find.byKey(const Key('asset-name-override')),
-        'Long-term Apple',
-      );
-      await tester.enterText(
-        find.byKey(const Key('asset-sector-override')),
-        'Platform technology',
-      );
-      await tester.enterText(
-        find.byKey(const Key('asset-profile-memo')),
-        'Review after earnings.',
-      );
-      await tester.tap(find.byKey(const Key('asset-profile-save')));
-      await tester.pumpAndSettle();
+    }
+    for (final text in [
+      'Display name',
+      'From asset catalog',
+      'Long-term Apple',
+      'Platform technology',
+    ]) {
+      expect(find.text(text), findsNothing);
+    }
+    expect(find.textContaining('accounting data are read-only'), findsNothing);
+    expect(find.textContaining('Leave blank'), findsNothing);
+    expect(
+      find.byKey(const Key('asset-profile-reset-overrides')),
+      findsNothing,
+    );
 
-      expect(find.byType(AlertDialog), findsNothing);
-      expect(
-        (await repository.getAssetProfile('AAPL'))?.nameOverride,
-        'Long-term Apple',
-      );
-      for (final key in const [
-        Key('asset-detail-appbar-name'),
-        Key('asset-detail-header-name'),
-      ]) {
-        expect(tester.widget<Text>(find.byKey(key)).data, 'Long-term Apple');
-      }
-      expect(find.byKey(const Key('asset-detail-settings-name')), findsNothing);
-      expect(find.text('Platform technology'), findsNothing);
-      expect(find.text('Review after earnings.'), findsNothing);
-      expect((await repository.getAssetProfile('AAPL'))?.revision, 1);
+    const noteKey = Key('asset-profile-memo');
+    expect(find.byType(TextFormField), findsOneWidget);
+    expect(_fieldText(tester, noteKey), 'Previous note.');
+    await tester.enterText(find.byKey(noteKey), 'Review · after earnings.');
+    await tester.tap(find.byKey(const Key('asset-profile-save')));
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
 
-      await tester.tap(find.byKey(const Key('asset-edit-profile')));
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<Text>(find.byKey(const Key('asset-detail-settings-name')))
-            .data,
-        'Long-term Apple',
-      );
-      expect(
-        tester
-            .widget<Text>(find.byKey(const Key('asset-detail-settings-sector')))
-            .data,
-        'Platform technology',
-      );
-      expect(
-        _fieldText(tester, const Key('asset-profile-memo')),
-        'Review after earnings.',
-      );
-      await tester.tap(find.byKey(const Key('asset-profile-reset-overrides')));
-      await tester.tap(find.byKey(const Key('asset-profile-save')));
-      await tester.pumpAndSettle();
+    final profile = await repository.getAssetProfile('AAPL');
+    expect(profile?.nameOverride, 'Long-term Apple');
+    expect(profile?.sectorOverride, 'Platform technology');
+    expect(profile?.memo, 'Review · after earnings.');
+    expect(profile?.revision, 2);
 
-      final profile = await repository.getAssetProfile('AAPL');
-      expect(profile?.nameOverride, isNull);
-      expect(profile?.sectorOverride, isNull);
-      expect(profile?.revision, 2);
-      for (final key in const [
-        Key('asset-detail-appbar-name'),
-        Key('asset-detail-header-name'),
-      ]) {
-        expect(tester.widget<Text>(find.byKey(key)).data, 'Apple Inc.');
-      }
-      expect(find.byKey(const Key('asset-detail-settings-name')), findsNothing);
-
-      await tester.tap(find.byKey(const Key('asset-edit-profile')));
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<Text>(find.byKey(const Key('asset-detail-settings-name')))
-            .data,
-        'Apple Inc.',
-      );
-      expect(
-        tester
-            .widget<Text>(find.byKey(const Key('asset-detail-settings-sector')))
-            .data,
-        'Technology',
-      );
-    },
-  );
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    expect(_fieldText(tester, noteKey), 'Review · after earnings.');
+  });
 
   testWidgets('server cache settings dialog is readable but does not write', (
     tester,
@@ -597,23 +576,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('asset-settings-dialog')), findsOneWidget);
-    expect(
-      find.textContaining('Connect to the portfolio server before editing'),
-      findsOneWidget,
-    );
+    expect(find.text('Offline'), findsOneWidget);
     expect(
       tester
-          .widget<TextFormField>(find.byKey(const Key('asset-name-override')))
+          .widget<TextFormField>(find.byKey(const Key('asset-profile-memo')))
           .enabled,
       isFalse,
-    );
-    expect(
-      tester
-          .widget<TextButton>(
-            find.byKey(const Key('asset-profile-reset-overrides')),
-          )
-          .onPressed,
-      isNull,
     );
     expect(
       tester

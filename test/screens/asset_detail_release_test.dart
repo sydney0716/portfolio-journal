@@ -70,7 +70,7 @@ void main() {
           tester
               .widget<Text>(find.byKey(const Key('asset-detail-appbar-name')))
               .data,
-          repository.profile.nameOverride,
+          repository.asset.name,
         );
         expect(find.text('Asset details'), findsNothing);
         expect(find.byKey(const Key('asset-detail-top-row')), findsOneWidget);

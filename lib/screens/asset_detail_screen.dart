@@ -31,12 +31,12 @@ class AssetDetailScreen extends StatefulWidget {
 
 class _AssetDetailScreenState extends State<AssetDetailScreen> {
   late Future<_AssetDetailData> _future;
-  late String _effectiveName;
+  late String _assetName;
 
   @override
   void initState() {
     super.initState();
-    _effectiveName = _catalogName(widget.asset);
+    _assetName = _catalogName(widget.asset);
     _future = _load();
   }
 
@@ -45,7 +45,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.repository != widget.repository ||
         oldWidget.asset.ticker != widget.asset.ticker) {
-      _effectiveName = _catalogName(widget.asset);
+      _assetName = _catalogName(widget.asset);
       _future = _load();
     }
   }
@@ -98,8 +98,9 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
       transactions: transactions.take(_recentTransactionLimit).toList(),
       profile: profile,
     );
-    if (mounted && _effectiveName != data.effectiveName) {
-      setState(() => _effectiveName = data.effectiveName);
+    final name = _catalogName(asset);
+    if (mounted && _assetName != name) {
+      setState(() => _assetName = name);
     }
     return data;
   }
@@ -111,26 +112,28 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
   }
 
   Future<void> _openAssetSettings(_AssetDetailData data) async {
-    final isReadOnly = widget.repository.storageStatus.isReadOnlyCache;
+    final repository = widget.repository;
+    final isReadOnly = repository.storageStatus.isReadOnlyCache;
     final saved = await showDialog<AssetProfile>(
       context: context,
       builder: (context) => _AssetProfileDialog(
         asset: data.asset,
         profile: data.profile,
-        effectiveName: data.effectiveName,
-        effectiveSector: data.effectiveSector,
         isReadOnly: isReadOnly,
-        onSave: (edits) => widget.repository.saveAssetProfile(
-          assetTicker: data.asset.ticker,
-          nameOverride: edits.nameOverride,
-          sectorOverride: edits.sectorOverride,
-          memo: edits.memo,
-        ),
+        onSave: (memo) async {
+          final ticker = data.asset.ticker;
+          final profile = await repository.getAssetProfile(ticker);
+          return repository.saveAssetProfile(
+            assetTicker: ticker,
+            nameOverride: profile?.nameOverride,
+            sectorOverride: profile?.sectorOverride,
+            memo: memo,
+          );
+        },
       ),
     );
-    if (saved == null || !mounted) return;
+    if (saved == null || !mounted || repository != widget.repository) return;
     setState(() {
-      _effectiveName = saved.nameOverride ?? _catalogName(data.asset);
       _future = Future.value(
         _AssetDetailData(
           asset: data.asset,
@@ -151,7 +154,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          _effectiveName,
+          _assetName,
           key: const Key('asset-detail-appbar-name'),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -183,11 +186,11 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
       ),
     );
   }
+}
 
-  static String _catalogName(Asset asset) {
-    final name = asset.name.trim();
-    return name.isEmpty ? asset.ticker : name;
-  }
+String _catalogName(Asset asset) {
+  final name = asset.name.trim();
+  return name.isEmpty ? asset.ticker : name;
 }
 
 class _AssetDetailData {
@@ -204,14 +207,6 @@ class _AssetDetailData {
   final Holding? position;
   final List<TransactionRecord> transactions;
   final AssetProfile? profile;
-
-  String get effectiveName {
-    final catalogName = asset.name.trim();
-    return profile?.nameOverride ??
-        (catalogName.isEmpty ? asset.ticker : catalogName);
-  }
-
-  String get effectiveSector => profile?.sectorOverride ?? asset.sector;
 }
 
 class _AssetDetailContent extends StatelessWidget {
@@ -240,7 +235,7 @@ class _AssetDetailContent extends StatelessWidget {
                 children: [
                   _AssetHeader(
                     asset: data.asset,
-                    name: data.effectiveName,
+                    name: _catalogName(data.asset),
                     onOpenSettings: onOpenSettings,
                   ),
                   SizedBox(height: layout.sectionGap),

@@ -157,7 +157,7 @@ def test_kis_read_history_allocates_won_and_applies_ksd_cutoff(caplog):
     dividend = records["kis:div:012340:20260817"]
     assert (dividend.quantity, dividend.price, dividend.amount) == (10, 361, 3610)
     assert dividend.tax == 550 and dividend.netAmount == 3060
-    assert dividend.memo == "Dividend (KSD calc)"
+    assert dividend.memo == ""
     assert dividend.transactionTime == "2026-09-09T00:00:00+09:00"
     assert len(records) == 6
     assert sum(method == "POST" for method, _, _ in session.calls) == 1

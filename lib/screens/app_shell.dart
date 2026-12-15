@@ -469,7 +469,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             : [
                 'Holdings mismatches',
                 for (final mismatch in mismatches)
-                  '${mismatch.ticker} · ledger ${mismatch.ledgerQuantity} · broker ${mismatch.brokerQuantity}',
+                  '${mismatch.ticker}: ledger ${mismatch.ledgerQuantity}, broker ${mismatch.brokerQuantity}',
               ].join('\n');
         if (result.changed) _marketDataRevision += 1;
       });

@@ -41,6 +41,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No results'), findsOneWidget);
     expect(find.text('Alcoa'), findsNothing);
+
+    await tester.enterText(search, 'AAPL');
+    await tester.pump(const Duration(milliseconds: 300));
+    repository.lookups['AAPL']!.complete([
+      const Asset(
+        ticker: 'AAPL',
+        name: 'Apple Inc.',
+        type: AssetType.stock,
+        market: 'US',
+        sector: 'Technology',
+      ),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('AAPL US'), findsOneWidget);
   });
 }
 

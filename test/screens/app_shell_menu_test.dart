@@ -327,7 +327,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(
-      find.byTooltip('Holdings mismatches\nPORT · ledger 2.0 · broker 3.0'),
+      find.byTooltip('Holdings mismatches\nPORT: ledger 2.0, broker 3.0'),
       findsOneWidget,
     );
     expect(
