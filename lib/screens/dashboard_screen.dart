@@ -10,7 +10,6 @@ import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
 import '../widgets/freshness_status.dart';
-import '../widgets/refresh_button.dart';
 import '../widgets/section_panel.dart';
 import 'asset_detail_screen.dart';
 import 'indicator_detail_screen.dart';
@@ -21,13 +20,13 @@ class DashboardScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.onRefreshAttempted,
-    this.onRefreshRequested,
+    this.holdingsCurrencyMode = HoldingsCurrencyMode.native,
     this.dataRevision = 0,
   });
 
   final InvestmentRepository repository;
   final VoidCallback? onRefreshAttempted;
-  final VoidCallback? onRefreshRequested;
+  final HoldingsCurrencyMode holdingsCurrencyMode;
   final int dataRevision;
 
   @override
@@ -36,7 +35,6 @@ class DashboardScreen extends StatefulWidget {
 
 class DashboardScreenState extends State<DashboardScreen> {
   late Future<_DashboardData> _future;
-  var _holdingsCurrencyMode = HoldingsCurrencyMode.native;
   bool _refreshInFlight = false;
 
   @override
@@ -89,16 +87,21 @@ class DashboardScreenState extends State<DashboardScreen> {
       return await _load();
     } finally {
       _refreshInFlight = false;
-      widget.onRefreshAttempted?.call();
+      if (mounted) widget.onRefreshAttempted?.call();
     }
   }
 
-  void refreshPrices({bool marketDataOnly = false}) {
+  Future<void> refreshPrices({bool marketDataOnly = false}) async {
     if (_refreshInFlight) return;
     setState(() {
       _refreshInFlight = true;
       _future = _refreshAndLoad(marketDataOnly: marketDataOnly);
     });
+    try {
+      await _future;
+    } catch (_) {
+      // The FutureBuilder displays load errors.
+    }
   }
 
   void _retry() {
@@ -135,7 +138,6 @@ class DashboardScreenState extends State<DashboardScreen> {
     return FutureBuilder<_DashboardData>(
       future: _future,
       builder: (context, snapshot) {
-        final isLoading = snapshot.connectionState == ConnectionState.waiting;
         if (snapshot.hasError && !snapshot.hasData) {
           return DataLoadErrorView(
             title: 'Dashboard data could not be loaded',
@@ -164,19 +166,12 @@ class DashboardScreenState extends State<DashboardScreen> {
                     ),
                     SizedBox(height: layout.sectionGap),
                   ],
-                  _DashboardValueHeader(
-                    data: data,
-                    isRefreshing: isLoading,
-                    onRefresh: widget.onRefreshRequested ?? refreshPrices,
-                  ),
+                  _DashboardValueHeader(data: data),
                   SizedBox(height: layout.sectionGap),
                   if (data.hasPortfolioData)
                     _DashboardAllocation(
                       snapshot: data.snapshot,
-                      currencyMode: _holdingsCurrencyMode,
-                      onCurrencyChanged: (mode) {
-                        setState(() => _holdingsCurrencyMode = mode);
-                      },
+                      currencyMode: widget.holdingsCurrencyMode,
                       onHoldingSelected: _openAsset,
                     )
                   else
@@ -195,13 +190,11 @@ class _DashboardAllocation extends StatelessWidget {
   const _DashboardAllocation({
     required this.snapshot,
     required this.currencyMode,
-    required this.onCurrencyChanged,
     required this.onHoldingSelected,
   });
 
   final PortfolioSnapshot snapshot;
   final HoldingsCurrencyMode currencyMode;
-  final ValueChanged<HoldingsCurrencyMode> onCurrencyChanged;
   final ValueChanged<Holding> onHoldingSelected;
 
   @override
@@ -221,19 +214,10 @@ class _DashboardAllocation extends StatelessWidget {
             ),
             Flexible(
               flex: sideBySide ? 1 : 0,
-              child: SectionPanel(
-                title: '',
-                actions: [
-                  HoldingsCurrencyToggle(
-                    value: currencyMode,
-                    onChanged: onCurrencyChanged,
-                  ),
-                ],
-                child: HoldingsTable.dashboard(
-                  snapshot: snapshot,
-                  currencyMode: currencyMode,
-                  onHoldingSelected: onHoldingSelected,
-                ),
+              child: HoldingsTable.dashboard(
+                snapshot: snapshot,
+                currencyMode: currencyMode,
+                onHoldingSelected: onHoldingSelected,
               ),
             ),
           ],
@@ -393,83 +377,61 @@ class _MarketIndicatorItem extends StatelessWidget {
 }
 
 class _DashboardValueHeader extends StatelessWidget {
-  const _DashboardValueHeader({
-    required this.data,
-    required this.isRefreshing,
-    required this.onRefresh,
-  });
+  const _DashboardValueHeader({required this.data});
 
   final _DashboardData data;
-  final bool isRefreshing;
-  final VoidCallback onRefresh;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Semantics(
-            container: true,
-            label:
-                '${formatCurrency(data.snapshot.totalValue)}, ${formatSignedCurrency(data.snapshot.totalReturn)}',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return Semantics(
+      container: true,
+      label:
+          '${formatCurrency(data.snapshot.totalValue)}, ${formatSignedCurrency(data.snapshot.totalReturn)}',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
               children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Text(
-                        formatCurrency(data.snapshot.totalValue),
-                        style: textTheme.headlineMedium,
-                      ),
-                      if (data.snapshot.hasStaleValuation) ...[
-                        const SizedBox(width: AppTheme.space8),
-                        const StaleMarker(key: Key('valuation-stale-marker')),
-                      ],
-                    ],
-                  ),
+                Text(
+                  formatCurrency(data.snapshot.totalValue),
+                  style: textTheme.headlineMedium,
                 ),
-                Wrap(
-                  spacing: AppTheme.space16,
-                  runSpacing: AppTheme.space4,
-                  children: [
-                    Text(
-                      '${formatSignedCurrency(data.snapshot.dayChangeValue)} (${formatSignedPercent(data.snapshot.dayChangePercent)}) Today',
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: AppTheme.changeColor(
-                          data.snapshot.dayChangeValue,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '${formatSignedCurrency(data.snapshot.totalReturn)} Total return',
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: AppTheme.changeColor(data.snapshot.totalReturn),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppTheme.space12),
-                _DashboardValueBreakdown(snapshot: data.snapshot),
+                if (data.snapshot.hasStaleValuation) ...[
+                  const SizedBox(width: AppTheme.space8),
+                  const StaleMarker(key: Key('valuation-stale-marker')),
+                ],
               ],
             ),
           ),
-        ),
-        const SizedBox(width: AppTheme.space8),
-        RefreshButton(
-          isRefreshing: isRefreshing,
-          onRefresh: onRefresh,
-          tooltip: 'Refresh latest prices',
-          refreshingTooltip: 'Refreshing latest prices',
-        ),
-      ],
+          Wrap(
+            spacing: AppTheme.space16,
+            runSpacing: AppTheme.space4,
+            children: [
+              Text(
+                '${formatSignedCurrency(data.snapshot.dayChangeValue)} (${formatSignedPercent(data.snapshot.dayChangePercent)}) Today',
+                style: textTheme.bodyMedium?.copyWith(
+                  color: AppTheme.changeColor(data.snapshot.dayChangeValue),
+                ),
+              ),
+              Text(
+                '${formatSignedCurrency(data.snapshot.totalReturn)} Total return',
+                style: textTheme.bodyMedium?.copyWith(
+                  color: AppTheme.changeColor(data.snapshot.totalReturn),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppTheme.space12),
+          _DashboardValueBreakdown(snapshot: data.snapshot),
+        ],
+      ),
     );
   }
 }

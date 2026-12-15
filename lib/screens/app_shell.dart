@@ -13,6 +13,9 @@ import '../services/portfolio_server_client.dart';
 import '../services/market_refresh_preferences_store.dart';
 import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
+import '../widgets/asset_picker.dart';
+import '../widgets/refresh_button.dart';
+import 'asset_detail_screen.dart';
 import 'dashboard_screen.dart';
 import 'journal_screen.dart';
 import 'markets_screen.dart';
@@ -53,9 +56,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   var _selectedIndex = _dashboardIndex;
   var _showStatusChip = true;
   var _twoLineCompactHoldings = true;
+  var _holdingsCurrencyMode = HoldingsCurrencyMode.native;
   late MarketRefreshPreferences _refreshPreferences;
   Timer? _autoRefreshTimer;
   bool _autoRefreshInFlight = false;
+  bool _manualRefreshInFlight = false;
   bool _appIsResumed = true;
   Timer? _brokerSyncTimer;
   bool _brokerSyncInFlight = false;
@@ -165,35 +170,39 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final List<_Destination> _destinations = [
     _Destination(
       label: 'Dashboard',
-      builder: () => DashboardScreen(
+      builder: (_) => DashboardScreen(
         key: _dashboardKey,
         dataRevision: _marketDataRevision,
         repository: widget.repository,
         onRefreshAttempted: _recordManualRefreshAttempt,
-        onRefreshRequested: _refreshPrices,
+        holdingsCurrencyMode: _holdingsCurrencyMode,
       ),
     ),
     _Destination(
       label: 'Portfolio',
-      builder: () => PortfolioScreen(
+      builder: (isCompact) => PortfolioScreen(
         dataRevision: _marketDataRevision,
         repository: widget.repository,
         twoLineCompactRows: _twoLineCompactHoldings,
+        holdingsCurrencyMode: _holdingsCurrencyMode,
+        onHoldingsCurrencyChanged: _setHoldingsCurrencyMode,
+        showCurrencyToggle: isCompact,
       ),
     ),
     _Destination(
       label: 'Transactions',
-      builder: () => TransactionsScreen(
+      builder: (_) => TransactionsScreen(
         key: _transactionsKey,
         brokerSyncIssue: _brokerSyncIssue,
         repository: widget.repository,
         dataRevision: _marketDataRevision,
+        showAddButton: false,
         onLedgerChanged: () => setState(() => _marketDataRevision += 1),
       ),
     ),
     _Destination(
       label: 'Journal',
-      builder: () => JournalScreen(
+      builder: (_) => JournalScreen(
         repository: widget.repository,
         dataRevision: _marketDataRevision,
         onLedgerChanged: () => setState(() => _marketDataRevision += 1),
@@ -201,14 +210,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     ),
     _Destination(
       label: 'Markets',
-      builder: () => MarketsScreen(
+      builder: (_) => MarketsScreen(
         repository: widget.repository,
         isSelected: _selectedIndex == _marketsIndex,
       ),
     ),
     _Destination(
       label: _settingsLabel,
-      builder: () => SettingsScreen(
+      builder: (_) => SettingsScreen(
         key: _settingsKey,
         repository: widget.repository,
         showStatusChip: _showStatusChip,
@@ -286,22 +295,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ),
         ];
         final content = Scaffold(
-          appBar: layout.isCompact
-              ? AppBar(
-                  toolbarHeight: layout.appBarHeight,
-                  title: Text(selected.label),
-                  actions: _showStatusChip && _isOffline
-                      ? [
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              right: AppTheme.space16,
-                            ),
-                            child: _ModeChip(onPressed: _retryConnection),
-                          ),
-                        ]
-                      : null,
-                )
-              : null,
+          appBar: AppBar(
+            toolbarHeight: layout.appBarHeight,
+            titleSpacing: layout.isCompact ? null : layout.screenPadding.left,
+            title: Text(selected.label, overflow: TextOverflow.ellipsis),
+            actions: _topBarActions(layout),
+          ),
           drawer: layout.isCompact
               ? NavigationDrawer(
                   children: [
@@ -316,11 +315,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 )
               : null,
           body: SafeArea(
-            top: !layout.isCompact,
+            top: false,
             child: IndexedStack(
               index: _selectedIndex,
               children: [
-                for (final destination in _destinations) destination.builder(),
+                for (final destination in _destinations)
+                  destination.builder(layout.isCompact),
               ],
             ),
           ),
@@ -377,26 +377,87 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     setState(() => _selectedIndex = index);
   }
 
+  List<Widget> _topBarActions(AdaptiveLayout layout) {
+    final addTransaction = _isOffline ? null : _showAddDialog;
+    return [
+      IconButton(
+        tooltip: 'Search assets',
+        onPressed: _searchAssets,
+        icon: const Icon(Icons.search),
+      ),
+      if (!layout.isCompact)
+        HoldingsCurrencyToggle(
+          value: _holdingsCurrencyMode,
+          onChanged: _setHoldingsCurrencyMode,
+        ),
+      RefreshButton(
+        isRefreshing: _manualRefreshInFlight,
+        onRefresh: _refreshPrices,
+        tooltip: 'Refresh latest prices',
+        refreshingTooltip: 'Refreshing latest prices',
+      ),
+      if (layout.isCompact)
+        IconButton(
+          tooltip: 'Add transaction',
+          onPressed: addTransaction,
+          icon: const Icon(Icons.add),
+        )
+      else ...[
+        const SizedBox(width: AppTheme.space8),
+        FilledButton(onPressed: addTransaction, child: const Text('Add')),
+      ],
+      if (layout.isCompact && _showStatusChip && _isOffline)
+        _ModeChip(onPressed: _retryConnection),
+      SizedBox(
+        width: layout.isCompact ? AppTheme.space16 : layout.screenPadding.right,
+      ),
+    ];
+  }
+
+  void _setHoldingsCurrencyMode(HoldingsCurrencyMode mode) {
+    setState(() => _holdingsCurrencyMode = mode);
+  }
+
+  Future<void> _searchAssets() async {
+    final repository = widget.repository;
+    final asset = await AssetPicker.show(context, repository);
+    if (!mounted || asset == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) =>
+            AssetDetailScreen(repository: repository, asset: asset),
+      ),
+    );
+    if (mounted) setState(() => _marketDataRevision += 1);
+  }
+
   void _newTransaction() {
     _selectDestination(_transactionsIndex);
+    _showAddDialog();
+  }
+
+  void _showAddDialog() {
     unawaited(_transactionsKey.currentState?.showAddDialog());
   }
 
-  void _refreshPrices() {
-    if (_isOffline) {
-      unawaited(_refreshAfterReconnect());
+  Future<void> _refreshPrices() async {
+    if (_manualRefreshInFlight) return;
+    final wasOffline = _isOffline;
+    if (!wasOffline &&
+        (_autoRefreshInFlight ||
+            (_settingsKey.currentState?.isRefreshing ?? false))) {
       return;
     }
-    if (_autoRefreshInFlight ||
-        (_settingsKey.currentState?.isRefreshing ?? false)) {
-      return;
-    }
-    _dashboardKey.currentState?.refreshPrices();
-  }
-
-  Future<void> _refreshAfterReconnect() async {
-    if (await _retryConnection() && mounted) {
-      _dashboardKey.currentState?.refreshPrices(marketDataOnly: true);
+    setState(() => _manualRefreshInFlight = true);
+    try {
+      if (wasOffline && !await _retryConnection()) return;
+      if (mounted) {
+        await _dashboardKey.currentState?.refreshPrices(
+          marketDataOnly: wasOffline,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _manualRefreshInFlight = false);
     }
   }
 
@@ -713,5 +774,5 @@ class _Destination {
   const _Destination({required this.label, required this.builder});
 
   final String label;
-  final Widget Function() builder;
+  final Widget Function(bool isCompact) builder;
 }

@@ -27,6 +27,7 @@ class TransactionsScreen extends StatefulWidget {
     this.dataRevision = 0,
     this.onLedgerChanged,
     this.brokerSyncIssue,
+    this.showAddButton = true,
   });
 
   final InvestmentRepository repository;
@@ -34,6 +35,7 @@ class TransactionsScreen extends StatefulWidget {
   final int dataRevision;
   final VoidCallback? onLedgerChanged;
   final String? brokerSyncIssue;
+  final bool showAddButton;
 
   @override
   State<TransactionsScreen> createState() => TransactionsScreenState();
@@ -266,10 +268,11 @@ class TransactionsScreenState extends State<TransactionsScreen> {
                   onPressed: _clearFilters,
                   child: const Text('Clear'),
                 ),
-              FilledButton(
-                onPressed: showAddDialog,
-                child: const Text('Add entry'),
-              ),
+              if (widget.showAddButton)
+                FilledButton(
+                  onPressed: showAddDialog,
+                  child: const Text('Add entry'),
+                ),
             ],
             child: child,
           ),

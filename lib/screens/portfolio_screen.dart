@@ -18,11 +18,17 @@ class PortfolioScreen extends StatefulWidget {
     required this.repository,
     this.twoLineCompactRows = true,
     this.dataRevision = 0,
+    this.holdingsCurrencyMode,
+    this.onHoldingsCurrencyChanged,
+    this.showCurrencyToggle = true,
   });
 
   final InvestmentRepository repository;
   final bool twoLineCompactRows;
   final int dataRevision;
+  final HoldingsCurrencyMode? holdingsCurrencyMode;
+  final ValueChanged<HoldingsCurrencyMode>? onHoldingsCurrencyChanged;
+  final bool showCurrencyToggle;
 
   @override
   State<PortfolioScreen> createState() => _PortfolioScreenState();
@@ -86,6 +92,8 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
           return const Center(child: CircularProgressIndicator());
         }
         final data = snapshot.data!;
+        final currencyMode =
+            widget.holdingsCurrencyMode ?? _holdingsCurrencyMode;
         return LayoutBuilder(
           builder: (context, constraints) {
             final layout = AdaptiveLayout.of(
@@ -121,21 +129,27 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                   SectionPanel(
                     title: '',
                     actions: [
-                      Row(
-                        children: [
-                          if (data.snapshot.hasStaleValuation)
-                            const StaleMarker(
-                              key: Key('valuation-stale-marker'),
-                            ),
-                          const Spacer(),
-                          HoldingsCurrencyToggle(
-                            value: _holdingsCurrencyMode,
-                            onChanged: (value) {
-                              setState(() => _holdingsCurrencyMode = value);
-                            },
-                          ),
-                        ],
-                      ),
+                      if (data.snapshot.hasStaleValuation ||
+                          widget.showCurrencyToggle)
+                        Row(
+                          children: [
+                            if (data.snapshot.hasStaleValuation)
+                              const StaleMarker(
+                                key: Key('valuation-stale-marker'),
+                              ),
+                            if (widget.showCurrencyToggle) ...[
+                              const Spacer(),
+                              HoldingsCurrencyToggle(
+                                value: currencyMode,
+                                onChanged:
+                                    widget.onHoldingsCurrencyChanged ??
+                                    (mode) => setState(
+                                      () => _holdingsCurrencyMode = mode,
+                                    ),
+                              ),
+                            ],
+                          ],
+                        ),
                     ],
                     child:
                         data.snapshot.holdings.isEmpty &&
@@ -143,7 +157,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                         ? const _EmptyHoldingsState()
                         : HoldingsTable._(
                             data,
-                            currencyMode: _holdingsCurrencyMode,
+                            currencyMode: currencyMode,
                             twoLineCompactRows: widget.twoLineCompactRows,
                             onHoldingSelected: (holding) =>
                                 _openAsset(holding.asset),

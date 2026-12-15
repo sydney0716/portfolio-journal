@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/app/investment_app.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
+import 'package:portfolio_journal/screens/asset_detail_screen.dart';
 import 'package:portfolio_journal/screens/dashboard_screen.dart';
 import 'package:portfolio_journal/services/broker_import.dart';
 import 'package:portfolio_journal/screens/journal_screen.dart';
@@ -13,12 +14,128 @@ import 'package:portfolio_journal/screens/markets_screen.dart';
 import 'package:portfolio_journal/screens/portfolio_screen.dart';
 import 'package:portfolio_journal/screens/settings_screen.dart';
 import 'package:portfolio_journal/screens/transactions_screen.dart';
+import 'package:portfolio_journal/utils/formatters.dart';
+import 'package:portfolio_journal/widgets/asset_picker.dart';
 
 import '../support/memory_refresh_preferences_store.dart';
 import '../support/mock_investment_repository.dart';
 
 void main() {
   final macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
+
+  testWidgets('wide top bar exposes the shared actions on every page', (
+    tester,
+  ) async {
+    await _pumpApp(tester);
+    final bar = find.byType(AppBar);
+    for (final label in [
+      'Dashboard',
+      'Portfolio',
+      'Transactions',
+      'Journal',
+      'Markets',
+      'Settings',
+    ]) {
+      await tester.tap(find.byKey(Key('nav-${label.toLowerCase()}')));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: bar, matching: find.text(label)), findsOne);
+      expect(find.byTooltip('Search assets'), findsOne);
+      expect(find.byTooltip('Refresh latest prices'), findsOne);
+      expect(find.byType(HoldingsCurrencyToggle), findsOne);
+      expect(find.widgetWithText(FilledButton, 'Add'), findsOne);
+      expect(find.text('Add entry'), findsNothing);
+    }
+
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(find.text('Record ledger entry'), findsOne);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOne);
+
+    await tester.tap(find.byTooltip('Search assets'));
+    await tester.pumpAndSettle();
+    final picker = find.byType(AssetPicker);
+    await tester.enterText(
+      find.descendant(of: picker, matching: find.byType(TextField)),
+      'AAPL',
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: picker, matching: find.text('AAPL US')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<AssetDetailScreen>(find.byType(AssetDetailScreen))
+          .asset
+          .ticker,
+      'AAPL',
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOne);
+  }, variant: macOS);
+
+  testWidgets('one currency selection drives the wide and compact tables', (
+    tester,
+  ) async {
+    final repository = MockInvestmentRepository.seeded();
+    final snapshot = await repository.getSnapshot();
+    final holding = snapshot.holdings.firstWhere(
+      (h) => h.asset.currency == 'USD',
+    );
+    final native = formatCurrency(holding.marketValue, currency: 'USD');
+    final krw = formatCurrency(
+      holding.marketValue * snapshot.exchangeRates['USD']!,
+      currency: 'KRW',
+    );
+    final total = formatCurrency(snapshot.totalValue, currency: 'KRW');
+    await _pumpApp(tester, repository: repository);
+
+    expect(find.text(native), findsWidgets);
+    await tester.tap(find.text('₩'));
+    await tester.pumpAndSettle();
+    expect(find.text(native), findsNothing);
+    expect(find.text(krw), findsWidgets);
+    expect(find.text(total), findsWidgets);
+
+    await tester.tap(find.byKey(const Key('nav-portfolio')));
+    await tester.pumpAndSettle();
+    expect(find.text(krw), findsWidgets);
+    expect(find.text(native), findsNothing);
+    await tester.binding.setSurfaceSize(const Size(390, 780));
+    await tester.pumpAndSettle();
+    expect(find.byType(HoldingsCurrencyToggle), findsOne);
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byType(HoldingsCurrencyToggle),
+      ),
+      findsNothing,
+    );
+    expect(find.byTooltip('Search assets'), findsOne);
+    expect(find.byTooltip('Refresh latest prices'), findsOne);
+    await tester.tap(find.byTooltip('Add transaction'));
+    await tester.pumpAndSettle();
+    expect(find.text('Record ledger entry'), findsOne);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text(r'$'));
+    await tester.tap(find.text(r'$'));
+    await tester.pumpAndSettle();
+    expect(find.text(native), findsWidgets);
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('nav-dashboard')));
+    await tester.pumpAndSettle();
+    expect(find.byType(HoldingsCurrencyToggle), findsNothing);
+    expect(find.text(native), findsWidgets);
+    expect(find.text(total), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('macOS menu exposes the native items and Command shortcuts', (
     tester,
@@ -114,6 +231,12 @@ void main() {
     tester,
   ) async {
     await _pumpApp(tester, repository: _ReadOnlyRepository());
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Add'))
+          .onPressed,
+      isNull,
+    );
 
     _menuItem(tester, 'New Transaction').onSelected!();
     await tester.pumpAndSettle();
@@ -137,13 +260,26 @@ void main() {
     await tester.pumpAndSettle();
 
     final refreshPrices = _menuItem(tester, 'Refresh Prices').onSelected!;
+    final buttonBounds = tester.getRect(
+      find.byTooltip('Refresh latest prices'),
+    );
     refreshPrices();
     refreshPrices();
     await tester.pump();
     expect(repository.refreshes, hasLength(1));
     expect(find.byType(PortfolioScreen), findsOneWidget);
+    final refreshing = find.byTooltip('Refreshing latest prices');
+    expect(
+      find.descendant(
+        of: refreshing,
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsOne,
+    );
+    expect(tester.getRect(refreshing), buttonBounds);
     repository.refreshes.single.complete(await repository.getSnapshot());
     await tester.pumpAndSettle();
+    expect(refreshing, findsNothing);
 
     _menuItem(tester, 'Dashboard').onSelected!();
     await tester.pumpAndSettle();
@@ -225,10 +361,13 @@ void main() {
       of: find.byType(AppBar),
       matching: find.text('Offline cache'),
     );
+    final add = find.widgetWithIcon(IconButton, Icons.add);
+    expect(tester.widget<IconButton>(add).onPressed, isNull);
     await tester.tap(status);
     await tester.pumpAndSettle();
     expect(repository.reconnects, 1);
     expect(find.byKey(const Key('sidebar-storage-status')), findsNothing);
+    expect(tester.widget<IconButton>(add).onPressed, isNotNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

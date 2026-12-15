@@ -12,8 +12,7 @@ void main() {
     final displayStore = MemoryDisplayPreferencesStore();
     await _pumpInvestmentApp(tester, displayPreferencesStore: displayStore);
 
-    expect(find.text('Dashboard'), findsOneWidget);
-    expect(find.byType(AppBar), findsNothing);
+    expect(find.widgetWithText(AppBar, 'Dashboard'), findsOneWidget);
     final status = find.byKey(const Key('sidebar-storage-status'));
     expect(status, findsNothing);
 
@@ -84,7 +83,7 @@ void main() {
     await tester.tap(find.byKey(const Key('nav-portfolio')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Portfolio'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'Portfolio'), findsOneWidget);
     expect(find.text('Portfolio holdings'), findsNothing);
     expect(find.text('Type'), findsWidgets);
   });

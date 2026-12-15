@@ -4,6 +4,7 @@ import 'package:portfolio_journal/charts/allocation_pie.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/services/portfolio_server_client.dart';
 import 'package:portfolio_journal/screens/dashboard_screen.dart';
+import 'package:portfolio_journal/screens/portfolio_screen.dart';
 import 'package:portfolio_journal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -169,7 +170,6 @@ void main() {
     await _pumpDashboard(tester, repository);
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('Refresh latest prices'), findsOneWidget);
     expect(find.text('Refresh'), findsNothing);
     expect(find.textContaining('Last local refresh'), findsNothing);
     expect(find.text('Portfolio overview'), findsNothing);
@@ -334,9 +334,15 @@ void main() {
         exchangeRates: const {'USD': 1400},
       ),
     );
+    final currencyMode = ValueNotifier(HoldingsCurrencyMode.native);
+    addTearDown(currencyMode.dispose);
     await pumpScreen(
       tester,
-      DashboardScreen(repository: repository),
+      ValueListenableBuilder(
+        valueListenable: currencyMode,
+        builder: (context, mode, child) =>
+            DashboardScreen(repository: repository, holdingsCurrencyMode: mode),
+      ),
       size: const Size(1280, 800),
     );
     await tester.pumpAndSettle();
@@ -367,7 +373,7 @@ void main() {
       const ValueKey('US'),
       null,
     ]);
-    await tester.tap(find.text('₩'));
+    currencyMode.value = HoldingsCurrencyMode.krw;
     await tester.pumpAndSettle();
     expect(find.text('+₩1,400 (+100.0%)'), findsOneWidget);
     expect(table().sortAscending, isTrue);
@@ -492,7 +498,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('dashboard refresh shows a spinner without shifting content', (
+  testWidgets('dashboard keeps holdings in place during refresh', (
     tester,
   ) async {
     final completer = Completer<PortfolioSnapshot>();
@@ -507,32 +513,20 @@ void main() {
       refreshLoader: () => completer.future,
     );
 
-    await _pumpDashboard(tester, repository);
+    final dashboard = await _pumpDashboard(tester, repository);
     await tester.pumpAndSettle();
-    final refresh = find.byTooltip('Refresh latest prices');
-    final initialButton = tester.getRect(refresh);
     final holdingRow = find.text(_asset.name);
     final initialHoldingRow = tester.getRect(holdingRow);
 
-    await tester.tap(refresh);
+    unawaited(dashboard.refreshPrices());
     await tester.pump();
 
     expect(find.byType(LinearProgressIndicator), findsNothing);
-    final refreshing = find.byTooltip('Refreshing latest prices');
-    expect(
-      find.descendant(
-        of: refreshing,
-        matching: find.byType(CircularProgressIndicator),
-      ),
-      findsOneWidget,
-    );
-    expect(tester.getRect(refreshing), initialButton);
     expect(tester.getRect(holdingRow), initialHoldingRow);
 
     completer.complete(_snapshot(holdings: [holding], cash: 60));
     await tester.pumpAndSettle();
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(refresh, findsOneWidget);
     expect(find.text('₩60'), findsWidgets);
   });
 
@@ -606,10 +600,10 @@ void main() {
       refreshLoader: () async => throw StateError('bad app token'),
     );
 
-    await _pumpDashboard(tester, repository);
+    final dashboard = await _pumpDashboard(tester, repository);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Refresh latest prices'));
+    await dashboard.refreshPrices();
     await tester.pumpAndSettle();
 
     expect(find.text('₩170'), findsOneWidget);
@@ -696,10 +690,10 @@ void main() {
       ),
     );
 
-    await _pumpDashboard(tester, repository);
+    final dashboard = await _pumpDashboard(tester, repository);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Refresh latest prices'));
+    await dashboard.refreshPrices();
     await tester.pumpAndSettle();
 
     expect(find.text('₩170'), findsOneWidget);
@@ -710,11 +704,12 @@ void main() {
   });
 }
 
-Future<void> _pumpDashboard(
+Future<DashboardScreenState> _pumpDashboard(
   WidgetTester tester,
   MockInvestmentRepository repository,
-) {
-  return pumpScreen(tester, DashboardScreen(repository: repository));
+) async {
+  await pumpScreen(tester, DashboardScreen(repository: repository));
+  return tester.state<DashboardScreenState>(find.byType(DashboardScreen));
 }
 
 PortfolioSnapshot _snapshot({
