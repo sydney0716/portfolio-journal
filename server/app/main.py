@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .config import Settings
-from .history import MarketHistoryService
+from .history import MarketHistoryService, MarketPreviousCloses
 from .market_data import (
     MarketDataProvider,
     MarketDataUnavailable,
@@ -39,6 +39,7 @@ from .store import (
     StoredPortfolio,
 )
 from .symbol_search import search_symbols
+from .symbols import KoreanYahooSymbols
 from .toss import TossClient
 
 _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._~%:+/=-]{1,200}$")
@@ -65,8 +66,17 @@ def create_app(
         if resolved_settings.toss_enabled
         else None
     )
+    korean_symbols = KoreanYahooSymbols(toss_client) if toss_client else None
+    previous_closes = (
+        MarketPreviousCloses(resolved_store, now=market_history_now).load
+        if toss_client
+        else None
+    )
     resolved_market_data_provider = market_data_provider or create_market_data_provider(
-        resolved_settings, toss=toss_client
+        resolved_settings,
+        toss=toss_client,
+        korean_symbols=korean_symbols,
+        previous_closes=previous_closes,
     )
     resolved_market_history_service = MarketHistoryService(
         provider=resolved_market_data_provider,
@@ -74,7 +84,11 @@ def create_app(
         now=market_history_now,
     )
     market_map_service = MarketMapService(
-        resolved_store, toss=toss_client, now=market_map_now
+        resolved_store,
+        toss=toss_client,
+        korean_symbols=korean_symbols,
+        previous_closes=previous_closes,
+        now=market_map_now,
     )
     bearer = HTTPBearer(auto_error=False)
 

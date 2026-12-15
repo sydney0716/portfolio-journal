@@ -25,7 +25,8 @@ class InMemoryPortfolioStore:
             StoredMarketCandleBatch,
         ] = {}
         self._candles: dict[
-            tuple[str, str, str, bool], dict[datetime, StoredMarketCandle]
+            tuple[str, str, str, bool],
+            dict[datetime, tuple[StoredMarketCandle, datetime]],
         ] = {}
         self._lock = threading.Lock()
         self._universes: dict[str, StoredMarketUniverse] = {}
@@ -86,21 +87,40 @@ class InMemoryPortfolioStore:
         provider_symbols: tuple[str, ...],
         interval: str,
         adjusted: bool,
-        range_name: str,
+        range_name: str | None,
         start_time: datetime,
+        min_fetched_at: datetime | None = None,
     ) -> StoredMarketCandleBatch | None:
         with self._lock:
             for provider_symbol in provider_symbols:
-                batch = self._candle_batches.get(
-                    (provider, provider_symbol, interval, adjusted, range_name)
-                )
+                series_key = (provider, provider_symbol, interval, adjusted)
+                if range_name is None:
+                    batch = min(
+                        (
+                            item
+                            for key, item in self._candle_batches.items()
+                            if key[:4] == series_key
+                        ),
+                        key=lambda item: (
+                            -item.fetched_at.timestamp(),
+                            item.range_name,
+                        ),
+                        default=None,
+                    )
+                else:
+                    batch = self._candle_batches.get((*series_key, range_name))
                 if batch is None:
                     continue
                 records = self._candles.get(
                     (provider, provider_symbol, interval, adjusted), {}
                 )
                 candles = sorted(
-                    (c for c in records.values() if c.time >= start_time),
+                    (
+                        c
+                        for c, fetched_at in records.values()
+                        if c.time >= start_time
+                        and (min_fetched_at is None or fetched_at >= min_fetched_at)
+                    ),
                     key=lambda c: c.time,
                 )
                 if candles:
@@ -140,6 +160,8 @@ class InMemoryPortfolioStore:
             candles=candles,
         )
         with self._lock:
-            self._candles.setdefault(key[:4], {}).update({c.time: c for c in candles})
+            self._candles.setdefault(key[:4], {}).update(
+                {c.time: (c, fetched_at) for c in candles}
+            )
             self._candle_batches[key] = batch
         return batch

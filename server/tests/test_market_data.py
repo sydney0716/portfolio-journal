@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -14,7 +14,7 @@ from app.market_data import (
     _parse_upbit_daily_candles,
 )
 from app.models import MarketDataHistoryRequest, MarketDataSnapshotRequest
-from app.toss import TossCandle, TossIndicatorPrice, TossPrice, TossUnavailable
+from app.toss import TossIndicatorPrice, TossPrice, TossUnavailable
 
 AS_OF = datetime(2026, 7, 28, tzinfo=UTC)
 
@@ -142,10 +142,6 @@ def snapshot_assets(*entries):
     ]
 
 
-def toss_candle(day, price, currency):
-    return TossCandle(day, price, price, price, price, 100, currency)
-
-
 def test_mixed_snapshot_uses_toss_yahoo_and_upbit(monkeypatch):
     kr_time = datetime.fromisoformat("2026-07-28T15:30:00+09:00")
     # In New York the quote is still on July 27.
@@ -159,24 +155,29 @@ def test_mixed_snapshot_uses_toss_yahoo_and_upbit(monkeypatch):
             "AAPL": TossPrice(210, "USD", us_time),
         }
 
-    def daily_candles(symbol, count):
-        assert count == 2
-        if symbol == "AAPL":
-            return [
-                toss_candle(us_time.replace(day=27), 201, "USD"),
-                toss_candle(us_time.replace(day=24), 200, "USD"),
-            ]
-        assert symbol == "069500"
-        return [
-            toss_candle(kr_time, 109, "KRW"),
-            toss_candle(kr_time - timedelta(days=1), 100, "KRW"),
-        ]
+    def previous_closes(queries):
+        values = {
+            "069500.KS": 100,
+            "AAPL": 200,
+            "KRW=X": 1375,
+            "^KS11": 3200,
+            "^KQ11": 850,
+        }
+        result = {}
+        for query in queries:
+            if query.symbol == "AAPL":
+                assert query.session_date.day == 27
+            elif query.symbol != "KRW=X":
+                assert query.session_date.day == 28
+            assert query.adjusted == (query.symbol in {"069500.KS", "AAPL"})
+            result[query] = values[query.symbol]
+        return result
 
     def toss_indices(symbols):
         assert list(symbols) == ["KOSPI", "KOSDAQ"]
         return {
             "KOSPI": TossIndicatorPrice(3300, kr_time),
-            "KOSDAQ": TossIndicatorPrice(900, kr_time, 850),
+            "KOSDAQ": TossIndicatorPrice(900, kr_time),
         }
 
     def load_yahoo(symbols):
@@ -184,8 +185,6 @@ def test_mixed_snapshot_uses_toss_yahoo_and_upbit(monkeypatch):
         return {
             "^GSPC": quote(6400, previous_close=6350),
             "^IXIC": quote(22100, previous_close=22000),
-            "^KS11": quote(3290, previous_close=3200),
-            "KRW=X": quote(1380, previous_close=1375, currency="KRW"),
         }
 
     def call_upbit(request, timeout):
@@ -208,9 +207,12 @@ def test_mixed_snapshot_uses_toss_yahoo_and_upbit(monkeypatch):
     provider = YFinanceMarketDataProvider(
         index_symbols=["^GSPC", "^IXIC", "^KS11", "^KQ11"],
         quote_loader=load_yahoo,
+        previous_closes=previous_closes,
         toss=SimpleNamespace(
             prices=toss_prices,
-            daily_candles=daily_candles,
+            stocks=lambda symbols: (
+                {"069500": "KOSPI"} if list(symbols) == ["069500"] else {}
+            ),
             indicator_prices=toss_indices,
             exchange_rate=lambda base, quote: {("USD", "KRW"): 1390}[(base, quote)],
         ),
@@ -224,7 +226,7 @@ def test_mixed_snapshot_uses_toss_yahoo_and_upbit(monkeypatch):
             )
         )
     )
-    assert yahoo_calls == [["KRW=X", "^GSPC", "^IXIC", "^KS11"]]
+    assert yahoo_calls == [["^GSPC", "^IXIC"]]
     assert response.provider == "toss"
     assert response.exchange_rates == {"KRW": 1.0, "USD": 1390}
     assert response.failed_symbols == []
@@ -256,39 +258,29 @@ def test_mixed_snapshot_uses_toss_yahoo_and_upbit(monkeypatch):
 
 
 @pytest.mark.parametrize("toss_fails", [False, True])
-def test_toss_falls_back_to_yahoo_for_missing_prices_indices_and_rates(toss_fails):
+def test_toss_live_failure_never_uses_yahoo_substitutes(toss_fails):
     def unavailable(*args):
         raise TossUnavailable("network")
 
     def load_yahoo(symbols):
-        missing = ["000660.KQ", "000660.KS", "GONE", "KRW=X", "^KQ11", "^KS11"]
-        if toss_fails:
-            missing.append("MSFT")
-        assert list(symbols) == sorted(missing)
+        assert list(symbols) == ["^GSPC"]
+        # Even if Yahoo produces an unsolicited substitute, Toss owns these symbols.
         return {
-            symbol: value
-            for symbol, value in {
-                "000660.KQ": quote(110, currency="KRW"),
-                "MSFT": quote(400),
-                "KRW=X": quote(1300, previous_close=1250, currency="KRW"),
-                "^KS11": quote(3000, previous_close=2999),
-            }.items()
-            if symbol in symbols
-        }
-
-    def prices(_):
-        return {
-            "MSFT": TossPrice(410, "USD", AS_OF),
-            "000660": TossPrice(float("nan"), "KRW", AS_OF),
+            "^GSPC": quote(6400, previous_close=6350),
+            "000660.KQ": quote(110, currency="KRW"),
+            "MSFT": quote(400),
+            "KRW=X": quote(1300, previous_close=1250),
+            "^KS11": quote(3000, previous_close=2999),
         }
 
     provider = YFinanceMarketDataProvider(
-        index_symbols=["^KS11", "^KQ11"],
+        index_symbols=["^KS11", "^KQ11", "^GSPC"],
         toss=SimpleNamespace(
-            prices=unavailable if toss_fails else prices,
+            prices=unavailable
+            if toss_fails
+            else lambda _: {"MSFT": TossPrice(410, "USD", AS_OF)},
             indicator_prices=unavailable if toss_fails else lambda _: {},
             exchange_rate=unavailable,
-            daily_candles=unavailable,
         ),
         quote_loader=load_yahoo,
     )
@@ -301,68 +293,26 @@ def test_toss_falls_back_to_yahoo_for_missing_prices_indices_and_rates(toss_fail
             )
         )
     )
-    kr, us = response.quotes
-    assert (kr.provider_symbol, kr.price, kr.source) == ("000660.KQ", 110, "yfinance")
-    assert (us.price, us.source) == ((400, "yfinance") if toss_fails else (410, "toss"))
-    assert us.day_change_percent is None
-    assert response.failed_symbols == ["GONE", "^KQ11"]
-    assert response.exchange_rates["USD"] == 1300
+    missing = ["000660", "GONE", "KRW=X", "^KS11", "^KQ11"]
+    if toss_fails:
+        assert response.quotes == []
+        missing.insert(1, "MSFT")
+    else:
+        assert [
+            (item.price, item.source, item.day_change_percent)
+            for item in response.quotes
+        ] == [(410, "toss", None)]
+    assert response.failed_symbols == missing
+    assert response.exchange_rates == {"KRW": 1.0}
     assert [(row.id, row.source) for row in response.indicators] == [
-        ("USD_KRW", "yfinance"),
-        ("KOSPI", "yfinance"),
+        ("SP500", "yfinance")
     ]
 
 
-def test_toss_daily_close_is_cached_by_trading_date_and_retried_if_missing():
-    as_of = datetime.fromisoformat("2026-07-28T10:00:00+09:00")
-    candle_dates = []
-
-    def load_candles(symbol, count):
-        assert (symbol, count) == ("005930", 2)
-        candle_dates.append(as_of.date())
-        if len(candle_dates) == 1:
-            return []
-        return [
-            toss_candle(
-                as_of - timedelta(days=1), 100 if as_of.day == 28 else 125, "KRW"
-            )
-        ]
-
-    def unexpected_yahoo(symbols):
-        pytest.fail(f"Unexpected Yahoo request for {symbols}")
-
-    provider = YFinanceMarketDataProvider(
-        index_symbols=[],
-        quote_loader=unexpected_yahoo,
-        toss=SimpleNamespace(
-            prices=lambda _: {"005930": TossPrice(125, "KRW", as_of)},
-            daily_candles=load_candles,
-        ),
-    )
-    request = MarketDataSnapshotRequest(
-        assets=snapshot_assets(("005930", "stock", "KR", "KRW")),
-        includeExchangeRates=False,
-        includeIndices=False,
-    )
-    assert provider.fetch_snapshot(request).quotes[0].day_change_percent is None
-    assert provider.fetch_snapshot(request).quotes[
-        0
-    ].day_change_percent == pytest.approx(0.25)
-    assert provider.fetch_snapshot(request).quotes[
-        0
-    ].day_change_percent == pytest.approx(0.25)
-    as_of += timedelta(days=1)
-    assert provider.fetch_snapshot(request).quotes[0].day_change_percent == 0.0
-    assert [day.day for day in candle_dates] == [28, 28, 29]
-
-
-def test_toss_preserves_available_values_when_yahoo_is_unavailable():
-    def fail(_):
-        raise OSError("Yahoo unavailable")
-
+def test_toss_preserves_rates_when_the_previous_close_is_unavailable():
     provider = YFinanceMarketDataProvider(
         index_symbols=["^KS11"],
-        quote_loader=fail,
+        previous_closes=lambda _: {},
         toss=SimpleNamespace(
             indicator_prices=lambda _: {"KOSPI": TossIndicatorPrice(3300, AS_OF)},
             exchange_rate=lambda *_: 1390,

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Literal
 
 HISTORY_RANGE_DAYS = {"1M": 31, "3M": 93, "6M": 186, "1Y": 366}
@@ -31,6 +32,19 @@ class ProviderCandle:
     low: float
     close: float
     volume: float
+
+
+@dataclass(frozen=True)
+class PreviousCloseQuery:
+    symbol: str
+    currency: str
+    adjusted: bool
+    session_date: date
+
+
+PreviousCloseLoader = Callable[
+    [Iterable[PreviousCloseQuery]], Mapping[PreviousCloseQuery, float]
+]
 
 
 @dataclass(frozen=True)

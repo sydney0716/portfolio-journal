@@ -10,21 +10,18 @@ from support import InMemoryPortfolioStore
 
 from app import market_map
 from app.config import Settings
+from app.history import MarketPreviousCloses
 from app.kr_sector_groups import GROUP_ORDER, GROUP_OVERRIDES
 from app.main import create_app
 from app.market_data import MarketDataUnavailable
 from app.market_map import MarketMapService
 from app.store import MarketUniverseMember, StoredMarketUniverse
-from app.toss import TossCandle, TossPrice, TossSector, TossSectorStock, TossUnavailable
+from app.toss import TossPrice, TossSector, TossSectorStock, TossUnavailable
 
 OPEN = datetime(2026, 6, 5, 13, 30, tzinfo=UTC)  # Friday, 09:30 EDT
 KR_OPEN = datetime(2026, 6, 5, tzinfo=UTC)  # Friday, 09:00 KST
 BRK = MarketUniverseMember("BRK.B", "Berkshire Hathaway", "Financials", 600)
 SAMSUNG = MarketUniverseMember("005930.KS", "Samsung Electronics", "Technology", 700)
-
-
-def toss_candle(timestamp, close, currency):
-    return TossCandle(timestamp, close, close, close, close, 100, currency)
 
 
 def test_korean_sector_overrides_use_six_digit_tickers_and_known_groups():
@@ -121,7 +118,7 @@ def test_toss_groups_korean_sectors_and_assigns_by_raw_sector_cap(caplog):
         ),
         sector_stocks=sector_stocks,
         prices=prices,
-        daily_candles=lambda *_: [toss_candle(KR_OPEN - timedelta(days=1), 100, "KRW")],
+        stocks=lambda symbols: {symbol: "KOSPI" for symbol in symbols},
     )
     store = InMemoryPortfolioStore()
     old_member = MarketUniverseMember("005930", samsung.name, "가전제품", 300)
@@ -130,7 +127,11 @@ def test_toss_groups_korean_sectors_and_assigns_by_raw_sector_cap(caplog):
     )
     pending = []
     service = MarketMapService(
-        store, toss=toss, now=lambda: KR_OPEN, run_build=pending.append
+        store,
+        toss=toss,
+        now=lambda: KR_OPEN,
+        run_build=pending.append,
+        previous_closes=lambda queries: dict.fromkeys(queries, 100),
     )
     with pytest.raises(MarketDataUnavailable):
         service.fetch_map("KR")
@@ -151,92 +152,60 @@ def test_toss_groups_korean_sectors_and_assigns_by_raw_sector_cap(caplog):
     assert not pending
 
 
-def test_toss_quotes_use_previous_close_for_quote_session_and_cache_by_day():
-    ticker, currency, session_open = "005930", "KRW", KR_OPEN
-    timestamp = "2026-06-05T09:00:00+09:00"
-    clock = SimpleNamespace(now=session_open)
-    price = SimpleNamespace(value=120, timestamp=datetime.fromisoformat(timestamp))
-    calls = SimpleNamespace(quotes=[], candles=[])
-
-    def quotes(symbols):
-        calls.quotes.append(tuple(symbols))
-        return {ticker: TossPrice(price.value, currency, price.timestamp)}
-
-    def candles(symbol, count):
-        calls.candles.append((symbol, count))
-        # Friday's bar is current on Friday and the latest completed bar on Monday.
-        bars = (("2026-06-05", 119), ("2026-06-04", 100))
-        return [
-            toss_candle(
-                datetime.fromisoformat(day + "T00:00:00+09:00"), close, currency
-            )
-            for day, close in bars
-        ]
-
-    toss = SimpleNamespace(prices=quotes, daily_candles=candles)
-    store = InMemoryPortfolioStore()
-    members = (MarketUniverseMember(ticker, "Stock", "반도체", 700),)
-    store.upsert_market_universe(
-        StoredMarketUniverse("KR", session_open, members, "toss")
-    )
-    service = MarketMapService(store, toss=toss, now=lambda: clock.now)
-
-    timeframes = [(timedelta(), 120, 0.2), (timedelta(minutes=5), 90, -0.1)]
-    for offset, new_price, change in timeframes:
-        clock.now = session_open + offset
-        price.value = new_price
-        tile = service.fetch_map("KR").sectors[0].tiles[0]
-        assert (tile.ticker, tile.price, tile.currency) == (ticker, new_price, currency)
-        assert tile.change_percent == pytest.approx(change)
-    assert calls.candles == [(ticker, 2)]
-
-    clock.now = session_open + timedelta(days=3)
-    price.timestamp += timedelta(days=3)
-    assert service.fetch_map("KR").sectors[0].tiles[0].change_percent == pytest.approx(
-        90 / 119 - 1
-    )
-    assert calls.candles == [(ticker, 2), (ticker, 2)]
-    assert calls.quotes == [(ticker,)] * 3
-
-
-@pytest.mark.parametrize("failure", ["prices", "daily_candles", "no_quotes"])
-def test_toss_quote_failure_falls_back_to_yahoo_for_suffix_free_korean_ticker(
-    fake_sources, failure
+@pytest.mark.parametrize("failure", ["prices", "no_quotes", "no_close"])
+def test_korean_map_omits_unavailable_toss_tiles_without_yahoo_quotes(
+    monkeypatch, failure
 ):
     def unavailable(*args):
         raise TossUnavailable("network")
 
-    toss = SimpleNamespace(
-        prices=lambda _: {"005930": TossPrice(83500, "KRW", KR_OPEN)},
-        daily_candles=unavailable,
-    )
-    if failure == "prices":
-        toss.prices = unavailable
-    if failure == "no_quotes":
-        toss.prices = lambda _: {}
-    store = InMemoryPortfolioStore()
-    members = (MarketUniverseMember("005930", SAMSUNG.name, "반도체", 700),)
-    original = StoredMarketUniverse("KR", KR_OPEN, members, "toss")
-    store.upsert_market_universe(original)
-    seen = fake_sources([], {}, {"005930.KQ": [90, 100, 110]})
-    response = MarketMapService(store, toss=toss, now=lambda: KR_OPEN).fetch_map("KR")
+    def yahoo(*args, **kwargs):
+        pytest.fail("Yahoo live quote fallback was called")
 
-    tile = response.sectors[0].tiles[0]
-    assert (tile.ticker, tile.price) == ("005930", 110)
-    assert tile.change_percent == pytest.approx(0.1)
-    assert seen.quotes == [("005930.KS", "005930.KQ")]
+    def previous_closes(queries):
+        assert failure == "no_close"
+        assert [query.symbol for query in queries] == ["247540.KQ"]
+        return {}
+
+    toss = SimpleNamespace(
+        prices=unavailable
+        if failure == "prices"
+        else lambda _: (
+            {}
+            if failure == "no_quotes"
+            else {"247540": TossPrice(83500, "KRW", KR_OPEN)}
+        ),
+        stocks=lambda symbols: (
+            {"247540": "KOSDAQ"} if list(symbols) == ["247540"] else {}
+        ),
+    )
+    monkeypatch.setattr(market_map.yfinance, "download", yahoo)
+    store = InMemoryPortfolioStore()
+    member = MarketUniverseMember("247540", "Stock", "배터리", 700)
+    original = StoredMarketUniverse("KR", KR_OPEN, (member,), "toss")
+    store.upsert_market_universe(original)
+    response = MarketMapService(
+        store, toss=toss, now=lambda: KR_OPEN, previous_closes=previous_closes
+    ).fetch_map("KR")
+
+    assert response.sectors == []
     assert store.get_market_universe("KR") == original
 
 
-def test_korean_yahoo_fallback_upgrades_one_hour_after_build_across_restart(
-    fake_sources, monkeypatch
+def test_configured_kr_map_rebuilds_saved_yahoo_universe_and_never_falls_back(
+    monkeypatch,
 ):
     clock = SimpleNamespace(now=KR_OPEN)
     behavior = SimpleNamespace(fail=True)
     pending = []
     store = InMemoryPortfolioStore()
-    seen = fake_sources([], {}, {"005930.KS": [90, 100, 105]})
-    monkeypatch.setattr(market_map, "_build_kr_universe", lambda: (SAMSUNG,))
+    yahoo_universe = StoredMarketUniverse("KR", KR_OPEN, (SAMSUNG,), "yahoo")
+    store.upsert_market_universe(yahoo_universe)
+
+    def unexpected_yahoo(*args):
+        pytest.fail("Yahoo universe fallback was called")
+
+    monkeypatch.setattr(market_map, "_build_kr_universe", unexpected_yahoo)
 
     def toss_stocks(sector, market):
         assert (sector, market) == ("1", "KR")
@@ -247,39 +216,33 @@ def test_korean_yahoo_fallback_upgrades_one_hour_after_build_across_restart(
     toss = SimpleNamespace(
         sectors=lambda: [TossSector("1", "반도체", 0, None)],
         sector_stocks=toss_stocks,
-        prices=lambda symbols: {
-            symbol: TossPrice(150, "KRW", clock.now)
-            for symbol in symbols
-            if symbol == "000660"
-        },
-        daily_candles=lambda *_: [toss_candle(KR_OPEN - timedelta(days=1), 100, "KRW")],
+        prices=lambda _: {"000660": TossPrice(150, "KRW", clock.now)},
+        stocks=lambda _: {"000660": "KOSPI"},
     )
     service = MarketMapService(
-        store, toss=toss, now=lambda: clock.now, run_build=pending.append
+        store,
+        toss=toss,
+        now=lambda: clock.now,
+        run_build=pending.append,
+        previous_closes=lambda queries: dict.fromkeys(queries, 100),
     )
     with pytest.raises(MarketDataUnavailable):
         service.fetch_map("KR")
     pending.pop()()
-    assert store.get_market_universe("KR") == StoredMarketUniverse(
-        "KR", KR_OPEN, (SAMSUNG,), "yahoo"
-    )
+    assert store.get_market_universe("KR") == yahoo_universe
     behavior.fail = False
-    service = MarketMapService(
-        store, toss=toss, now=lambda: clock.now, run_build=pending.append
-    )
-    clock.now = KR_OPEN + timedelta(minutes=59, seconds=59)
-    assert service.fetch_map("KR").sectors[0].tiles[0].ticker == "005930"
+    clock.now += timedelta(minutes=59, seconds=59)
+    with pytest.raises(MarketDataUnavailable):
+        service.fetch_map("KR")
     assert not pending
     clock.now += timedelta(seconds=1)
-    assert service.fetch_map("KR").sectors[0].tiles[0].ticker == "005930"
-    service.fetch_map("KR")
+    with pytest.raises(MarketDataUnavailable):
+        service.fetch_map("KR")
     assert len(pending) == 1
     pending.pop()()
-
     assert store.get_market_universe("KR").source == "toss"
     assert service.fetch_map("KR").sectors[0].tiles[0].ticker == "000660"
     assert not pending
-    assert seen.quotes == [("005930.KS",)]
 
 
 def frame(closes):
@@ -332,8 +295,8 @@ def fake_sources(monkeypatch):
 
 
 @pytest.mark.parametrize("legacy_toss_universe", [False, True])
-def test_us_uses_yahoo_and_deduplicates_share_classes_with_toss_configured(
-    fake_sources, legacy_toss_universe
+def test_us_deduplicates_share_classes_and_batches_toss_live_and_yahoo_history(
+    monkeypatch, fake_sources, legacy_toss_universe
 ):
     rows = [(f"T{i}", f"Company {i}", "Technology", str(i)) for i in range(1, 18)]
     rows += [
@@ -351,12 +314,39 @@ def test_us_uses_yahoo_and_deduplicates_share_classes_with_toss_configured(
         store.upsert_market_universe(
             StoredMarketUniverse("US", OPEN, (unrelated,), "toss")
         )
-    # No Toss calls are supported by this fake.
-    toss = SimpleNamespace()
+    live_calls = []
+    history_calls = []
     clock = SimpleNamespace(now=OPEN)
+
+    def prices(symbols):
+        symbols = tuple(symbols)
+        live_calls.append(symbols)
+        return {symbol: TossPrice(120, "USD", clock.now) for symbol in symbols}
+
+    def download(symbols, **options):
+        history_calls.append(tuple(symbols))
+        assert options["auto_adjust"] is True
+        assert options["group_by"] == "ticker"
+        return pd.DataFrame(
+            {
+                (symbol, field): [95, 100, 110 if len(history_calls) == 1 else 115, 999]
+                for symbol in symbols
+                for field in ("Open", "High", "Low", "Close", "Volume")
+            },
+            index=pd.to_datetime(
+                ["2026-06-03", "2026-06-04", "2026-06-05", "2026-06-08"]
+            ),
+        )
+
+    toss = SimpleNamespace(prices=prices)
+    monkeypatch.setattr(market_map.yfinance, "download", download)
     pending = []
     service = MarketMapService(
-        store, toss=toss, now=lambda: clock.now, run_build=pending.append
+        store,
+        toss=toss,
+        now=lambda: clock.now,
+        run_build=pending.append,
+        previous_closes=MarketPreviousCloses(store, now=lambda: clock.now).load,
     )
     with pytest.raises(MarketDataUnavailable):
         service.fetch_map("US")
@@ -369,16 +359,30 @@ def test_us_uses_yahoo_and_deduplicates_share_classes_with_toss_configured(
     assert [tile.ticker for tile in technology.tiles] == expected
     assert technology.market_cap == 1797
     assert financials.tiles[0].ticker == "BRK.B"
-    assert financials.tiles[0].price == 110
-    assert financials.tiles[0].change_percent == pytest.approx(0.10)
+    assert financials.tiles[0].price == 120
+    assert financials.tiles[0].source == "toss"
+    assert financials.tiles[0].change_percent == pytest.approx(0.20)
     assert seen.wiki == 1
     assert "BRK-B" in seen.caps and "BRK.B" not in seen.caps
-    assert len(seen.quotes) == 1
-    assert set(seen.quotes[0]) == {*expected, "BRK-B"}
+    assert len(history_calls) == len(live_calls) == 1
+    assert set(history_calls[0]) == {*expected, "BRK-B"}
+    assert set(live_calls[0]) == {*expected, "BRK.B"}
     assert store.get_market_universe("US").built_at == OPEN
     assert store.get_market_universe("US").source == "yahoo"
-    clock.now += timedelta(hours=1)
+    clock.now += timedelta(minutes=4)
+    assert service.fetch_map("US") == result
+    clock.now += timedelta(minutes=1)
     service.fetch_map("US")
+    assert len(live_calls) == 2
+    assert len(history_calls) == 1
+    clock.now = OPEN + timedelta(hours=8)
+    service.fetch_map("US")
+    assert len(live_calls) == 2
+    clock.now = OPEN + timedelta(days=3)
+    monday = service.fetch_map("US")
+    assert len(live_calls) == 3
+    assert len(history_calls) == 2
+    assert monday.sectors[-1].tiles[0].change_percent == pytest.approx(120 / 115 - 1)
     assert pending == []
 
 

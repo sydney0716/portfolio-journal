@@ -76,6 +76,24 @@ def test_overlapping_cache_ranges_share_updated_candles(contract_store):
     )
     assert [c.close for c in shorter.candles] == [200]
 
+    lookup = {
+        "provider": "yfinance",
+        "provider_symbols": ("AAPL",),
+        "interval": "1d",
+        "adjusted": True,
+        "range_name": None,
+        "start_time": now - timedelta(days=2),
+    }
+    completed = contract_store.get_market_candles(**lookup, min_fetched_at=now)
+    assert completed is not None
+    assert [c.close for c in completed.candles] == [200]
+    assert (
+        contract_store.get_market_candles(
+            **lookup, min_fetched_at=now + timedelta(seconds=1)
+        )
+        is None
+    )
+
 
 def test_retry_after_later_write_is_same_effect(contract_store):
     first = {

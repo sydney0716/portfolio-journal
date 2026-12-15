@@ -5,10 +5,9 @@ import math
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
-from functools import lru_cache
+from datetime import UTC, datetime, timedelta
+from numbers import Real
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -18,6 +17,8 @@ from yfinance.exceptions import YFException
 from .config import Settings
 from .market_types import (
     HISTORY_RANGE_DAYS,
+    PreviousCloseLoader,
+    PreviousCloseQuery,
     ProviderCandle,
     ProviderHistoryQuery,
     ProviderHistoryResult,
@@ -32,7 +33,7 @@ from .models import (
     MarketIndicatorResponse,
     MarketQuoteResponse,
 )
-from .symbols import provider_symbols_for
+from .symbols import KoreanYahooSymbols, korean_listing_code, provider_symbols_for
 from .toss import TossClient, TossUnavailable
 
 _INDEX_METADATA = {
@@ -123,15 +124,18 @@ class YFinanceMarketDataProvider:
         history_loader: YFinanceHistoryLoader | None = None,
         upbit_history_loader: HistoryLoader | None = None,
         toss: TossClient | None = None,
+        korean_symbols: KoreanYahooSymbols | None = None,
+        previous_closes: PreviousCloseLoader | None = None,
     ) -> None:
         self._index_symbols = tuple(dict.fromkeys(index_symbols))
         self._quote_loader = quote_loader or _load_yfinance_quotes
         self._history_loader = history_loader or _load_yfinance_daily_candles
         self._upbit_history_loader = upbit_history_loader or _load_upbit_daily_candles
         self._toss = toss
-        self._toss_previous_close = lru_cache(maxsize=2048)(
-            self._load_toss_previous_close
+        self._korean_symbols = korean_symbols or (
+            KoreanYahooSymbols(toss) if toss else None
         )
+        self._previous_closes = previous_closes
 
     def fetch_snapshot(
         self,
@@ -142,7 +146,24 @@ class YFinanceMarketDataProvider:
             (_USD_KRW_SYMBOL,) if request.include_exchange_rates else ()
         ) + index_symbols
         preferred_assets = self._load_snapshot_asset_quotes(request.assets)
-        preferred_indicators = self._load_toss_indicators(indicator_symbols)
+        toss_symbols = {
+            symbol.upper()
+            for symbol in indicator_symbols
+            if self._toss is not None
+            and (
+                symbol.upper() in _TOSS_INDEX_SYMBOLS
+                or symbol.upper() == _USD_KRW_SYMBOL
+            )
+        }
+        toss_indicators = self._load_toss_indicators(
+            tuple(
+                dict.fromkeys(
+                    symbol.upper()
+                    for symbol in indicator_symbols
+                    if symbol.upper() in toss_symbols
+                )
+            )
+        )
         legacy = self._toss is None and all(
             asset.type != "crypto" for asset in request.assets
         )
@@ -150,6 +171,7 @@ class YFinanceMarketDataProvider:
             (
                 ()
                 if asset.type == "crypto"
+                or (self._toss is not None and _is_toss_asset(asset))
                 else provider_symbols_for(asset.ticker, asset.market)
             )
             for asset in request.assets
@@ -161,10 +183,7 @@ class YFinanceMarketDataProvider:
             for symbol in options
         }
         requested_symbols.update(
-            symbol
-            for symbol in indicator_symbols
-            if (quote := preferred_indicators.get(symbol.upper())) is None
-            or quote.previous_close is None
+            symbol for symbol in indicator_symbols if symbol.upper() not in toss_symbols
         )
 
         loaded = {}
@@ -211,9 +230,7 @@ class YFinanceMarketDataProvider:
         indicators: list[MarketIndicatorResponse] = []
         for index, symbol in enumerate(indicator_symbols):
             key = symbol.upper()
-            preferred = preferred_indicators.get(key)
-            yahoo = loaded.get(key)
-            quote = preferred or yahoo
+            quote = toss_indicators.get(key) if key in toss_symbols else loaded.get(key)
             if quote is None:
                 failed_symbols.append(symbol)
                 continue
@@ -223,17 +240,7 @@ class YFinanceMarketDataProvider:
                 identifier, label = _USD_KRW_ID, "USD/KRW"
             else:
                 identifier, label = _INDEX_METADATA.get(key, (key, key))
-            if (
-                preferred is not None
-                and preferred.previous_close is None
-                and yahoo is not None
-            ):
-                quote = replace(preferred, previous_close=yahoo.previous_close)
-            if (
-                self._toss is not None
-                and (is_exchange_rate or key in _TOSS_INDEX_SYMBOLS)
-                and _day_change(quote) is None
-            ):
+            if key in toss_symbols and _day_change(quote) is None:
                 if not is_exchange_rate:
                     failed_symbols.append(symbol)
                 continue
@@ -257,14 +264,19 @@ class YFinanceMarketDataProvider:
         sources = {quote.source for quote in quotes} | {
             item.source for item in indicators
         }
-        provider = (
-            "toss"
-            if "toss" in sources
-            or (_USD_KRW_SYMBOL in preferred_indicators and "USD" in exchange_rates)
-            else "upbit"
-            if sources == {"upbit"}
-            else "yfinance"
-        )
+        provider = "yfinance"
+        if (
+            "toss" in sources
+            or (_USD_KRW_SYMBOL in toss_indicators and "USD" in exchange_rates)
+            or (
+                not sources
+                and self._toss is not None
+                and (toss_symbols or any(map(_is_toss_asset, request.assets)))
+            )
+        ):
+            provider = "toss"
+        elif sources == {"upbit"}:
+            provider = "upbit"
         return MarketDataSnapshotResponse(
             provider=provider,
             quotes=quotes,
@@ -315,59 +327,47 @@ class YFinanceMarketDataProvider:
             return quotes
 
         fetched_at = datetime.now(UTC)
-        matched = {}
-        for key in dict.fromkeys(candidates.values()):
-            symbol, _, currency = key
-            price = prices.get(symbol)
-            if (
-                price is not None
-                and price.currency == currency
-                and _finite_number(price.last_price) is not None
-            ):
-                matched[key] = price
-
-        def load_stock(key: tuple[str, str, str]) -> tuple[str, ProviderQuote]:
+        matched = {
+            key: price
+            for key in dict.fromkeys(candidates.values())
+            if (price := prices.get(key[0])) is not None
+            and price.currency == key[2]
+            and _finite_number(price.last_price) is not None
+        }
+        korean = self._korean_symbols.resolve(
+            symbol for symbol, market, _ in matched if market == "KR"
+        )
+        queries = {}
+        for key, price in matched.items():
             symbol, market, currency = key
-            price = matched[key]
-            day = (
-                (price.timestamp or fetched_at)
-                .astimezone(_EXCHANGE_ZONES[market])
-                .date()
+            yahoo_symbol = (
+                korean.get(symbol) if market == "KR" else symbol.replace(".", "-")
             )
-            try:
-                previous_close = self._toss_previous_close(symbol, currency, day)
-            except TossUnavailable:
-                previous_close = None
-            return symbol, ProviderQuote(
-                price=price.last_price,
-                previous_close=previous_close,
-                currency=currency,
-                market_time=price.timestamp,
-                fetched_at=fetched_at,
-                source="toss",
-            )
-
-        if matched:
-            with ThreadPoolExecutor(max_workers=8) as executor:
-                stocks = dict(
-                    zip(matched, executor.map(load_stock, matched), strict=True)
+            if yahoo_symbol is not None:
+                day = (
+                    (price.timestamp or fetched_at)
+                    .astimezone(_EXCHANGE_ZONES[market])
+                    .date()
                 )
-            quotes.update(
-                (index, stocks[key])
-                for index, key in candidates.items()
-                if key in stocks
-            )
+                queries[key] = PreviousCloseQuery(yahoo_symbol, currency, True, day)
+        closes = (
+            self._previous_closes(queries.values()) if self._previous_closes else {}
+        )
+        for index, key in candidates.items():
+            price = matched.get(key)
+            if price is not None:
+                quotes[index] = (
+                    key[0],
+                    ProviderQuote(
+                        price=price.last_price,
+                        previous_close=closes.get(queries.get(key)),
+                        currency=price.currency,
+                        market_time=price.timestamp,
+                        fetched_at=fetched_at,
+                        source="toss",
+                    ),
+                )
         return quotes
-
-    def _load_toss_previous_close(self, symbol: str, currency: str, day: date) -> float:
-        assert self._toss is not None
-        for candle in self._toss.daily_candles(symbol, 2):
-            if candle.timestamp.date() < day and candle.currency == currency:
-                close = _finite_number(candle.close_price)
-                if close is not None:
-                    return close
-        # An absent close must remain retryable rather than entering the cache.
-        raise TossUnavailable("missing-close")
 
     def _load_toss_indicators(
         self, symbols: tuple[str, ...]
@@ -392,7 +392,7 @@ class YFinanceMarketDataProvider:
                 if price is not None and _finite_number(price.last_price) is not None:
                     quotes[symbol] = ProviderQuote(
                         price=price.last_price,
-                        previous_close=_finite_number(price.previous_close),
+                        previous_close=None,
                         currency="",
                         market_time=price.timestamp,
                         fetched_at=fetched_at,
@@ -412,6 +412,25 @@ class YFinanceMarketDataProvider:
                     fetched_at=datetime.now(UTC),
                     source="toss",
                 )
+        if self._previous_closes and quotes:
+            queries = {
+                symbol: PreviousCloseQuery(
+                    symbol,
+                    "KRW",
+                    False,
+                    (quote.market_time or quote.fetched_at)
+                    .astimezone(
+                        _EXCHANGE_ZONES["US" if symbol == _USD_KRW_SYMBOL else "KR"]
+                    )
+                    .date(),
+                )
+                for symbol, quote in quotes.items()
+            }
+            closes = self._previous_closes(queries.values())
+            return {
+                symbol: replace(quote, previous_close=closes.get(queries[symbol]))
+                for symbol, quote in quotes.items()
+            }
         return quotes
 
     def resolve_history_query(
@@ -422,7 +441,7 @@ class YFinanceMarketDataProvider:
         if asset.type in {"stock", "etf"}:
             return ProviderHistoryQuery(
                 provider="yfinance",
-                candidate_symbols=provider_symbols_for(asset.ticker, asset.market),
+                candidate_symbols=self._history_symbols(asset.ticker, asset.market),
                 interval=request.interval,
                 range_name=request.range,
                 currency=asset.currency.strip().upper(),
@@ -459,6 +478,19 @@ class YFinanceMarketDataProvider:
                 adjusted=False,
             )
         raise MarketDataUnavailable("Asset type is not supported for history.")
+
+    def _history_symbols(self, ticker: str, market: str) -> tuple[str, ...]:
+        if self._korean_symbols is not None:
+            normalized_market = market.strip().upper()
+            if normalized_market == "KR":
+                code = korean_listing_code(ticker)
+                symbol = self._korean_symbols.resolve((code,)).get(code)
+                if symbol is None:
+                    raise MarketDataUnavailable("Korean listing market is unavailable.")
+                return (symbol,)
+            if normalized_market == "US":
+                ticker = ticker.replace(".", "-")
+        return provider_symbols_for(ticker, market)
 
     def fetch_history(
         self,
@@ -538,27 +570,38 @@ class YFinanceMarketDataProvider:
 
 
 def create_market_data_provider(
-    settings: Settings, *, toss: TossClient | None = None
+    settings: Settings,
+    *,
+    toss: TossClient | None = None,
+    korean_symbols: KoreanYahooSymbols | None = None,
+    previous_closes: PreviousCloseLoader | None = None,
 ) -> MarketDataProvider:
     if settings.market_data_provider == "disabled":
         return DisabledMarketDataProvider()
     return YFinanceMarketDataProvider(
         index_symbols=settings.market_index_symbols,
         toss=toss,
+        korean_symbols=korean_symbols,
+        previous_closes=previous_closes,
+    )
+
+
+def _is_toss_asset(asset: MarketAssetRequest) -> bool:
+    return (
+        asset.type in {"stock", "etf"}
+        and asset.market.strip().upper() in _EXCHANGE_ZONES
     )
 
 
 def _toss_asset_key(asset: MarketAssetRequest) -> tuple[str, str, str] | None:
-    market = asset.market.strip().upper()
-    symbol = asset.ticker.strip().upper()
-    if (
-        asset.type not in {"stock", "etf"}
-        or market not in _EXCHANGE_ZONES
-        or not symbol
-    ):
+    if not _is_toss_asset(asset):
         return None
-    if market == "KR":
-        symbol = symbol.removesuffix(".KS").removesuffix(".KQ")
+    market = asset.market.strip().upper()
+    symbol = (
+        korean_listing_code(asset.ticker)
+        if market == "KR"
+        else asset.ticker.strip().upper()
+    )
     return (symbol, market, asset.currency.strip().upper()) if symbol else None
 
 
@@ -873,7 +916,7 @@ def _mapping_value(mapping: Any, *keys: str) -> Any:
 
 
 def _finite_number(value: Any, *, allow_zero: bool = False) -> float | None:
-    if not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, Real):
         return None
     normalized = float(value)
     if (

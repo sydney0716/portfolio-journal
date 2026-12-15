@@ -574,6 +574,9 @@ class MarketMapTile(BaseModel):
     price: float
     change_percent: float = Field(alias="changePercent")
     currency: str
+    source: Literal["toss"] | None = Field(
+        default=None, exclude_if=lambda source: source is None
+    )
 
 
 class MarketMapSector(BaseModel):

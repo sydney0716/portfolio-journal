@@ -7,7 +7,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from threading import Lock, Thread
 from zoneinfo import ZoneInfo
 
@@ -18,9 +18,11 @@ from yfinance.exceptions import YFRateLimitError
 
 from .kr_sector_groups import GROUP_BY_SECTOR, GROUP_ORDER, GROUP_OVERRIDES, OTHER_GROUP
 from .market_data import _YFINANCE_ERRORS, MarketDataUnavailable, _finite_number
+from .market_types import PreviousCloseLoader, PreviousCloseQuery
 from .models import MarketMapResponse, MarketMapSector, MarketMapTile
 from .store import MarketUniverseMember, MarketUniverseStore, StoredMarketUniverse
 from .symbol_search import _KOREAN_SUFFIXES, _text
+from .symbols import KoreanYahooSymbols, korean_listing_code
 from .toss import TossClient, TossUnavailable
 
 _CONSTITUENTS_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
@@ -63,7 +65,6 @@ class _MarketState:
     in_flight: Future[MarketMapResponse] | None = None
     rebuilding_universe: bool = False
     universe_retry_at: datetime | None = None
-    previous_closes: dict[str, tuple[date, float]] = field(default_factory=dict)
 
     def session_open(self, now: datetime) -> datetime | None:
         local = now.astimezone(self.zone)
@@ -80,11 +81,17 @@ class MarketMapService:
         store: MarketUniverseStore,
         *,
         toss: TossClient | None = None,
+        korean_symbols: KoreanYahooSymbols | None = None,
+        previous_closes: PreviousCloseLoader | None = None,
         now: Callable[[], datetime] | None = None,
         run_build: Callable[[Callable[[], None]], None] = _start_background_build,
     ) -> None:
         self._store = store
         self._toss = toss
+        self._korean_symbols = korean_symbols or (
+            KoreanYahooSymbols(toss) if toss else None
+        )
+        self._previous_closes = previous_closes
         self._now = now or (lambda: datetime.now(UTC))
         self._run_build = run_build
         self._markets = {
@@ -155,24 +162,24 @@ class MarketMapService:
                 and universe.source == "toss"
                 and (
                     state.code != "KR"
+                    or self._toss is None
                     or any(
                         member.sector not in GROUP_ORDER for member in universe.members
                     )
                 )
             ):
-                # Replace incompatible universes left by deployments of 11b.
+                universe = None
+            if (
+                universe is not None
+                and universe.source == "yahoo"
+                and state.code == "KR"
+                and self._toss is not None
+            ):
                 universe = None
             now = self._now()
             stale = universe is None or now - universe.built_at > _UNIVERSE_TTL
-            retry_toss = (
-                state.code == "KR"
-                and self._toss is not None
-                and universe is not None
-                and universe.source == "yahoo"
-                and now - universe.built_at >= _UNIVERSE_RETRY_DELAY
-            )
             start_build = (
-                (stale or retry_toss)
+                stale
                 and not state.rebuilding_universe
                 and (state.universe_retry_at is None or now >= state.universe_retry_at)
             )
@@ -209,27 +216,67 @@ class MarketMapService:
 
     def _build_universe(self, market: str) -> StoredMarketUniverse:
         if market == "KR" and self._toss is not None:
-            try:
-                members = _build_toss_kr_universe(self._toss)
-            except (TossUnavailable, MarketDataUnavailable):
-                pass
-            else:
-                return StoredMarketUniverse(market, self._now(), members, "toss")
+            members = _build_toss_kr_universe(self._toss)
+            return StoredMarketUniverse(market, self._now(), members, "toss")
         members = _build_kr_universe() if market == "KR" else _build_us_universe()
         return StoredMarketUniverse(market, self._now(), members)
 
     def _fetch_sectors(
         self, state: _MarketState, universe: StoredMarketUniverse, now: datetime
     ) -> list[MarketMapSector]:
-        if state.code == "KR" and self._toss is not None:
-            try:
-                quotes = _fetch_toss_quotes(self._toss, state, universe, now)
-            except TossUnavailable:
-                pass
-            else:
-                if quotes:
-                    return _map_sectors(universe, state.currency, quotes)
-        return _fetch_yahoo_sectors(universe, state.currency)
+        if self._toss is None:
+            return _fetch_yahoo_sectors(universe, state.currency)
+        symbols = {
+            member.ticker: korean_listing_code(member.ticker)
+            if state.code == "KR"
+            else member.ticker
+            for member in universe.members
+        }
+        try:
+            prices = self._toss.prices(symbols.values())
+        except TossUnavailable:
+            return []
+        valid = {
+            ticker: price
+            for ticker, symbol in symbols.items()
+            if (price := prices.get(symbol)) is not None
+            and price.currency == state.currency
+            and _finite_number(price.last_price) is not None
+        }
+        korean = (
+            self._korean_symbols.resolve(symbols[ticker] for ticker in valid)
+            if state.code == "KR" and self._korean_symbols is not None
+            else {}
+        )
+        queries = {}
+        for ticker, price in valid.items():
+            yahoo_symbol = (
+                korean.get(symbols[ticker])
+                if state.code == "KR"
+                else _yahoo_symbol(ticker)
+            )
+            if yahoo_symbol is not None:
+                queries[ticker] = PreviousCloseQuery(
+                    yahoo_symbol,
+                    state.currency,
+                    True,
+                    (price.timestamp or now).astimezone(state.zone).date(),
+                )
+        closes = (
+            self._previous_closes(queries.values())
+            if queries and self._previous_closes
+            else {}
+        )
+        return _map_sectors(
+            universe,
+            state.currency,
+            {
+                ticker: (valid[ticker].last_price, closes[query])
+                for ticker, query in queries.items()
+                if query in closes
+            },
+            source="toss",
+        )
 
 
 def _build_toss_kr_universe(toss: TossClient) -> tuple[MarketUniverseMember, ...]:
@@ -270,47 +317,6 @@ def _build_toss_kr_universe(toss: TossClient) -> tuple[MarketUniverseMember, ...
         for _, member in assignments.values()
     )
     return tuple(sorted(members, key=lambda member: GROUP_ORDER[member.sector]))
-
-
-def _fetch_toss_quotes(
-    toss: TossClient, state: _MarketState, universe: StoredMarketUniverse, now: datetime
-) -> dict[str, tuple[float, float]]:
-    symbols = {
-        member.ticker: member.ticker.split(".")[0] for member in universe.members
-    }
-    prices = toss.prices(symbols.values())
-    trade_days = {
-        symbol: (quote.timestamp or now).astimezone(state.zone).date()
-        for symbol in symbols.values()
-        if (quote := prices.get(symbol)) is not None
-        and quote.currency == state.currency
-        and _finite_number(quote.last_price) is not None
-    }
-    closes = {
-        symbol: cached
-        for symbol, cached in state.previous_closes.items()
-        if trade_days.get(symbol) == cached[0]
-    }
-
-    def previous_close(symbol: str) -> tuple[str, float | None]:
-        day = trade_days[symbol]
-        for candle in toss.daily_candles(symbol, 2):
-            if candle.timestamp.date() < day and candle.currency == state.currency:
-                close = _finite_number(candle.close_price)
-                if close is not None:
-                    return symbol, close
-        return symbol, None
-
-    missing_closes = (symbol for symbol in trade_days if symbol not in closes)
-    for symbol, close in _load_in_parallel(previous_close, missing_closes):
-        if close is not None:
-            closes[symbol] = (trade_days[symbol], close)
-    state.previous_closes = closes
-    return {
-        ticker: (prices[symbol].last_price, closes[symbol][1])
-        for ticker, symbol in symbols.items()
-        if symbol in closes
-    }
 
 
 def _yahoo_symbol(ticker: str) -> str:
@@ -442,30 +448,18 @@ def _top_members_by_sector(
     return tuple(member for tiles in sectors.values() for member in tiles)
 
 
-def _yahoo_quote_symbols(ticker: str, market: str) -> tuple[str, ...]:
-    if market != "KR":
-        return (_yahoo_symbol(ticker),)
-    if "." in ticker:
-        return (ticker,)
-    # The Toss sector feed doesn't identify the exchange for Korean stocks.
-    return tuple(ticker + suffix for suffix in _KOREAN_SUFFIXES.values())
-
-
 def _fetch_yahoo_sectors(
     universe: StoredMarketUniverse, currency: str
 ) -> list[MarketMapSector]:
-    symbol_options = {
-        member.ticker: _yahoo_quote_symbols(member.ticker, universe.market)
+    symbols = {
+        member.ticker: member.ticker
+        if universe.market == "KR"
+        else _yahoo_symbol(member.ticker)
         for member in universe.members
     }
-    symbols = list(
-        dict.fromkeys(
-            symbol for options in symbol_options.values() for symbol in options
-        )
-    )
     try:
         frame = yfinance.download(
-            symbols,
+            list(symbols.values()),
             period="5d",
             interval="1d",
             auto_adjust=False,
@@ -485,13 +479,11 @@ def _fetch_yahoo_sectors(
 
     previous, latest = sessions
     quotes = {}
-    for ticker, options in symbol_options.items():
-        for symbol in options:
-            price = _finite_number(latest.get(symbol))
-            previous_close = _finite_number(previous.get(symbol))
-            if price is not None and previous_close is not None:
-                quotes[ticker] = price, previous_close
-                break
+    for ticker, symbol in symbols.items():
+        price = _finite_number(latest.get(symbol))
+        previous_close = _finite_number(previous.get(symbol))
+        if price is not None and previous_close is not None:
+            quotes[ticker] = price, previous_close
     return _map_sectors(universe, currency, quotes)
 
 
@@ -499,6 +491,8 @@ def _map_sectors(
     universe: StoredMarketUniverse,
     currency: str,
     quotes: dict[str, tuple[float, float]],
+    *,
+    source: str | None = None,
 ) -> list[MarketMapSector]:
     tiles_by_sector: dict[str, list[MarketMapTile]] = defaultdict(list)
     for member in universe.members:
@@ -517,6 +511,7 @@ def _map_sectors(
                     price=price,
                     change_percent=change,
                     currency=currency,
+                    source=source,
                 )
             )
     sectors = [

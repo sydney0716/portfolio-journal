@@ -84,8 +84,9 @@ class MarketCandleStore(Protocol):
         provider_symbols: tuple[str, ...],
         interval: str,
         adjusted: bool,
-        range_name: str,
+        range_name: str | None,
         start_time: datetime,
+        min_fetched_at: datetime | None = None,
     ) -> StoredMarketCandleBatch | None: ...
 
     def upsert_market_candles(
@@ -336,22 +337,32 @@ class PostgresPortfolioStore:
         provider_symbols: tuple[str, ...],
         interval: str,
         adjusted: bool,
-        range_name: str,
+        range_name: str | None,
         start_time: datetime,
+        min_fetched_at: datetime | None = None,
     ) -> StoredMarketCandleBatch | None:
         with self._pool.connection() as connection:
             for provider_symbol in provider_symbols:
                 status = connection.execute(
                     """
-                    SELECT currency, fetched_at
+                    SELECT range_name, currency, fetched_at
                     FROM market_candle_fetches
                     WHERE provider = %s
                       AND provider_symbol = %s
                       AND interval = %s
                       AND adjusted = %s
-                      AND range_name = %s
+                      AND (%s::text IS NULL OR range_name = %s)
+                    ORDER BY fetched_at DESC, range_name
+                    LIMIT 1
                     """,
-                    (provider, provider_symbol, interval, adjusted, range_name),
+                    (
+                        provider,
+                        provider_symbol,
+                        interval,
+                        adjusted,
+                        range_name,
+                        range_name,
+                    ),
                 ).fetchone()
                 if status is None:
                     continue
@@ -364,9 +375,18 @@ class PostgresPortfolioStore:
                       AND interval = %s
                       AND adjusted = %s
                       AND time >= %s
+                      AND (%s::timestamptz IS NULL OR fetched_at >= %s)
                     ORDER BY time
                     """,
-                    (provider, provider_symbol, interval, adjusted, start_time),
+                    (
+                        provider,
+                        provider_symbol,
+                        interval,
+                        adjusted,
+                        start_time,
+                        min_fetched_at,
+                        min_fetched_at,
+                    ),
                 ).fetchall()
                 candles = [
                     StoredMarketCandle(
@@ -385,9 +405,9 @@ class PostgresPortfolioStore:
                         provider_symbol=provider_symbol,
                         interval=interval,
                         adjusted=adjusted,
-                        range_name=range_name,
-                        currency=status[0],
-                        fetched_at=status[1],
+                        range_name=status[0],
+                        currency=status[1],
+                        fetched_at=status[2],
                         candles=candles,
                     )
         return None

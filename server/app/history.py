@@ -1,11 +1,26 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from threading import Lock
+from zoneinfo import ZoneInfo
 
-from .market_data import MarketDataProvider, MarketDataUnavailable
-from .market_types import HISTORY_RANGE_DAYS, ProviderCandle, _ensure_utc
+import yfinance
+
+from .market_data import (
+    _YFINANCE_ERRORS,
+    MarketDataProvider,
+    MarketDataUnavailable,
+    _finite_number,
+    _provider_candle_from_yfinance_row,
+)
+from .market_types import (
+    HISTORY_RANGE_DAYS,
+    PreviousCloseQuery,
+    ProviderCandle,
+    _ensure_utc,
+)
 from .models import (
     DailyMarketCandleResponse,
     MarketDataHistoryRequest,
@@ -15,6 +30,133 @@ from .models import (
 from .store import MarketCandleStore, StoredMarketCandleBatch
 
 _HISTORY_CACHE_TTL = timedelta(hours=12)
+_PREVIOUS_CLOSE_RANGE = "previous-close"
+_CLOSE_LOOKBACK = timedelta(days=14)
+
+
+class MarketPreviousCloses:
+    def __init__(
+        self, store: MarketCandleStore, *, now: Callable[[], datetime] | None = None
+    ) -> None:
+        self._store = store
+        self._now = now or (lambda: datetime.now(UTC))
+        self._lock = Lock()
+        self._recent: dict[tuple[str, str, bool], tuple[date, float]] = {}
+
+    def load(
+        self, queries: Iterable[PreviousCloseQuery]
+    ) -> dict[PreviousCloseQuery, float]:
+        closes = {}
+        missing: dict[bool, list[PreviousCloseQuery]] = {}
+        with self._lock:
+            for query in dict.fromkeys(queries):
+                key = (query.symbol, query.currency, query.adjusted)
+                known = self._recent.get(key)
+                if known is not None and known[0] == query.session_date:
+                    closes[query] = known[1]
+                    continue
+                prior_day = _previous_weekday(query.session_date)
+                batch = self._store.get_market_candles(
+                    provider="yfinance",
+                    provider_symbols=(query.symbol,),
+                    interval="1d",
+                    adjusted=query.adjusted,
+                    range_name=None,
+                    start_time=datetime.combine(prior_day, time.min, UTC),
+                    min_fetched_at=_session_close(query.symbol, prior_day),
+                )
+                candle = (
+                    _prior_candle(batch.candles, query.session_date) if batch else None
+                )
+                if candle is not None:
+                    closes[query] = candle.close
+                else:
+                    missing.setdefault(query.adjusted, []).append(query)
+
+            for adjusted, requests in missing.items():
+                symbols = tuple(dict.fromkeys(query.symbol for query in requests))
+                try:
+                    batches = _download_daily_candles(symbols, adjusted)
+                except _YFINANCE_ERRORS:
+                    continue
+                fetched_at = _ensure_utc(self._now())
+                for query in requests:
+                    candle = _prior_candle(
+                        batches.get(query.symbol, ()), query.session_date
+                    )
+                    if candle is None:
+                        continue
+                    self._store.upsert_market_candles(
+                        provider="yfinance",
+                        provider_symbol=query.symbol,
+                        interval="1d",
+                        adjusted=adjusted,
+                        range_name=_PREVIOUS_CLOSE_RANGE,
+                        currency=query.currency,
+                        candles=[candle],
+                        fetched_at=fetched_at,
+                    )
+                    closes[query] = candle.close
+            for query, close in closes.items():
+                key = (query.symbol, query.currency, query.adjusted)
+                self._recent[key] = (query.session_date, close)
+        return closes
+
+
+def _prior_candle(
+    candles: Iterable[ProviderCandle], session_date: date
+) -> ProviderCandle | None:
+    return max(
+        (
+            candle
+            for candle in candles
+            if session_date - _CLOSE_LOOKBACK <= candle.time.date() < session_date
+            and _finite_number(candle.close) is not None
+        ),
+        key=lambda candle: candle.time,
+        default=None,
+    )
+
+
+def _previous_weekday(day: date) -> date:
+    candidate = day - timedelta(days=1)
+    while candidate.weekday() >= 5:
+        candidate -= timedelta(days=1)
+    return candidate
+
+
+def _session_close(symbol: str, day: date) -> datetime:
+    if symbol.endswith((".KS", ".KQ")) or symbol in {"^KS11", "^KQ11"}:
+        return datetime.combine(day, time(15, 30), ZoneInfo("Asia/Seoul"))
+    hour = 17 if symbol == "KRW=X" else 16
+    return datetime.combine(day, time(hour), ZoneInfo("America/New_York"))
+
+
+def _download_daily_candles(
+    symbols: tuple[str, ...], adjusted: bool
+) -> Mapping[str, list[ProviderCandle]]:
+    frame = yfinance.download(
+        list(symbols),
+        period="1mo",
+        interval="1d",
+        auto_adjust=adjusted,
+        prepost=False,
+        progress=False,
+        threads=8,
+        multi_level_index=True,
+        group_by="ticker",
+    )
+    result = {}
+    for symbol in symbols:
+        series = frame.get(symbol)
+        if series is not None:
+            result[symbol] = [
+                candle
+                for index, row in series.iterrows()
+                if (candle := _provider_candle_from_yfinance_row(index, row))
+                is not None
+            ]
+    return result
 
 
 class MarketHistoryService:

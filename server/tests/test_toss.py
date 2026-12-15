@@ -133,6 +133,26 @@ def test_reuses_token_until_five_minutes_before_expiry(clock):
     ]
 
 
+def test_stock_listing_markets_use_stock_endpoint_and_chunks(clock):
+    symbols = ["247540", *(f"{i:06d}" for i in range(1, 200)), "005930"]
+    session = FakeSession(
+        token_response(),
+        result([{"symbol": "247540", "market": "KOSDAQ"}, {"symbol": "000001"}, None]),
+        result([{"symbol": "005930", "market": "KOSPI"}]),
+    )
+    client = TossClient("client", SECRET, session=session)
+    assert client.stocks(symbols) == {"247540": "KOSDAQ", "005930": "KOSPI"}
+    assert [(method, path) for method, path, _ in session.calls[1:]] == [
+        ("GET", "/api/v1/stocks"),
+        ("GET", "/api/v1/stocks"),
+    ]
+    assert [call[2]["params"]["symbols"].split(",") for call in session.calls[1:]] == [
+        symbols[:200],
+        symbols[200:],
+    ]
+    assert clock.delays == [0.25]
+
+
 def test_one_issuance_across_threads_and_instances():
     workers = 8
     start = Barrier(workers)

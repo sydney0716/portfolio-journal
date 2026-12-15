@@ -26,7 +26,7 @@ from app.models import (
     MarketQuoteResponse,
 )
 from app.store import MarketUniverseMember, StoredMarketCandle, StoredMarketUniverse
-from app.toss import TossCandle, TossPrice, TossSector, TossSectorStock
+from app.toss import TossPrice, TossSector, TossSectorStock
 
 TOKEN = "test-token-that-is-at-least-thirty-two-characters"
 AUTHORIZATION = {"Authorization": f"Bearer {TOKEN}"}
@@ -212,9 +212,6 @@ def test_snapshot_api_wires_toss_and_preserves_legacy_quote_json(
             prices=lambda symbols: (
                 {"AAPL": TossPrice(120, "USD", NOW)} if symbols == ["AAPL"] else {}
             ),
-            daily_candles=lambda *_: [
-                TossCandle(NOW - timedelta(days=2), 100, 100, 100, 100, 10, "USD")
-            ],
         )
 
     monkeypatch.setattr(main, "TossClient", create_toss)
@@ -234,9 +231,10 @@ def test_snapshot_api_wires_toss_and_preserves_legacy_quote_json(
         "includeIndices": False,
         "includeExchangeRates": False,
     }
-    with TestClient(
-        create_app(settings=settings, store=InMemoryPortfolioStore())
-    ) as api:
+    store = InMemoryPortfolioStore()
+    if configured:
+        seed_previous_close(store, "AAPL", "USD", NOW - timedelta(days=2), 100)
+    with TestClient(create_app(settings=settings, store=store)) as api:
         response = api.post(
             "/v1/market-data/snapshot", headers=AUTHORIZATION, json=request
         )
@@ -264,6 +262,7 @@ def test_market_map_api_uses_configured_toss_client(monkeypatch, pending_market_
     store = InMemoryPortfolioStore()
     calls = []
     timestamp = NOW - timedelta(hours=1)
+    seed_previous_close(store, "005930.KS", "KRW", NOW - timedelta(days=1), 100)
 
     def create_toss(client_id, client_secret):
         assert (client_id, client_secret) == ("fake-id", "fake-secret")
@@ -276,17 +275,11 @@ def test_market_map_api_uses_configured_toss_client(monkeypatch, pending_market_
             assert tuple(symbols) == ("005930",)
             return {"005930": TossPrice(110, "KRW", timestamp)}
 
-        def previous_candles(symbol, count):
-            assert (symbol, count) == ("005930", 2)
-            return [
-                TossCandle(timestamp - timedelta(days=1), 100, 100, 100, 100, 50, "KRW")
-            ]
-
         return SimpleNamespace(
             sectors=lambda: [TossSector("1", "가전제품", 0, None)],
             sector_stocks=sector_stocks,
             prices=prices,
-            daily_candles=previous_candles,
+            stocks=lambda _: {"005930": "KOSPI"},
         )
 
     monkeypatch.setattr(main, "TossClient", create_toss)
@@ -319,9 +312,100 @@ def test_market_map_api_uses_configured_toss_client(monkeypatch, pending_market_
         "price": 110,
         "changePercent": pytest.approx(0.1),
         "currency": "KRW",
+        "source": "toss",
     }
     assert calls == [("1", "KR")]
     assert store.get_market_universe("KR").source == "toss"
+
+
+def seed_previous_close(store, symbol, currency, day, close):
+    store.upsert_market_candles(
+        provider="yfinance",
+        provider_symbol=symbol,
+        interval="1d",
+        adjusted=True,
+        range_name="3M",
+        currency=currency,
+        fetched_at=NOW,
+        candles=[StoredMarketCandle(day, close, close, close, close, 100)],
+    )
+
+
+def test_configured_kr_history_and_snapshot_share_exact_listing_and_cache(monkeypatch):
+    store = InMemoryPortfolioStore()
+    close_date = NOW - timedelta(days=2)
+    seed_previous_close(store, "247540.KS", "KRW", close_date, 194_000)
+    calls = []
+
+    def stocks(symbols):
+        calls.append(tuple(symbols))
+        return {"247540": "KOSDAQ"}
+
+    def history(symbol, range_name, interval, adjusted):
+        assert (symbol, range_name, interval, adjusted) == (
+            "247540.KQ",
+            "3M",
+            "1d",
+            True,
+        )
+        return [ProviderCandle(close_date, 100, 100, 100, 100, 100)]
+
+    def no_download(*args, **kwargs):
+        pytest.fail("The previous close is already in the chart cache")
+
+    monkeypatch.setattr(
+        main,
+        "TossClient",
+        lambda *_: SimpleNamespace(
+            stocks=stocks,
+            prices=lambda _: {
+                "247540": TossPrice(125, "KRW", NOW - timedelta(hours=12))
+            },
+        ),
+    )
+    monkeypatch.setattr(market_data, "_load_yfinance_daily_candles", history)
+    monkeypatch.setattr(market_data.yfinance, "download", no_download)
+    settings = Settings(
+        "postgresql://unused",
+        TOKEN,
+        "test-server",
+        "primary",
+        toss_client_id="fake-id",
+        toss_client_secret="fake-secret",
+    )
+    with TestClient(
+        create_app(settings=settings, store=store, market_history_now=lambda: NOW)
+    ) as api:
+        chart = api.post(
+            "/v1/market-data/history",
+            headers=AUTHORIZATION,
+            json=history_request(
+                ticker="247540.KS", market="KR", currency="KRW", range_name="3M"
+            ),
+        )
+        snapshot = api.post(
+            "/v1/market-data/snapshot",
+            headers=AUTHORIZATION,
+            json={
+                "includeIndices": False,
+                "includeExchangeRates": False,
+                "assets": [
+                    {
+                        "ticker": "247540",
+                        "type": "stock",
+                        "market": "KR",
+                        "currency": "KRW",
+                    },
+                ],
+            },
+        )
+    assert chart.status_code == snapshot.status_code == 200
+    assert chart.json()["providerSymbol"] == "247540.KQ"
+    quote = snapshot.json()["quotes"][0]
+    assert quote["price"] == 125
+    assert quote["dayChangePercent"] == pytest.approx(0.25)
+    assert quote["source"] == "toss"
+    assert calls == [("247540",)]
 
 
 def test_market_map_api_returns_503_when_universe_unavailable_or_disabled(

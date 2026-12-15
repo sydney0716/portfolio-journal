@@ -43,7 +43,6 @@ class TossPrice(NamedTuple):
 class TossIndicatorPrice(NamedTuple):
     last_price: float
     timestamp: datetime | None
-    previous_close: float | None = None
 
 
 @dataclass(frozen=True)
@@ -150,9 +149,16 @@ class TossClient:
                 prices[symbol] = TossIndicatorPrice(
                     price,
                     _timestamp(row.get("timestamp")),
-                    _number(row.get("previousClose")),
                 )
         return prices
+
+    def stocks(self, symbols: Iterable[str]) -> dict[str, str]:
+        return {
+            symbol: market
+            for row in self._price_rows("/api/v1/stocks", "STOCK", symbols)
+            if (symbol := _text(row.get("symbol")))
+            and (market := _text(row.get("market")))
+        }
 
     def _price_rows(
         self, path: str, group: str, symbols: Iterable[str]
