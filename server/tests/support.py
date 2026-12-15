@@ -9,6 +9,7 @@ from app.store import (
     RevisionConflict,
     StoredMarketCandle,
     StoredMarketCandleBatch,
+    StoredMarketUniverse,
     StoredPortfolio,
     _current_ledger,
     _request_hash,
@@ -27,6 +28,7 @@ class InMemoryPortfolioStore:
             tuple[str, str, str, bool], dict[datetime, StoredMarketCandle]
         ] = {}
         self._lock = threading.Lock()
+        self._universes: dict[str, StoredMarketUniverse] = {}
 
     def open(self) -> None:
         return None
@@ -39,6 +41,14 @@ class InMemoryPortfolioStore:
 
     def get(self, owner_id: str) -> StoredPortfolio | None:
         return self._items.get(owner_id)
+
+    def get_market_universe(self, market: str) -> StoredMarketUniverse | None:
+        with self._lock:
+            return self._universes.get(market)
+
+    def upsert_market_universe(self, universe: StoredMarketUniverse) -> None:
+        with self._lock:
+            self._universes[universe.market] = universe
 
     def replace(
         self,

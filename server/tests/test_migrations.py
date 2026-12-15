@@ -46,10 +46,11 @@ def test_upgrade_001_preserves_ledger_and_resets_only_yfinance_cache(isolated_da
         assert connection.execute(
             "SELECT revision,ledger FROM portfolio_state"
         ).fetchone() == (7, {})
-        assert (
-            connection.execute("SELECT count(*) FROM schema_migrations").fetchone()[0]
-            == 3
-        )
+        assert connection.execute(
+            "SELECT 1 FROM schema_migrations WHERE name = %s",
+            ("004_create_market_universe.sql",),
+        ).fetchone() == (1,)
+        assert connection.execute("SELECT * FROM market_universe").fetchall() == []
 
 
 def test_failed_batch_rolls_back_sql_and_migration_tracking(

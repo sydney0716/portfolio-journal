@@ -18,11 +18,14 @@ from .market_data import (
     MarketDataUnavailable,
     create_market_data_provider,
 )
+from .market_map import MarketMapService
 from .models import (
     MarketDataHistoryRequest,
     MarketDataHistoryResponse,
     MarketDataSnapshotRequest,
     MarketDataSnapshotResponse,
+    MarketMapRequest,
+    MarketMapResponse,
     PortfolioStateResponse,
     PortfolioWriteRequest,
     SymbolSearchRequest,
@@ -46,6 +49,7 @@ def create_app(
     store: ApplicationStore | None = None,
     market_data_provider: MarketDataProvider | None = None,
     market_history_now: Callable[[], datetime] | None = None,
+    market_map_now: Callable[[], datetime] | None = None,
 ) -> FastAPI:
     if settings is None:
         resolved_settings = Settings.from_environment()
@@ -61,6 +65,7 @@ def create_app(
         store=resolved_store,
         now=market_history_now,
     )
+    market_map_service = MarketMapService(resolved_store, now=market_map_now)
     bearer = HTTPBearer(auto_error=False)
 
     @asynccontextmanager
@@ -192,6 +197,23 @@ def create_app(
     ) -> MarketDataHistoryResponse:
         try:
             return resolved_market_history_service.fetch_history(request)
+        except MarketDataUnavailable as error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(error),
+            ) from error
+
+    @app.post(
+        "/v1/market-data/map",
+        response_model=MarketMapResponse,
+        response_model_by_alias=True,
+        dependencies=[Depends(authorize)],
+    )
+    def get_market_map(request: MarketMapRequest) -> MarketMapResponse:
+        try:
+            if resolved_settings.market_data_provider == "disabled":
+                raise MarketDataUnavailable("Server market data is disabled.")
+            return market_map_service.fetch_map(request.market)
         except MarketDataUnavailable as error:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

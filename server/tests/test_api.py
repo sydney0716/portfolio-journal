@@ -1,10 +1,11 @@
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pandas as pd
 from fastapi.testclient import TestClient
 from support import InMemoryPortfolioStore
 
-from app import symbol_search
+from app import market_map, symbol_search
 from app.config import Settings
 from app.main import create_app
 from app.market_data import (
@@ -21,7 +22,7 @@ from app.models import (
     MarketDataSnapshotResponse,
     MarketQuoteResponse,
 )
-from app.store import StoredMarketCandle
+from app.store import MarketUniverseMember, StoredMarketCandle, StoredMarketUniverse
 
 TOKEN = "test-token-that-is-at-least-thirty-two-characters"
 AUTHORIZATION = {"Authorization": f"Bearer {TOKEN}"}
@@ -69,6 +70,78 @@ def test_symbol_search_returns_503_on_provider_failure(monkeypatch):
         json={"query": "VOO"},
     )
     assert response.status_code == 503
+
+
+def test_market_map_api_requires_token_and_serializes_contract(monkeypatch):
+    store = InMemoryPortfolioStore()
+    store.upsert_market_universe(
+        StoredMarketUniverse(
+            "US",
+            NOW,
+            (MarketUniverseMember("BRK.B", "Berkshire Hathaway", "Financials", 600),),
+        )
+    )
+    calls = []
+
+    def download(symbols, **_):
+        calls.append(symbols)
+        return pd.DataFrame({("Close", "BRK-B"): [200, 220]})
+
+    monkeypatch.setattr(market_map.yfinance, "download", download)
+    api = client(store=store)
+    endpoint = "/v1/market-data/map"
+    assert api.post(endpoint, json={"market": "US"}).status_code == 401
+    assert api.post(endpoint, headers=AUTHORIZATION, json={}).status_code == 422
+    for market in ("KR", "other", ""):
+        unavailable = api.post(endpoint, headers=AUTHORIZATION, json={"market": market})
+        assert unavailable.status_code == 503
+        assert unavailable.json() == {"detail": "Market map data is unavailable."}
+    assert calls == []
+
+    response = api.post(endpoint, headers=AUTHORIZATION, json={"market": "US"})
+    assert response.status_code == 200
+    assert response.json() == {
+        "market": "US",
+        "asOf": "2026-08-08T00:00:00Z",
+        "isOpen": False,
+        "sectors": [
+            {
+                "name": "Financials",
+                "marketCap": 600,
+                "tiles": [
+                    {
+                        "ticker": "BRK.B",
+                        "name": "Berkshire Hathaway",
+                        "marketCap": 600,
+                        "price": 220,
+                        "changePercent": 220 / 200 - 1,
+                        "currency": "USD",
+                    }
+                ],
+            }
+        ],
+    }
+    assert calls == [["BRK-B"]]
+
+
+def test_market_map_api_returns_503_when_universe_unavailable_or_disabled(monkeypatch):
+    calls = []
+
+    def unavailable(*_, **__):
+        calls.append(True)
+        raise OSError("Wikipedia unavailable")
+
+    monkeypatch.setattr(market_map.requests, "get", unavailable)
+    endpoint = "/v1/market-data/map"
+    response = client().post(endpoint, headers=AUTHORIZATION, json={"market": "US"})
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Market map data is unavailable."}
+
+    disabled = client(market_data_setting="disabled")
+    response = disabled.post(endpoint, headers=AUTHORIZATION, json={"market": "US"})
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Server market data is disabled."}
+    assert calls == [True]
 
 
 def ledger(
@@ -143,12 +216,14 @@ def client(
     *,
     store: InMemoryPortfolioStore | None = None,
     market_history_now: datetime = NOW,
+    market_data_setting: str = "yfinance",
 ) -> TestClient:
     settings = Settings(
         database_url="postgresql://unused",
         api_token=TOKEN,
         server_id="test-server",
         portfolio_id="primary",
+        market_data_provider=market_data_setting,
     )
     resolved_store = store or InMemoryPortfolioStore()
     return TestClient(
@@ -157,6 +232,7 @@ def client(
             store=resolved_store,
             market_data_provider=market_data_provider,
             market_history_now=lambda: market_history_now,
+            market_map_now=lambda: NOW,
         )
     )
 

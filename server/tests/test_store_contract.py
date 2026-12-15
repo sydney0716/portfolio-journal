@@ -5,7 +5,12 @@ from support import InMemoryPortfolioStore
 from test_migrations import isolated_database  # noqa: F401
 
 from app.migrate import apply_migrations
-from app.store import PostgresPortfolioStore, StoredMarketCandle
+from app.store import (
+    MarketUniverseMember,
+    PostgresPortfolioStore,
+    StoredMarketCandle,
+    StoredMarketUniverse,
+)
 
 
 @pytest.fixture(params=["memory", "postgres"])
@@ -89,3 +94,19 @@ def test_retry_after_later_write_is_same_effect(contract_store):
     retry = contract_store.replace(**first)
     assert retry.revision == 2
     assert retry.ledger == {"value": 2}
+
+
+def test_market_universe_round_trip_and_replacement(contract_store):
+    built = datetime(2026, 8, 8, 16, 15, tzinfo=UTC)
+    brk = MarketUniverseMember("BRK.B", "Berkshire Hathaway", "Financials", 8.9e11)
+    aapl = MarketUniverseMember("AAPL", "Apple", "Information Technology", 3.4e12)
+
+    assert contract_store.get_market_universe("US") is None
+    first = StoredMarketUniverse("US", built, (brk, aapl))
+    contract_store.upsert_market_universe(first)
+    assert contract_store.get_market_universe("US") == first
+    assert contract_store.get_market_universe("KR") is None
+
+    second = StoredMarketUniverse("US", built + timedelta(days=8), (aapl,))
+    contract_store.upsert_market_universe(second)
+    assert contract_store.get_market_universe("US") == second

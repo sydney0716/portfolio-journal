@@ -554,3 +554,37 @@ class MarketDataHistoryResponse(BaseModel):
     freshness: MarketHistoryFreshnessResponse
     candles: list[DailyMarketCandleResponse]
     failed_symbols: list[str] = Field(alias="failedSymbols")
+
+
+class MarketMapRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    market: str
+
+
+class MarketMapTile(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    ticker: str
+    name: str
+    market_cap: float = Field(alias="marketCap")
+    price: float
+    change_percent: float = Field(alias="changePercent")
+    currency: str
+
+
+class MarketMapSector(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    name: str
+    market_cap: float = Field(alias="marketCap")
+    tiles: list[MarketMapTile]
+
+
+class MarketMapResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    market: str
+    as_of: datetime = Field(alias="asOf")
+    is_open: bool = Field(alias="isOpen")
+    sectors: list[MarketMapSector]

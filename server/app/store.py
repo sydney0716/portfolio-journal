@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -29,6 +29,21 @@ class StoredMarketCandleBatch:
     currency: str
     fetched_at: datetime
     candles: list[StoredMarketCandle]
+
+
+@dataclass(frozen=True)
+class MarketUniverseMember:
+    ticker: str
+    name: str
+    sector: str
+    market_cap: float
+
+
+@dataclass(frozen=True)
+class StoredMarketUniverse:
+    market: str
+    built_at: datetime
+    members: tuple[MarketUniverseMember, ...]
 
 
 class RevisionConflict(Exception):
@@ -86,7 +101,15 @@ class MarketCandleStore(Protocol):
     ) -> StoredMarketCandleBatch: ...
 
 
-class ApplicationStore(PortfolioStore, MarketCandleStore, Protocol):
+class MarketUniverseStore(Protocol):
+    def get_market_universe(self, market: str) -> StoredMarketUniverse | None: ...
+
+    def upsert_market_universe(self, universe: StoredMarketUniverse) -> None: ...
+
+
+class ApplicationStore(
+    PortfolioStore, MarketCandleStore, MarketUniverseStore, Protocol
+):
     """Storage required by the application composition."""
 
 
@@ -142,11 +165,43 @@ class PostgresPortfolioStore:
                     to_regclass('public.portfolio_state'),
                     to_regclass('public.portfolio_requests'),
                     to_regclass('public.market_candles'),
-                    to_regclass('public.market_candle_fetches')
+                    to_regclass('public.market_candle_fetches'),
+                    to_regclass('public.market_universe')
                 """
             ).fetchone()
         if relations is None or any(item is None for item in relations):
             raise RuntimeError("Portfolio database migrations are missing.")
+
+    def get_market_universe(self, market: str) -> StoredMarketUniverse | None:
+        with self._pool.connection() as connection:
+            row = connection.execute(
+                "SELECT built_at, members FROM market_universe WHERE market = %s",
+                (market,),
+            ).fetchone()
+        if row is None:
+            return None
+        built_at, members = row
+        return StoredMarketUniverse(
+            market,
+            built_at,
+            tuple(MarketUniverseMember(**member) for member in members),
+        )
+
+    def upsert_market_universe(self, universe: StoredMarketUniverse) -> None:
+        with self._pool.connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO market_universe (market, built_at, members)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (market) DO UPDATE
+                SET built_at = EXCLUDED.built_at, members = EXCLUDED.members
+                """,
+                (
+                    universe.market,
+                    universe.built_at,
+                    Jsonb([asdict(member) for member in universe.members]),
+                ),
+            )
 
     def get(self, owner_id: str) -> StoredPortfolio | None:
         with self._pool.connection() as connection:
