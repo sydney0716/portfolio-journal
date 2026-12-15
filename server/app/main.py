@@ -39,6 +39,7 @@ from .store import (
     StoredPortfolio,
 )
 from .symbol_search import search_symbols
+from .toss import TossClient
 
 _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._~%:+/=-]{1,200}$")
 
@@ -65,7 +66,16 @@ def create_app(
         store=resolved_store,
         now=market_history_now,
     )
-    market_map_service = MarketMapService(resolved_store, now=market_map_now)
+    toss_client = (
+        TossClient(
+            resolved_settings.toss_client_id, resolved_settings.toss_client_secret
+        )
+        if resolved_settings.toss_enabled
+        else None
+    )
+    market_map_service = MarketMapService(
+        resolved_store, toss=toss_client, now=market_map_now
+    )
     bearer = HTTPBearer(auto_error=False)
 
     @asynccontextmanager

@@ -4,7 +4,7 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -44,6 +44,7 @@ class StoredMarketUniverse:
     market: str
     built_at: datetime
     members: tuple[MarketUniverseMember, ...]
+    source: Literal["toss", "yahoo"] = "yahoo"
 
 
 class RevisionConflict(Exception):
@@ -166,7 +167,10 @@ class PostgresPortfolioStore:
                     to_regclass('public.portfolio_requests'),
                     to_regclass('public.market_candles'),
                     to_regclass('public.market_candle_fetches'),
-                    to_regclass('public.market_universe')
+                    to_regclass('public.market_universe'),
+                    (SELECT attname FROM pg_attribute
+                     WHERE attrelid = to_regclass('public.market_universe')
+                       AND attname = 'source' AND NOT attisdropped)
                 """
             ).fetchone()
         if relations is None or any(item is None for item in relations):
@@ -175,31 +179,34 @@ class PostgresPortfolioStore:
     def get_market_universe(self, market: str) -> StoredMarketUniverse | None:
         with self._pool.connection() as connection:
             row = connection.execute(
-                "SELECT built_at, members FROM market_universe WHERE market = %s",
+                "SELECT built_at, members, source FROM market_universe WHERE market = %s",
                 (market,),
             ).fetchone()
         if row is None:
             return None
-        built_at, members = row
+        built_at, members, source = row
         return StoredMarketUniverse(
             market,
             built_at,
             tuple(MarketUniverseMember(**member) for member in members),
+            source,
         )
 
     def upsert_market_universe(self, universe: StoredMarketUniverse) -> None:
         with self._pool.connection() as connection:
             connection.execute(
                 """
-                INSERT INTO market_universe (market, built_at, members)
-                VALUES (%s, %s, %s)
+                INSERT INTO market_universe (market, built_at, members, source)
+                VALUES (%s, %s, %s, %s)
                 ON CONFLICT (market) DO UPDATE
-                SET built_at = EXCLUDED.built_at, members = EXCLUDED.members
+                SET built_at = EXCLUDED.built_at, members = EXCLUDED.members,
+                    source = EXCLUDED.source
                 """,
                 (
                     universe.market,
                     universe.built_at,
                     Jsonb([asdict(member) for member in universe.members]),
+                    universe.source,
                 ),
             )
 

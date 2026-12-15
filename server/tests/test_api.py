@@ -25,6 +25,7 @@ from app.models import (
     MarketQuoteResponse,
 )
 from app.store import MarketUniverseMember, StoredMarketCandle, StoredMarketUniverse
+from app.toss import TossCandle, TossPrice, TossSector, TossSectorStock
 
 TOKEN = "test-token-that-is-at-least-thirty-two-characters"
 AUTHORIZATION = {"Authorization": f"Bearer {TOKEN}"}
@@ -194,6 +195,70 @@ def test_market_map_api_serves_kr_after_build(monkeypatch, pending_market_builds
             }
         ],
     }
+
+
+def test_market_map_api_uses_configured_toss_client(monkeypatch, pending_market_builds):
+    store = InMemoryPortfolioStore()
+    calls = []
+    timestamp = NOW - timedelta(hours=1)
+
+    def create_toss(client_id, client_secret):
+        assert (client_id, client_secret) == ("fake-id", "fake-secret")
+
+        def sector_stocks(sector_id, market):
+            calls.append((sector_id, market))
+            return [TossSectorStock("005930", "Samsung", 700, "KRW")]
+
+        def prices(symbols):
+            assert tuple(symbols) == ("005930",)
+            return {"005930": TossPrice(110, "KRW", timestamp)}
+
+        def previous_candles(symbol, count):
+            assert (symbol, count) == ("005930", 2)
+            return [
+                TossCandle(timestamp - timedelta(days=1), 100, 100, 100, 100, 50, "KRW")
+            ]
+
+        return SimpleNamespace(
+            sectors=lambda: [TossSector("1", "가전제품", 0, None)],
+            sector_stocks=sector_stocks,
+            prices=prices,
+            daily_candles=previous_candles,
+        )
+
+    monkeypatch.setattr(main, "TossClient", create_toss)
+    settings = Settings(
+        "postgresql://unused",
+        TOKEN,
+        "test-server",
+        "primary",
+        toss_client_id="fake-id",
+        toss_client_secret="fake-secret",
+    )
+    with TestClient(
+        create_app(settings=settings, store=store, market_map_now=lambda: NOW)
+    ) as api:
+        endpoint = "/v1/market-data/map"
+        assert (
+            api.post(endpoint, headers=AUTHORIZATION, json={"market": "KR"}).status_code
+            == 503
+        )
+        pending_market_builds.pop()()
+        response = api.post(endpoint, headers=AUTHORIZATION, json={"market": "KR"})
+        assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"market", "asOf", "isOpen", "sectors"}
+    assert [sector["name"] for sector in body["sectors"]] == ["IT·전자"]
+    assert body["sectors"][0]["tiles"][0] == {
+        "ticker": "005930",
+        "name": "Samsung",
+        "marketCap": 700,
+        "price": 110,
+        "changePercent": pytest.approx(0.1),
+        "currency": "KRW",
+    }
+    assert calls == [("1", "KR")]
+    assert store.get_market_universe("KR").source == "toss"
 
 
 def test_market_map_api_returns_503_when_universe_unavailable_or_disabled(

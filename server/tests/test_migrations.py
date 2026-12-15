@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
+from psycopg.types.json import Jsonb
 
 from app.migrate import apply_migrations
+from app.store import MarketUniverseMember, PostgresPortfolioStore, StoredMarketUniverse
 
 SOURCE = Path(__file__).parents[1] / "migrations"
 
@@ -69,6 +72,49 @@ def test_failed_batch_rolls_back_sql_and_migration_tracking(
         "001_good.sql",
         "002_bad.sql",
     ]
+
+
+def test_market_universe_source_upgrade_preserves_existing_members(isolated_database):
+    built_at = datetime(2026, 6, 5, tzinfo=UTC)
+    member = MarketUniverseMember("005930.KS", "Samsung", "Technology", 700)
+    with psycopg.connect(isolated_database) as connection:
+        connection.execute((SOURCE / "004_create_market_universe.sql").read_text())
+        connection.execute(
+            "INSERT INTO market_universe VALUES (%s, %s, %s)",
+            (
+                "KR",
+                built_at,
+                Jsonb(
+                    [
+                        {
+                            "ticker": "005930.KS",
+                            "name": "Samsung",
+                            "sector": "Technology",
+                            "market_cap": 700,
+                        }
+                    ]
+                ),
+            ),
+        )
+
+    assert "005_add_market_universe_source.sql" in apply_migrations(isolated_database)
+    store = PostgresPortfolioStore(isolated_database)
+    store.open()
+    upgraded = StoredMarketUniverse("KR", built_at, (member,), "toss")
+    try:
+        assert store.get_market_universe("KR") == StoredMarketUniverse(
+            "KR", built_at, (member,), "yahoo"
+        )
+        store.upsert_market_universe(upgraded)
+    finally:
+        store.close()
+    assert apply_migrations(isolated_database) == []
+    reopened = PostgresPortfolioStore(isolated_database)
+    reopened.open()
+    try:
+        assert reopened.get_market_universe("KR") == upgraded
+    finally:
+        reopened.close()
 
 
 def test_cache_invalidation_runs_once_and_preserves_upbit(isolated_database, tmp_path):
