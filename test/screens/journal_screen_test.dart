@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
@@ -133,7 +134,9 @@ void main() {
   ) async {
     final repository = _JournalRepository(
       readOnly: true,
-      cachedNotes: [_freeNote('Cached note')],
+      cachedNotes: [
+        _freeNote('Cached note', body: '{{price AAPL 100 2026-12-14}}'),
+      ],
     );
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 750);
@@ -148,6 +151,11 @@ void main() {
     expect(find.widgetWithText(AppBar, 'Note'), findsOneWidget);
     expect(find.text('Save'), findsNothing);
     expect(find.text('Delete'), findsNothing);
+    expect(
+      find.text(r'Apple Inc. $100.00 (26-12-14)', findRichText: true),
+      findsOneWidget,
+    );
+    expect(repository.historyRequests, isEmpty);
     for (final field in tester.widgetList<TextField>(find.byType(TextField))) {
       expect(field.enabled, isFalse);
     }
@@ -196,6 +204,143 @@ void main() {
     await tester.tapOnText(find.textRange.ofSubstring(_researchFund.name).last);
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, _researchFund.name), findsOneWidget);
+  });
+
+  testWidgets('filters slash commands and saves a frozen command asset', (
+    tester,
+  ) async {
+    final repository = _JournalRepository()
+      ..history['VOO'] = [_dailyCandle(11, 100), _dailyCandle(14, 125)];
+    await _pumpJournal(tester, repository);
+    await _tapText(tester, 'Notes');
+    await _tapText(tester, 'New note');
+    final body = find.byKey(const Key('note-editor-body'));
+    final controller = tester.widget<TextFormField>(body).controller!;
+    await tester.enterText(find.byKey(const Key('note-editor-title')), 'Fund');
+
+    await tester.enterText(body, 'path/');
+    await tester.pump();
+    expect(find.text('/price'), findsNothing);
+    await tester.enterText(body, '/');
+    await tester.pump();
+    expect(find.text('/price'), findsOneWidget);
+    expect(find.text('/change'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(controller.text, '/');
+    expect(find.text('/price'), findsNothing);
+    expect(body, findsOneWidget);
+
+    await tester.enterText(body, 'Moved\n/ after');
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'Moved\n/ch after',
+        selection: TextSelection.collapsed(offset: 9),
+        composing: TextRange(start: 7, end: 9),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('/price'), findsNothing);
+    await _tapText(tester, '/change');
+    await tester.enterText(find.byType(TextField).last, 'VOO');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await _tapText(tester, _researchFund.name);
+    const token = '{{change VOO 25 2026-12-14}}';
+    expect(controller.text, 'Moved\n$token after');
+    expect(controller.selection.baseOffset, 'Moved\n$token'.length);
+    expect(repository.historyRequests, [
+      ('VOO', MarketHistoryRange.oneMonth, MarketHistoryInterval.oneDay),
+    ]);
+
+    await _tapText(tester, 'Preview');
+    expect(
+      find.textContaining(
+        '${_researchFund.name} +25.00% (26-12-14) after',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    await _tapText(tester, 'Save');
+    final saved = (await repository.getNotes()).single;
+    expect(saved.body, 'Moved\n$token after');
+    expect(saved.asset, isNull);
+    expect(repository.allAssets.map((asset) => asset.ticker), contains('VOO'));
+    expect(repository.historyRequests, hasLength(1));
+  });
+
+  for (final fetchThrows in [false, true]) {
+    testWidgets(
+      'keeps the typed command when history ${fetchThrows ? 'throws' : 'is empty'}',
+      (tester) async {
+        final repository = _JournalRepository()
+          ..history['AAPL'] = fetchThrows ? null : [];
+        await _pumpJournal(tester, repository);
+        await _tapText(tester, 'Notes');
+        await _tapText(tester, 'New note');
+        final body = find.byKey(const Key('note-editor-body'));
+        await tester.enterText(body, '/pr');
+        await tester.pump();
+        expect(find.text('/change'), findsNothing);
+        await _tapText(tester, '/price');
+        await _tapText(tester, 'Apple Inc.');
+        expect(find.text('Price unavailable'), findsOneWidget);
+        expect(tester.widget<TextFormField>(body).controller!.text, '/pr');
+
+        repository.history['AAPL'] = [_dailyCandle(14, 142.1)];
+        await tester.enterText(body, '/pri');
+        await tester.pump();
+        await _tapText(tester, '/price');
+        await _tapText(tester, 'Apple Inc.');
+        expect(
+          tester.widget<TextFormField>(body).controller!.text,
+          '{{price AAPL 142.1 2026-12-14}}',
+        );
+        expect(repository.historyRequests, hasLength(2));
+      },
+    );
+  }
+
+  testWidgets('loads history once per price ticker on each Preview open', (
+    tester,
+  ) async {
+    final repository = _JournalRepository()
+      ..history['AAPL'] = [_dailyCandle(14, 110)]
+      ..history['MSFT'] = null;
+    await repository.saveNote(
+      _freeNote(
+        'Price review',
+        body:
+            '{{price AAPL 100 2026-12-11}}\n\n'
+            '{{price aapl 125 2026-12-10}}\n\n'
+            '{{price MSFT 200 2026-12-11}}\n\n'
+            '{{change NVDA 2 2026-12-11}}',
+      ),
+    );
+    await _pumpJournal(tester, repository);
+    await _tapText(tester, 'Notes');
+    expect(find.text(r'Apple Inc. $100.00 (26-12-11)'), findsOneWidget);
+    expect(repository.historyRequests, isEmpty);
+    await _tapText(tester, 'Price review');
+    final now = find.textContaining('· now', findRichText: true);
+    expect(now, findsNWidgets(2));
+    expect(
+      find.text(r'Microsoft Corp. $200.00 (26-12-11)', findRichText: true),
+      findsOneWidget,
+    );
+    const requests = [
+      ('AAPL', MarketHistoryRange.oneMonth, MarketHistoryInterval.oneDay),
+      ('MSFT', MarketHistoryRange.oneMonth, MarketHistoryInterval.oneDay),
+    ];
+    expect(repository.historyRequests, requests);
+    await _tapText(tester, 'Edit');
+    expect(now, findsNothing);
+    await _tapText(tester, 'Preview');
+    expect(now, findsNWidgets(2));
+    expect(repository.historyRequests, [...requests, ...requests]);
+    await _tapText(tester, 'Cancel');
+    expect(now, findsNothing);
+    expect(repository.historyRequests, hasLength(4));
   });
 
   testWidgets(
@@ -424,12 +569,13 @@ Note _freeNote(
   Asset? asset,
   int day = 1,
   String tag = 'review',
+  String body = 'First line\nSecond line',
 }) => Note(
   id: title,
   asset: asset,
   date: DateTime.utc(2026, 8, day),
   title: title,
-  body: 'First line\nSecond line',
+  body: body,
   tags: [tag],
 );
 
@@ -455,6 +601,14 @@ const _researchFund = Asset(
   type: AssetType.etf,
   market: 'US',
   sector: '',
+);
+
+AssetPriceCandle _dailyCandle(int day, double close) => AssetPriceCandle(
+  time: DateTime.utc(2026, 12, day),
+  open: close,
+  high: close,
+  low: close,
+  close: close,
 );
 
 class _JournalRepository extends MockInvestmentRepository {
@@ -530,6 +684,35 @@ class _JournalRepository extends MockInvestmentRepository {
 
   final bool readOnly;
   final List<Note>? cachedNotes;
+  final history = <String, List<AssetPriceCandle>?>{};
+  final historyRequests =
+      <(String, MarketHistoryRange, MarketHistoryInterval)>[];
+
+  @override
+  Future<AssetPriceHistory> fetchAssetPriceHistory(
+    Asset asset, {
+    MarketHistoryRange range = MarketHistoryRange.sixMonths,
+    MarketHistoryInterval interval = MarketHistoryInterval.oneDay,
+  }) async {
+    historyRequests.add((asset.ticker, range, interval));
+    if (!history.containsKey(asset.ticker)) {
+      return super.fetchAssetPriceHistory(
+        asset,
+        range: range,
+        interval: interval,
+      );
+    }
+    final candles = history[asset.ticker];
+    if (candles == null) throw StateError('History request failed');
+    return AssetPriceHistory(
+      asset: asset,
+      range: range,
+      interval: interval,
+      currency: asset.currency,
+      candles: candles,
+      freshness: const DataFreshness(status: DataFreshnessStatus.fresh),
+    );
+  }
 
   @override
   Future<List<Note>> getNotes() async => cachedNotes ?? await super.getNotes();

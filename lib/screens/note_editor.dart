@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../repositories/investment_repository.dart';
 import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
+import '../utils/note_tokens.dart';
 import '../widgets/asset_picker.dart';
 import '../widgets/calendar_date_field.dart';
 import '../widgets/note_markdown.dart';
@@ -53,7 +55,11 @@ class _NoteEditorState extends State<_NoteEditor> {
   late Asset? _asset = widget.note?.asset;
   final _pickedAssets = <String, Asset>{};
   late bool _preview = widget.note != null;
-  bool _pickingLink = false;
+  bool _pickingInline = false;
+  ({int start, String prefix})? _commandQuery;
+  static final _commandPrefix = RegExp(r'^[a-zA-Z]*$');
+  static final _whitespace = RegExp(r'\s');
+  Future<Map<String, double>>? _previewCloses;
   late final _date = TextEditingController(
     text: formatDateInput(widget.note?.date ?? DateTime.now()),
   );
@@ -77,6 +83,13 @@ class _NoteEditorState extends State<_NoteEditor> {
       : parseJournalTags(_tags.text);
 
   @override
+  void initState() {
+    super.initState();
+    _body.addListener(_updateCommandQuery);
+    if (_preview && !_readOnly) _previewCloses = _loadPreviewCloses();
+  }
+
+  @override
   void dispose() {
     _date.dispose();
     _title.dispose();
@@ -89,7 +102,7 @@ class _NoteEditorState extends State<_NoteEditor> {
     if (_busy || _readOnly) return;
     if (!_form.currentState!.validate()) {
       if (_preview && _body.text.runes.length > Note.maxBodyLength) {
-        setState(() => _preview = false);
+        _setPreview(false);
       }
       return;
     }
@@ -118,6 +131,7 @@ class _NoteEditorState extends State<_NoteEditor> {
   }
 
   Future<void> _pickAsset() async {
+    _dismissCommands();
     final asset = await AssetPicker.show(context, widget.repository);
     if (!mounted || asset == null) return;
     setState(() {
@@ -129,24 +143,124 @@ class _NoteEditorState extends State<_NoteEditor> {
   Future<void> _bodyChanged(String text) async {
     final selection = _body.selection;
     final end = selection.baseOffset;
-    if (_pickingLink ||
+    if (_pickingInline ||
         !selection.isCollapsed ||
         end < 2 ||
         !text.startsWith('[[', end - 2)) {
       return;
     }
-    _pickingLink = true;
+    _pickingInline = true;
     final asset = await AssetPicker.show(context, widget.repository);
     if (!mounted) return;
-    _pickingLink = false;
+    _pickingInline = false;
     if (asset == null || _body.text != text) return;
     final link = '[[${asset.ticker}]]';
     final start = end - 2;
+    _insertReference(asset, start, end, link);
+  }
+
+  void _updateCommandQuery() {
+    final value = _body.value;
+    final end = value.selection.baseOffset;
+    final text = value.text;
+    ({int start, String prefix})? query;
+    if (!_preview &&
+        !_readOnly &&
+        !_busy &&
+        end > 0 &&
+        value.selection.isCollapsed) {
+      final start = text.lastIndexOf('/', end - 1);
+      if (start >= 0 && (start == 0 || _whitespace.hasMatch(text[start - 1]))) {
+        final prefix = text.substring(start + 1, end);
+        if (_commandPrefix.hasMatch(prefix)) {
+          query = (start: start, prefix: prefix.toLowerCase());
+        }
+      }
+    }
+    if (query != _commandQuery) setState(() => _commandQuery = query);
+  }
+
+  void _dismissCommands() {
+    if (_commandQuery != null) setState(() => _commandQuery = null);
+  }
+
+  Future<void> _insertCommand(String name, int start) async {
+    if (_pickingInline || _busy || _readOnly) return;
+    final original = _body.value;
+    bool matchesDraft() =>
+        !_preview &&
+        !_busy &&
+        _body.text == original.text &&
+        _body.selection == original.selection;
+    _dismissCommands();
+    _pickingInline = true;
+    try {
+      final asset = await AssetPicker.show(context, widget.repository);
+      if (!mounted || asset == null || !matchesDraft()) return;
+      final candles = await _loadDailyCandles(asset);
+      if (!mounted || !matchesDraft()) return;
+      final token = NoteValueToken.freeze(name, asset.ticker, candles);
+      if (token == null || _readOnly) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Price unavailable')));
+        return;
+      }
+      _insertReference(
+        asset,
+        start,
+        original.selection.baseOffset,
+        token.toString(),
+      );
+    } finally {
+      _pickingInline = false;
+    }
+  }
+
+  void _insertReference(Asset asset, int start, int end, String reference) {
     _pickedAssets[asset.ticker.toUpperCase()] = asset;
     _body.value = TextEditingValue(
-      text: text.replaceRange(start, end, link),
-      selection: TextSelection.collapsed(offset: start + link.length),
+      text: _body.text.replaceRange(start, end, reference),
+      selection: TextSelection.collapsed(offset: start + reference.length),
     );
+  }
+
+  Future<List<AssetPriceCandle>> _loadDailyCandles(Asset asset) async {
+    if (_readOnly) return const [];
+    try {
+      final history = await widget.repository.fetchAssetPriceHistory(
+        asset,
+        range: MarketHistoryRange.oneMonth,
+      );
+      return history.freshness.status.isProblem ? const [] : history.candles;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<Map<String, double>> _loadPreviewCloses() async {
+    final assets = NoteMarkdown.livePriceAssets(_body.text, _previewAssets);
+    final closes = await Future.wait(
+      assets.map((asset) async {
+        final candles = await _loadDailyCandles(asset);
+        final close = candles.lastOrNull?.close;
+        return (asset.ticker.toUpperCase(), close);
+      }),
+    );
+    return {
+      for (final (ticker, close) in closes)
+        if (close != null && close.isFinite) ticker: close,
+    };
+  }
+
+  void _setPreview(bool preview) {
+    if (preview == _preview) return;
+    final closes = preview && !_readOnly ? _loadPreviewCloses() : null;
+    setState(() {
+      _preview = preview;
+      _previewCloses = closes;
+      _commandQuery = null;
+    });
   }
 
   void _openAsset(Asset asset) {
@@ -203,6 +317,12 @@ class _NoteEditorState extends State<_NoteEditor> {
   @override
   Widget build(BuildContext context) {
     final editable = !_readOnly && !_busy;
+    final query = editable && !_preview ? _commandQuery : null;
+    final commands = query == null
+        ? const <MapEntry<String, NoteCommand>>[]
+        : noteCommands.entries
+              .where((command) => command.key.startsWith(query.prefix))
+              .toList();
     final title = Text(
       widget.note == null
           ? 'New note'
@@ -275,7 +395,7 @@ class _NoteEditorState extends State<_NoteEditor> {
                 ],
                 selected: {_preview},
                 onSelectionChanged: editable
-                    ? (selection) => setState(() => _preview = selection.single)
+                    ? (selection) => _setPreview(selection.single)
                     : null,
                 showSelectedIcon: false,
               ),
@@ -297,11 +417,25 @@ class _NoteEditorState extends State<_NoteEditor> {
                   : null,
             ),
           ),
+          if (query != null && commands.isNotEmpty)
+            Wrap(
+              children: [
+                for (final command in commands)
+                  TextButton(
+                    onPressed: () => _insertCommand(command.key, query.start),
+                    child: Text(command.value.label),
+                  ),
+              ],
+            ),
           if (_preview)
-            NoteMarkdown(
-              body: _body.text,
-              assets: _previewAssets,
-              onAssetTap: _openAsset,
+            FutureBuilder(
+              future: _previewCloses,
+              builder: (context, snapshot) => NoteMarkdown(
+                body: _body.text,
+                assets: _previewAssets,
+                onAssetTap: _openAsset,
+                latestCloses: _readOnly ? const {} : snapshot.data ?? const {},
+              ),
             ),
           TextFormField(
             key: const Key('note-editor-tags'),
@@ -331,7 +465,7 @@ class _NoteEditorState extends State<_NoteEditor> {
           child: const Text('Save'),
         ),
     ];
-    return PopScope(
+    final editor = PopScope(
       canPop: !_busy,
       child: widget.compact
           ? Scaffold(
@@ -356,6 +490,13 @@ class _NoteEditorState extends State<_NoteEditor> {
               content: SizedBox(width: 480, child: fields),
               actions: actions,
             ),
+    );
+    return CallbackShortcuts(
+      bindings: {
+        if (commands.isNotEmpty)
+          const SingleActivator(LogicalKeyboardKey.escape): _dismissCommands,
+      },
+      child: editor,
     );
   }
 }

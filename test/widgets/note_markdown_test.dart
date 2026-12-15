@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/asset.dart';
+import 'package:portfolio_journal/theme/app_theme.dart';
 import 'package:portfolio_journal/widgets/note_markdown.dart';
 
 const _apple = Asset(
@@ -9,6 +10,15 @@ const _apple = Asset(
   type: AssetType.stock,
   market: 'US',
   sector: 'Technology',
+);
+
+const _samsung = Asset(
+  ticker: '005930',
+  name: 'Samsung Electronics',
+  type: AssetType.stock,
+  market: 'KR',
+  sector: 'Technology',
+  currency: 'KRW',
 );
 
 void main() {
@@ -26,6 +36,90 @@ void main() {
       ]),
       isEmpty,
     );
+  });
+
+  test(
+    'first-line summary shows frozen values and preserves invalid tokens',
+    () {
+      expect(
+        NoteMarkdown.firstLine(
+          r'**Close** {{price 005930 72300 2026-12-14}} · '
+          '{{change AAPL -1.25 2026-12-14}}\n'
+          '{{price AAPL 123 2026-12-15}}',
+          [_apple, _samsung],
+        ),
+        'Close Samsung Electronics ₩72,300 (26-12-14) · '
+        'Apple Inc. -1.25% (26-12-14)',
+      );
+      const invalid = '{{price AAPL **72** 2026-12-14}}';
+      expect(NoteMarkdown.firstLine(invalid, [_apple]), invalid);
+      expect(
+        NoteMarkdown.referencedAssets(
+          '`{{price AAPL 125 2026-12-14}}` and '
+          '{{change 005930 1.25 2026-12-14}}',
+          [_apple, _samsung],
+        ),
+        [_samsung],
+      );
+    },
+  );
+
+  testWidgets('renders frozen values and colors only signed percentages', (
+    tester,
+  ) async {
+    Widget build(Map<String, double> closes) => MaterialApp(
+      home: Scaffold(
+        body: NoteMarkdown(
+          body:
+              '{{price AAPL 100 2026-12-14}}\n\n'
+              '{{change 005930 -1.25 2026-12-14}}\n\n'
+              '{{price AAPL 125 2026-12-14}}',
+          assets: const [_apple, _samsung],
+          onAssetTap: (_) {},
+          latestCloses: closes,
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(build({}));
+    expect(
+      find.text(r'Apple Inc. $100.00 (26-12-14)', findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.textContaining('· now', findRichText: true), findsNothing);
+
+    await tester.pumpWidget(build({'AAPL': 110, '005930': 72300}));
+    expect(
+      find.text(
+        r'Apple Inc. $100.00 (26-12-14) · now $110.00 +10.00%',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        r'Apple Inc. $125.00 (26-12-14) · now $110.00 -12.00%',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Samsung Electronics -1.25% (26-12-14)', findRichText: true),
+      findsOneWidget,
+    );
+
+    final colors = <String, Color?>{};
+    for (final rich in tester.widgetList<RichText>(find.byType(RichText))) {
+      rich.text.visitChildren((span) {
+        if (span is TextSpan && span.text != null) {
+          colors[span.text!] = span.style?.color;
+        }
+        return true;
+      });
+    }
+    expect(colors['+10.00%'], AppTheme.positive);
+    expect(colors['-12.00%'], AppTheme.negative);
+    expect(colors['-1.25%'], AppTheme.negative);
   });
 
   testWidgets('renders heading, list, code, and known and unknown links', (
