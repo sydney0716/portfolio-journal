@@ -94,7 +94,7 @@ def test_targets_include_catalog_indicators_sp_share_classes_and_kr_top_50(
     symbols = {target.symbol: target for target in targets}
     assert {
         s for s, target in symbols.items() if target.adjusted and target.market == "US"
-    } == {"VOO", "GOOG", "GOOGL", "BRK-B"}
+    } == {"VOO", "GOOG", "GOOGL", "BRK-B", "SPY", "ONEQ", "AGG"}
     assert {s for s, target in symbols.items() if not target.adjusted} == {
         "^GSPC",
         "^IXIC",

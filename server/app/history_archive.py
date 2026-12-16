@@ -46,6 +46,8 @@ _INDICATORS = (
     ("^KQ11", "KR", "KRW"),
     ("KRW=X", "FX", "KRW"),
 )
+# The dashboard compares the portfolio with these funds, dividends included.
+_BENCHMARKS = ("SPY", "ONEQ", "AGG")
 
 
 def _top_korean_stocks(toss: TossClient) -> list[str]:
@@ -80,6 +82,8 @@ def discover_targets(
 
     for symbol, market, currency in _INDICATORS:
         add("yfinance", symbol, False, market, currency)
+    for symbol in _BENCHMARKS:
+        add("yfinance", symbol, True, "US", "USD")
     complete = True
     try:
         constituents = _load_constituents()

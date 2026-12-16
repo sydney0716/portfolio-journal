@@ -67,7 +67,8 @@ class _AssetTrendChartState extends State<AssetTrendChart> {
         (
           day: day,
           returns: [
-            (factor *= index == 0 ? 1.0 : day.factor) - 1,
+            // All includes the first day, so it ends at the Total return rate.
+            (factor *= index == 0 && months != null ? 1.0 : day.factor) - 1,
             for (final benchmark in PerformanceBenchmark.values)
               if (day.benchmarkValues[benchmark] case final value?)
                 value / benchmarkBases.putIfAbsent(benchmark, () => value) - 1
