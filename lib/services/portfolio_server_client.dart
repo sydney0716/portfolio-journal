@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import '../models/asset.dart';
 import '../models/market_map.dart';
@@ -282,19 +283,16 @@ class PortfolioServerMarketCandle {
         high == null ||
         low == null ||
         close == null ||
-        high < low ||
-        open > high ||
-        open < low ||
-        close > high ||
-        close < low ||
         (json['volume'] != null && volume == null)) {
       throw const FormatException('Server market history candle is malformed.');
     }
+    // Yahoo can report an open or close slightly outside the day's range,
+    // mostly for USD/KRW. Widen the range instead of rejecting the history.
     return PortfolioServerMarketCandle(
       time: time.toUtc(),
       open: open,
-      high: high,
-      low: low,
+      high: [open, high, low, close].reduce(math.max),
+      low: [open, high, low, close].reduce(math.min),
       close: close,
       volume: volume,
     );

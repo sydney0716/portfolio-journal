@@ -6,6 +6,18 @@ import 'package:portfolio_journal/models/market_map.dart';
 import 'package:portfolio_journal/services/portfolio_server_client.dart';
 
 void main() {
+  test('widens a history candle whose close is outside its range', () {
+    final json = _marketHistory();
+    (json['candles'] as List).single
+      ..['high'] = 183
+      ..['low'] = 181;
+    final candle = PortfolioServerMarketHistory.fromJson(json).candles.single;
+    expect(
+      (candle.open, candle.high, candle.low, candle.close),
+      (180, 184, 180, 184),
+    );
+  });
+
   test('decodes a Toss indicator fetch timestamp separately from asOf', () {
     final indicator = PortfolioServerMarketIndicator.fromJson({
       'id': 'KOSPI',
