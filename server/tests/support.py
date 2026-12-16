@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from app.store import (
@@ -40,6 +40,8 @@ class InMemoryPortfolioStore:
         self._universes: dict[str, StoredMarketUniverse] = {}
         self._history_coverage: dict[tuple[str, str, bool], HistoryCoverage] = {}
         self._history_targets: set[tuple[str, str, bool]] = set()
+        self._market_closes: dict[tuple[str, str], dict[date, float]] = {}
+        self._close_coverage: dict[tuple[str, str], list[tuple[date, date]]] = {}
 
     def open(self) -> None:
         return None
@@ -60,6 +62,39 @@ class InMemoryPortfolioStore:
 
     def get(self, owner_id: str) -> StoredPortfolio | None:
         return self._items.get(owner_id)
+
+    def market_close_coverage(
+        self, symbol: str, currency: str
+    ) -> list[tuple[date, date]]:
+        with self._lock:
+            return sorted(self._close_coverage.get((symbol, currency), ()))
+
+    def get_market_closes(
+        self, symbol: str, currency: str, start: date, end: date
+    ) -> list[tuple[date, float]]:
+        with self._lock:
+            return sorted(
+                (day, close)
+                for day, close in self._market_closes.get(
+                    (symbol, currency), {}
+                ).items()
+                if start <= day < end
+            )
+
+    def save_market_closes(
+        self,
+        symbol: str,
+        currency: str,
+        start: date,
+        end: date,
+        closes: dict[date, float],
+    ) -> None:
+        with self._lock:
+            key = (symbol, currency)
+            self._close_coverage.setdefault(key, []).append((start, end))
+            prices = self._market_closes.setdefault(key, {})
+            for day, close in closes.items():
+                prices.setdefault(day, close)
 
     def get_market_universe(self, market: str) -> StoredMarketUniverse | None:
         with self._lock:

@@ -617,6 +617,46 @@ class MarketDataHistoryResponse(BaseModel):
     failed_symbols: list[str] = Field(alias="failedSymbols")
 
 
+class MarketCloseAssetRequest(MarketHistoryAssetRequest):
+    type: Literal["stock", "etf"]
+    market: Literal["US", "KR"]
+
+    _ticker = field_validator("ticker")(_trimmed_identity)
+
+
+class MarketDataClosesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    assets: list[MarketCloseAssetRequest] = Field(max_length=100)
+    start: date
+
+    @field_validator("start", mode="before")
+    @classmethod
+    def _start_date(cls, value: Any) -> Any:
+        if type(value) is date or (
+            isinstance(value, str)
+            and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)
+        ):
+            return value
+        raise ValueError("Start must be a calendar date (YYYY-MM-DD).")
+
+
+class DailyMarketCloseResponse(BaseModel):
+    date: date
+    close: FiniteFloat = Field(gt=0)
+
+
+class MarketCloseSeriesResponse(MarketCloseAssetRequest):
+    closes: list[DailyMarketCloseResponse]
+
+
+class MarketDataClosesResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    series: list[MarketCloseSeriesResponse]
+    failed_symbols: list[str] = Field(alias="failedSymbols")
+
+
 class MarketMapRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

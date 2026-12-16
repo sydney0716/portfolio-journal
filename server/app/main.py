@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .brokers import fetch_kis_records, fetch_toss_records
+from .closes import MarketClosesService
 from .config import Settings
 from .history import MarketHistoryService, MarketPreviousCloses
 from .history_archive import HistoryArchiveWorker
@@ -28,6 +29,8 @@ from .models import (
     BrokerRecords,
     BrokerRecordsRequest,
     BrokerRecordsUnavailable,
+    MarketDataClosesRequest,
+    MarketDataClosesResponse,
     MarketDataHistoryRequest,
     MarketDataHistoryResponse,
     MarketDataSnapshotRequest,
@@ -99,6 +102,12 @@ def create_app(
     resolved_market_history_service = MarketHistoryService(
         provider=resolved_market_data_provider,
         store=resolved_store,
+        now=market_history_now,
+    )
+    market_closes_service = MarketClosesService(
+        resolved_store,
+        enabled=resolved_settings.market_data_provider != "disabled",
+        korean_symbols=korean_symbols,
         now=market_history_now,
     )
     market_map_service = MarketMapService(
@@ -275,6 +284,17 @@ def create_app(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=str(error),
             ) from error
+
+    @app.post(
+        "/v1/market-data/closes",
+        response_model=MarketDataClosesResponse,
+        response_model_by_alias=True,
+        dependencies=[Depends(authorize)],
+    )
+    def get_market_data_closes(
+        request: MarketDataClosesRequest,
+    ) -> MarketDataClosesResponse:
+        return market_closes_service.fetch(request)
 
     @app.post(
         "/v1/market-data/map",

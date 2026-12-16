@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from support import InMemoryPortfolioStore
 
-from app import main, market_data, market_map, symbol_search
+from app import closes, main, market_data, market_map, symbol_search
 from app.config import Settings
 from app.main import create_app
 from app.market_data import (
@@ -596,6 +596,50 @@ def test_market_data_requires_authentication_and_returns_provider_data() -> None
     assert provider.request is not None
     assert provider.request.include_exchange_rates is True
     assert provider.request.include_indices is True
+
+
+def test_market_closes_api_authorizes_validates_and_serializes(monkeypatch) -> None:
+    calls = []
+
+    def download(symbol, currency, market, start, end, now):
+        calls.append((symbol, currency, market, start, end))
+        return {start: 101.5}
+
+    monkeypatch.setattr(closes, "_download_closes", download)
+    now = datetime(2026, 7, 10, 7, tzinfo=UTC)
+    api = client(market_history_now=now)
+    asset = {"ticker": "005930.KS", "type": "etf", "market": "KR", "currency": "KRW"}
+    body = {"assets": [asset], "start": "2026-07-10"}
+    endpoint = "/v1/market-data/closes"
+    unauthorized = api.post(endpoint, json=body)
+    assert unauthorized.status_code == 401
+    assert unauthorized.headers["WWW-Authenticate"] == "Bearer"
+    for invalid in (
+        {**body, "assets": [asset] * 101},
+        {**body, "assets": [{**asset, "type": "crypto"}]},
+        {**body, "start": "2026-07-10T00:00:00Z"},
+        {**body, "start": 0},
+    ):
+        assert (
+            api.post(endpoint, headers=AUTHORIZATION, json=invalid).status_code == 422
+        )
+    assert not calls
+
+    response = api.post(endpoint, headers=AUTHORIZATION, json=body)
+    assert response.status_code == 200
+    assert response.json() == {
+        "series": [{**asset, "closes": [{"date": "2026-07-10", "close": 101.5}]}],
+        "failedSymbols": [],
+    }
+    assert calls == [
+        ("005930.KS", "KRW", "KR", now.date(), now.date() + timedelta(days=1))
+    ]
+
+    future = api.post(
+        endpoint, headers=AUTHORIZATION, json={**body, "start": "2026-07-11"}
+    )
+    assert future.json() == {"series": [{**asset, "closes": []}], "failedSymbols": []}
+    assert len(calls) == 1
 
 
 def test_market_history_requires_authentication_and_validates_request() -> None:

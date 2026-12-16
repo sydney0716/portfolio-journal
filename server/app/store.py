@@ -9,6 +9,7 @@ from typing import Any, Literal, Protocol
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
+from psycopg.types.range import DateRange
 from psycopg_pool import ConnectionPool
 
 from .market_types import ProviderCandle as StoredMarketCandle
@@ -180,8 +181,32 @@ class MarketUniverseStore(Protocol):
     def upsert_market_universe(self, universe: StoredMarketUniverse) -> None: ...
 
 
+class MarketCloseStore(Protocol):
+    def market_close_coverage(
+        self, symbol: str, currency: str
+    ) -> list[tuple[date, date]]: ...
+
+    def get_market_closes(
+        self, symbol: str, currency: str, start: date, end: date
+    ) -> list[tuple[date, float]]: ...
+
+    def save_market_closes(
+        self,
+        symbol: str,
+        currency: str,
+        start: date,
+        end: date,
+        closes: dict[date, float],
+    ) -> None: ...
+
+
 class ApplicationStore(
-    PortfolioStore, HistoryArchiveStore, MarketUniverseStore, BrokerTokenStore, Protocol
+    PortfolioStore,
+    HistoryArchiveStore,
+    MarketUniverseStore,
+    BrokerTokenStore,
+    MarketCloseStore,
+    Protocol,
 ):
     """Storage required by the application composition."""
 
@@ -242,6 +267,8 @@ class PostgresPortfolioStore:
                     to_regclass('public.market_history_coverage'),
                     to_regclass('public.market_universe'),
                     to_regclass('public.broker_tokens'),
+                    to_regclass('public.market_closes'),
+                    to_regclass('public.market_close_coverage'),
                     (SELECT attname FROM pg_attribute
                      WHERE attrelid = to_regclass('public.market_universe')
                        AND attname = 'source' AND NOT attisdropped)
@@ -249,6 +276,62 @@ class PostgresPortfolioStore:
             ).fetchone()
         if relations is None or any(item is None for item in relations):
             raise RuntimeError("Portfolio database migrations are missing.")
+
+    def market_close_coverage(
+        self, symbol: str, currency: str
+    ) -> list[tuple[date, date]]:
+        with self._pool.connection() as connection:
+            return connection.execute(
+                """
+                SELECT lower(span), upper(span)
+                FROM market_close_coverage, unnest(covered) AS span
+                WHERE provider_symbol = %s AND currency = %s
+                ORDER BY lower(span)
+                """,
+                (symbol, currency),
+            ).fetchall()
+
+    def get_market_closes(
+        self, symbol: str, currency: str, start: date, end: date
+    ) -> list[tuple[date, float]]:
+        with self._pool.connection() as connection:
+            return connection.execute(
+                """
+                SELECT session_date, close FROM market_closes
+                WHERE provider_symbol = %s AND currency = %s
+                  AND session_date >= %s AND session_date < %s
+                ORDER BY session_date
+                """,
+                (symbol, currency, start, end),
+            ).fetchall()
+
+    def save_market_closes(
+        self,
+        symbol: str,
+        currency: str,
+        start: date,
+        end: date,
+        closes: dict[date, float],
+    ) -> None:
+        with self._pool.connection() as connection, connection.transaction():
+            connection.execute(
+                """
+                INSERT INTO market_close_coverage (provider_symbol, currency, covered)
+                VALUES (%s, %s, datemultirange(%s))
+                ON CONFLICT (provider_symbol, currency) DO UPDATE
+                SET covered = market_close_coverage.covered + EXCLUDED.covered
+                """,
+                (symbol, currency, DateRange(start, end)),
+            )
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    """
+                    INSERT INTO market_closes (provider_symbol, currency, session_date, close)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (provider_symbol, currency, session_date) DO NOTHING
+                    """,
+                    [(symbol, currency, day, price) for day, price in closes.items()],
+                )
 
     def broker_token(
         self, key: str, refresh: Callable[[BrokerToken | None], BrokerToken]

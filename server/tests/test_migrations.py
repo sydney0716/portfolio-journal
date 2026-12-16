@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -146,8 +146,6 @@ def test_cache_invalidation_runs_once_and_preserves_upbit(isolated_database, tmp
 
 
 def test_broker_token_is_reused_across_store_reopen(isolated_database):
-    from datetime import timedelta
-
     from app.store import BrokerToken
 
     assert "007_create_broker_tokens.sql" in apply_migrations(isolated_database)
@@ -172,5 +170,66 @@ def test_broker_token_is_reused_across_store_reopen(isolated_database):
         assert (
             reopened.broker_token("test-credential", lambda cached: cached) == refreshed
         )
+    finally:
+        reopened.close()
+
+
+def test_market_closes_upgrade_and_reopen_preserve_existing_data(
+    isolated_database, tmp_path
+):
+    migration = "008_create_market_closes.sql"
+    for path in SOURCE.glob("*.sql"):
+        if path.name < migration:
+            (tmp_path / path.name).write_text(path.read_text())
+    apply_migrations(isolated_database, tmp_path)
+    with psycopg.connect(isolated_database) as connection:
+        connection.execute(
+            "INSERT INTO portfolio_state VALUES ('primary',7,'{}',now())"
+        )
+        connection.execute(
+            """
+            INSERT INTO market_candles
+                (provider, provider_symbol, interval, adjusted, time, open, high,
+                 low, close, volume, currency)
+            VALUES ('yfinance', 'TEST', '1d', true, '2026-07-08T00:00:00Z',
+                    50, 51, 49, 50, 100, 'USD')
+            """
+        )
+
+    assert apply_migrations(isolated_database) == [migration]
+    first = date(2026, 7, 8)
+    second, third, fourth = (first + timedelta(days=i) for i in (1, 2, 3))
+    store = PostgresPortfolioStore(isolated_database)
+    store.open()
+    try:
+        assert store.get_market_closes("TEST", "USD", first, fourth) == []
+        store.save_market_closes("TEST", "USD", first, second, {first: 100})
+        store.save_market_closes("TEST", "USD", first, third, {first: 50, second: 102})
+        with pytest.raises(psycopg.errors.CheckViolation):
+            store.save_market_closes("TEST", "USD", third, fourth, {third: -1})
+    finally:
+        store.close()
+
+    assert apply_migrations(isolated_database) == []
+    with psycopg.connect(isolated_database) as connection:
+        assert connection.execute(
+            "SELECT revision, ledger FROM portfolio_state"
+        ).fetchone() == (7, {})
+        assert connection.execute("SELECT close FROM market_candles").fetchone() == (
+            50,
+        )
+
+    reopened = PostgresPortfolioStore(isolated_database)
+    reopened.open()
+    try:
+        assert reopened.market_close_coverage("TEST", "USD") == [(first, third)]
+        assert reopened.get_market_closes("TEST", "USD", first, fourth) == [
+            (first, 100),
+            (second, 102),
+        ]
+        assert reopened.get_market_closes("TEST", "USD", second, fourth) == [
+            (second, 102)
+        ]
+        assert reopened.get_market_closes("TEST", "KRW", first, fourth) == []
     finally:
         reopened.close()
