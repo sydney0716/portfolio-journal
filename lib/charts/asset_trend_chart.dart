@@ -243,7 +243,66 @@ String _returnLabel(double? rate) =>
     rate == null ? '—' : formatSignedPercent(rate, decimals: 1);
 
 String _fullDate(DateTime day) => day.toIso8601String().split('T').first;
-String _shortDate(DateTime day) => '${day.month}/${day.day}';
+
+const _months = [
+  ...['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+  ...['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+];
+
+/// Labels Mondays in short ranges and month starts in longer ones. The year
+/// appears on the first month label and wherever it changes.
+List<(int, String)> trendDateLabels(
+  List<DateTime> days, {
+  required int maxLabels,
+}) {
+  final short = days.length <= 100;
+  for (final step in short ? const [1, 2, 4] : const [1, 2, 3, 6, 12, 24]) {
+    final ticks = <int>[];
+    for (final (index, day) in days.indexed) {
+      if (short) {
+        final previous = ticks.lastOrNull;
+        if (day.weekday == DateTime.monday &&
+            (previous == null || index - previous >= step * 7)) {
+          ticks.add(index);
+        }
+      } else if (day.day == 1 && (day.year * 12 + day.month - 1) % step == 0) {
+        ticks.add(index);
+      }
+    }
+    if (ticks.length > maxLabels) continue;
+    if (ticks.isEmpty) break;
+    int? year;
+    return [
+      for (final index in ticks)
+        (
+          index,
+          _dateLabel(
+            days[index],
+            short: short,
+            first: year == null,
+            newYear: year != (year = days[index].year),
+          ),
+        ),
+    ];
+  }
+  return days.isEmpty ? const [] : [(0, _fullDate(days.first))];
+}
+
+String _dateLabel(
+  DateTime day, {
+  required bool short,
+  required bool first,
+  required bool newYear,
+}) {
+  if (short) {
+    final label = '${day.month}/${day.day}';
+    return newYear && !first ? '${day.year}/$label' : label;
+  }
+  if (!newYear) return _months[day.month - 1];
+  return day.month == 1
+      ? '${day.year}'
+      : '${_months[day.month - 1]} ${day.year}';
+}
 
 double _textWidth(String text, TextStyle style) => _axisText(text, style).width;
 
@@ -315,16 +374,16 @@ class _TrendPainter extends CustomPainter {
       );
     }
 
-    final divisions = math.min(points.length - 1, plotWidth ~/ 80);
-    for (var tick = 0; tick <= divisions; tick++) {
-      final i = divisions == 0
-          ? 0
-          : (tick * (points.length - 1) / divisions).round();
-      final label = _axisText(_shortDate(points[i].day.date), axisStyle);
-      label.paint(
-        canvas,
-        Offset(x(i) - label.width / 2, bottom + AppTheme.space4),
+    final dateLabels = trendDateLabels([
+      for (final point in points) point.day.date,
+    ], maxLabels: plotWidth ~/ 72);
+    for (final (index, text) in dateLabels) {
+      final label = _axisText(text, axisStyle);
+      final dx = math.max(
+        0.0,
+        math.min(x(index) - label.width / 2, size.width - label.width),
       );
+      label.paint(canvas, Offset(dx, bottom + AppTheme.space4));
     }
 
     if (selected case final index?) {
