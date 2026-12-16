@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../theme/app_theme.dart';
+import '../utils/formatters.dart';
 import 'allocation_bar.dart';
 
 class AllocationPie extends StatelessWidget {
@@ -24,7 +25,15 @@ class AllocationPie extends StatelessWidget {
           value: holding.marketValueInBase(snapshot.exchangeRates) / krwRate,
           isCash: false,
         ),
-      (name: 'Cash', value: snapshot.cashBalance / krwRate, isCash: true),
+      for (final cash in snapshot.cashBalances.entries)
+        (
+          name: 'Cash (${cash.key})',
+          value:
+              cash.value *
+              ExchangeRateHelper.rateFor(cash.key, snapshot.exchangeRates) /
+              krwRate,
+          isCash: true,
+        ),
     ];
     // The denominator matches the drawable slices, including positive cash.
     final total = values.fold<double>(
@@ -46,14 +55,109 @@ class AllocationPie extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 208),
               child: AspectRatio(
                 aspectRatio: 1,
-                child: CustomPaint(painter: _PiePainter(slices, total)),
+                child: _Pie(slices: slices, total: total),
               ),
             ),
           ),
-        AllocationLegend(segments: segments, total: total, currency: 'KRW'),
+        AllocationLegend(segments: segments, total: total),
       ],
     );
   }
+}
+
+class _Pie extends StatefulWidget {
+  const _Pie({required this.slices, required this.total});
+
+  final List<AllocationSegment> slices;
+  final double total;
+
+  @override
+  State<_Pie> createState() => _PieState();
+}
+
+class _PieState extends State<_Pie> {
+  Offset? _pointer;
+
+  AllocationSegment? _sliceAt(Offset position, Size size) {
+    final offset = position - size.center(Offset.zero);
+    if (offset.distance > size.shortestSide / 2) return null;
+    // Slices run clockwise from the top.
+    final angle = (offset.direction + math.pi / 2) % (2 * math.pi);
+    var end = 0.0;
+    for (final slice in widget.slices) {
+      end += slice.value / widget.total * 2 * math.pi;
+      if (angle < end) return slice;
+    }
+    return widget.slices.last;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.biggest;
+        final pointer = _pointer;
+        final slice = pointer == null ? null : _sliceAt(pointer, size);
+        return MouseRegion(
+          onHover: (event) => setState(() => _pointer = event.localPosition),
+          onExit: (_) => setState(() => _pointer = null),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (event) =>
+                setState(() => _pointer = event.localPosition),
+            child: Stack(
+              clipBehavior: Clip.none,
+              fit: StackFit.expand,
+              children: [
+                CustomPaint(painter: _PiePainter(widget.slices, widget.total)),
+                if (slice != null)
+                  CustomSingleChildLayout(
+                    delegate: _LabelLayout(pointer!),
+                    child: IgnorePointer(
+                      child: Container(
+                        padding: const EdgeInsets.all(AppTheme.space8),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surface,
+                          border: Border.all(color: AppTheme.border),
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusSmall,
+                          ),
+                        ),
+                        child: Text(
+                          '${slice.name}  ${formatPercent(slice.value / widget.total)}',
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Centers the label below the pointer, within the width of the pie.
+class _LabelLayout extends SingleChildLayoutDelegate {
+  const _LabelLayout(this.pointer);
+
+  final Offset pointer;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(maxWidth: constraints.maxWidth);
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => Offset(
+    (pointer.dx - childSize.width / 2).clamp(0, size.width - childSize.width),
+    pointer.dy + AppTheme.space16,
+  );
+
+  @override
+  bool shouldRelayout(_LabelLayout oldDelegate) =>
+      pointer != oldDelegate.pointer;
 }
 
 class _PiePainter extends CustomPainter {

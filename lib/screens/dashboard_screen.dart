@@ -588,6 +588,7 @@ class _DashboardValueBreakdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cash = snapshot.cashBalances.entries.where((e) => e.value != 0);
     return Wrap(
       spacing: AppTheme.space24,
       runSpacing: AppTheme.space8,
@@ -596,10 +597,13 @@ class _DashboardValueBreakdown extends StatelessWidget {
           label: 'Holdings',
           value: formatCurrency(snapshot.investedValue),
         ),
-        _DashboardSummaryPair(
-          label: 'Cash',
-          value: formatCurrency(snapshot.cashBalance),
-        ),
+        if (cash.isEmpty)
+          _DashboardSummaryPair(label: 'Cash', value: formatCurrency(0)),
+        for (final entry in cash)
+          _DashboardSummaryPair(
+            label: 'Cash (${entry.key})',
+            value: formatCurrency(entry.value, currency: entry.key),
+          ),
       ],
     );
   }

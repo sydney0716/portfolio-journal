@@ -146,6 +146,7 @@ List<AllocationSegment> allocationSegments(
   });
 
   var paletteIndex = 0;
+  var cashIndex = 0;
   return [
     for (final entry in segments)
       (
@@ -153,7 +154,7 @@ List<AllocationSegment> allocationSegments(
         value: entry.value,
         isCash: entry.isCash,
         color: entry.isCash
-            ? AppTheme.surfaceHover
+            ? (cashIndex++ == 0 ? AppTheme.surfaceHover : AppTheme.textSubtle)
             : AppTheme.chartPalette[paletteIndex++ %
                   AppTheme.chartPalette.length],
       ),
@@ -165,12 +166,22 @@ class AllocationLegend extends StatelessWidget {
     super.key,
     required this.segments,
     required this.total,
-    required this.currency,
+    this.currency,
   });
 
   final List<AllocationSegment> segments;
   final double total;
-  final String currency;
+
+  /// Null leaves out the values and shows only percentages.
+  final String? currency;
+
+  String _text(AllocationSegment segment) {
+    final percent = total == 0 ? '–' : formatPercent(segment.value / total);
+    final currency = this.currency;
+    if (currency == null) return '${segment.name} $percent';
+    final value = formatCurrency(segment.value, currency: currency);
+    return '${segment.name} $value ($percent)';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -195,13 +206,7 @@ class AllocationLegend extends StatelessWidget {
                       : null,
                 ),
               ),
-              Flexible(
-                child: Text(
-                  '${segment.name} ${formatCurrency(segment.value, currency: currency)} ('
-                  '${total == 0 ? '–' : formatPercent(segment.value / total)})',
-                  style: textTheme.bodySmall,
-                ),
-              ),
+              Flexible(child: Text(_text(segment), style: textTheme.bodySmall)),
             ],
           ),
       ],

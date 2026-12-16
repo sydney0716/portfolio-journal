@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/charts/allocation_pie.dart';
@@ -36,17 +38,18 @@ void main() {
               _holding('Small', 1500),
               _holding('Tiny', 1000),
             ],
-            cashBalance: 500,
+            cashBalances: const {'KRW': 200, 'USD': .3},
             exchangeRates: const {'USD': 1000},
             refreshedAt: DateTime.utc(2026),
           ),
         ),
       );
 
-      expect(find.text('US Stock ₩95,000 (95.0%)'), findsOneWidget);
-      expect(find.text('Boundary ₩2,000 (2.0%)'), findsOneWidget);
-      expect(find.text('Other ₩2,500 (2.5%)'), findsOneWidget);
-      expect(find.text('Cash ₩500 (0.5%)'), findsOneWidget);
+      expect(find.text('US Stock 95.0%'), findsOneWidget);
+      expect(find.text('Boundary 2.0%'), findsOneWidget);
+      expect(find.text('Other 2.5%'), findsOneWidget);
+      expect(find.text('Cash (KRW) 0.2%'), findsOneWidget);
+      expect(find.text('Cash (USD) 0.3%'), findsOneWidget);
       expect(find.textContaining('Small'), findsNothing);
       expect(find.textContaining('Tiny'), findsNothing);
     },
@@ -66,8 +69,8 @@ void main() {
       ),
     );
 
-    expect(find.text('Stock ₩100 (100.0%)'), findsOneWidget);
-    expect(find.text('Cash -₩250 (-250.0%)'), findsOneWidget);
+    expect(find.text('Stock 100.0%'), findsOneWidget);
+    expect(find.text('Cash (KRW) -250.0%'), findsOneWidget);
 
     final pie = find.descendant(
       of: find.byType(AllocationPie),
@@ -79,5 +82,41 @@ void main() {
       tester.renderObject(pie),
       paints..circle(color: AppTheme.chartPalette.first),
     );
+  });
+
+  testWidgets('hovering a slice shows its name and percent', (tester) async {
+    await pumpScreen(
+      tester,
+      AllocationPie(
+        snapshot: PortfolioSnapshot(
+          holdings: [_holding('Big', 75), _holding('Small', 25)],
+          cashBalance: 0,
+          refreshedAt: DateTime.utc(2026),
+        ),
+      ),
+    );
+    final pie = tester.getRect(
+      find.descendant(
+        of: find.byType(AllocationPie),
+        matching: find.byType(AspectRatio),
+      ),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+
+    // Big fills the first three quarters, clockwise from the top.
+    await mouse.moveTo(pie.center + Offset(pie.width / 4, 0));
+    await tester.pump();
+    expect(find.text('Big  75.0%'), findsOneWidget);
+
+    await mouse.moveTo(pie.center - Offset(pie.width / 5, pie.width / 5));
+    await tester.pump();
+    expect(find.text('Small  25.0%'), findsOneWidget);
+    expect(find.text('Big  75.0%'), findsNothing);
+
+    await mouse.moveTo(pie.topLeft + const Offset(2, 2));
+    await tester.pump();
+    expect(find.text('Small  25.0%'), findsNothing);
   });
 }

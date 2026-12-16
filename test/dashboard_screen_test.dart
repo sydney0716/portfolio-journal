@@ -276,7 +276,7 @@ void main() {
     expect(find.text('₩50 KRW cash'), findsNothing);
     expect(find.text('Holdings'), findsOneWidget);
     expect(find.text('Invested'), findsNothing);
-    expect(find.text('Cash'), findsWidgets);
+    expect(find.text('Cash (KRW)'), findsWidgets);
     expect(find.text('Cash KRW'), findsNothing);
     expect(find.text('Total'), findsNothing);
     expect(find.text('₩120'), findsWidgets);
@@ -322,9 +322,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('No portfolio data yet'), findsNothing);
-    expect(find.text('Cash ₩7,000 (100.0%)'), findsOneWidget);
+    expect(find.text('Cash (USD) 100.0%'), findsOneWidget);
     expect(find.text('₩7,000'), findsWidgets);
-    expect(find.text('Cash (USD)'), findsOneWidget);
+    expect(find.text('Cash (USD)'), findsNWidgets(2)); // Summary and table.
+    expect(find.text(r'$5.00'), findsNWidgets(2));
+    expect(find.textContaining('Cash (KRW)'), findsNothing);
     expect(find.text('P/L'), findsNothing);
   });
 
