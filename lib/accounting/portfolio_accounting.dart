@@ -72,19 +72,7 @@ class PortfolioAccounting {
       );
     }
 
-    // Imported buys may be clamped to a same-day sell timestamp. Preserve
-    // their ledger order there, including when the broker gave them one time.
-    final orderedTransactions = transactions.indexed.toList()
-      ..sort((a, b) {
-        final dateComparison = a.$2.date.compareTo(b.$2.date);
-        if (dateComparison != 0) return dateComparison;
-        final aBuy = _isBrokerBuy(a.$2);
-        final bBuy = _isBrokerBuy(b.$2);
-        if (aBuy != bBuy) return aBuy ? -1 : 1;
-        return aBuy ? a.$1.compareTo(b.$1) : a.$2.id.compareTo(b.$2.id);
-      });
-
-    for (final (index, transaction) in orderedTransactions) {
+    for (final (index, transaction) in _indexedReplayOrder(transactions)) {
       try {
         _validateTransaction(transaction);
         final transactionCurrency = transaction.asset.currency.toUpperCase();
@@ -290,6 +278,25 @@ class PortfolioAccounting {
       }),
       realizedEvents: List.unmodifiable(realizedEvents),
     );
+  }
+
+  static Iterable<TransactionRecord> inReplayOrder(
+    List<TransactionRecord> transactions,
+  ) => _indexedReplayOrder(transactions).map((entry) => entry.$2);
+
+  static List<(int, TransactionRecord)> _indexedReplayOrder(
+    List<TransactionRecord> transactions,
+  ) {
+    // Imported buys may be clamped to a same-day sell timestamp. Preserve
+    // their ledger order there, including when the broker gave them one time.
+    return transactions.indexed.toList()..sort((a, b) {
+      final dateComparison = a.$2.date.compareTo(b.$2.date);
+      if (dateComparison != 0) return dateComparison;
+      final aBuy = _isBrokerBuy(a.$2);
+      final bBuy = _isBrokerBuy(b.$2);
+      if (aBuy != bBuy) return aBuy ? -1 : 1;
+      return aBuy ? a.$1.compareTo(b.$1) : a.$2.id.compareTo(b.$2.id);
+    });
   }
 
   static void _validateTransaction(TransactionRecord transaction) {

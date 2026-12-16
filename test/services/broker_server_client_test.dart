@@ -7,10 +7,62 @@ import 'package:portfolio_journal/models/transaction_record.dart';
 import 'package:portfolio_journal/services/portfolio_server_client.dart';
 
 void main() {
+  test('posts 14a listings and keeps partial or empty close series', () async {
+    const listings = [
+      PortfolioServerMarketAsset(
+        ticker: 'ABC',
+        type: 'stock',
+        market: 'US',
+        currency: 'USD',
+      ),
+      PortfolioServerMarketAsset(
+        ticker: '123456',
+        type: 'etf',
+        market: 'KR',
+        currency: 'KRW',
+      ),
+    ];
+    final transport = _Transport({
+      'series': [
+        {
+          ...listings.first.toJson(),
+          'closes': [
+            {'date': '2026-06-01', 'close': 20},
+          ],
+        },
+        {...listings.last.toJson(), 'closes': []},
+      ],
+      'failedSymbols': ['ABC', '123456'],
+    }, delay: const Duration(milliseconds: 75));
+    final client = HttpPortfolioServerClient(
+      baseUrl: Uri.parse('http://127.0.0.1:8080/api'),
+      bearerToken: 'test-token',
+      timeout: const Duration(milliseconds: 50),
+      httpClient: transport,
+    );
+    addTearDown(client.close);
+    final start = DateTime.utc(2026, 6, 1);
+
+    expect(await client.fetchDailyCloses(assets: listings, start: start), {
+      'ABC': [(date: start, close: 20.0)],
+      '123456': [],
+    });
+    expect(transport.method, 'POST');
+    expect(transport.uri.path, '/api/v1/market-data/closes');
+    expect(
+      transport.request.headers.value(HttpHeaders.authorizationHeader),
+      'Bearer test-token',
+    );
+    expect(jsonDecode(transport.request.body), {
+      'start': '2026-06-01',
+      'assets': listings.map((asset) => asset.toJson()).toList(),
+    });
+  });
+
   test(
     'requests both brokers together and reads independent histories',
     () async {
-      final transport = _BrokerTransport([_history('toss'), _history('kis')]);
+      final transport = _Transport([_history('toss'), _history('kis')]);
       final histories = await _client(transport).fetchBrokerRecords();
       expect(transport.method, 'POST');
       expect(transport.uri.path, '/api/v1/brokers/records');
@@ -36,13 +88,13 @@ void main() {
     final toss = _history('toss')..remove('skippedUnsettled');
     final kis = _history('kis')..['skippedStockDividend'] = 'unavailable';
     final histories = await _client(
-      _BrokerTransport([toss, kis]),
+      _Transport([toss, kis]),
     ).fetchBrokerRecords();
     expect(histories.keys, [Broker.toss, Broker.kis]);
   });
 
   test('a broker failure rejects even a successful sibling history', () async {
-    final transport = _BrokerTransport([
+    final transport = _Transport([
       _history('toss'),
       {'broker': 'kis', 'error': 'unavailable'},
     ]);
@@ -61,7 +113,7 @@ void main() {
   test(
     'an unconfigured broker permits the configured broker to sync',
     () async {
-      final transport = _BrokerTransport([
+      final transport = _Transport([
         {'broker': 'toss', 'error': 'not-configured'},
         _history('kis'),
       ]);
@@ -90,8 +142,9 @@ Map<String, dynamic> _history(String broker) => {
   'fetchedAt': '2026-08-15T00:00:00Z',
 };
 
-class _BrokerTransport extends Fake implements HttpClient {
-  _BrokerTransport(Object payload) : request = _Request(payload);
+class _Transport extends Fake implements HttpClient {
+  _Transport(Object payload, {Duration delay = Duration.zero})
+    : request = _Request(payload, delay);
 
   final _Request request;
   late String method;
@@ -106,7 +159,8 @@ class _BrokerTransport extends Fake implements HttpClient {
 }
 
 class _Request extends Fake implements HttpClientRequest {
-  _Request(this.payload);
+  _Request(this.payload, this.delay);
+  final Duration delay;
   final Object payload;
   String body = '';
 
@@ -120,7 +174,10 @@ class _Request extends Fake implements HttpClientRequest {
   void write(Object? object) => body = object.toString();
 
   @override
-  Future<HttpClientResponse> close() async => _Response(payload);
+  Future<HttpClientResponse> close() async {
+    if (delay != Duration.zero) await Future<void>.delayed(delay);
+    return _Response(payload);
+  }
 }
 
 class _Headers extends Fake implements HttpHeaders {

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../models/asset.dart';
 import '../models/market_map.dart';
+import '../models/performance_market_history.dart';
 import '../models/transaction_record.dart';
 import 'broker_import.dart';
 
@@ -411,6 +412,13 @@ abstract class PortfolioServerMarketDataApi {
   });
 }
 
+abstract class PortfolioServerClosesApi {
+  Future<Map<String, List<DailyClose>>> fetchDailyCloses({
+    required List<PortfolioServerMarketAsset> assets,
+    required DateTime start,
+  });
+}
+
 abstract class PortfolioServerBrokerApi {
   Future<Map<Broker, BrokerHistory>> fetchBrokerRecords();
 }
@@ -447,6 +455,7 @@ class HttpPortfolioServerClient
     implements
         PortfolioServerApi,
         PortfolioServerMarketDataApi,
+        PortfolioServerClosesApi,
         PortfolioServerBrokerApi {
   factory HttpPortfolioServerClient({
     required Uri baseUrl,
@@ -643,6 +652,63 @@ class HttpPortfolioServerClient
   }
 
   @override
+  Future<Map<String, List<DailyClose>>> fetchDailyCloses({
+    required List<PortfolioServerMarketAsset> assets,
+    required DateTime start,
+  }) async {
+    const limit = Duration(seconds: 60);
+    final response = await _request(
+      'POST',
+      uri: _endpointUri('/v1/market-data/closes'),
+      requestTimeout: limit,
+      body: {
+        'start': start.toIso8601String().split('T').first,
+        'assets': [for (final asset in assets) asset.toJson()],
+      },
+    );
+    final Map<String, dynamic> json = await _decodeSuccess(
+      response,
+      responseTimeout: limit,
+    );
+    final series = json['series'];
+    if (series is! List || series.length != assets.length) {
+      throw const FormatException('Missing daily close series.');
+    }
+    // failedSymbols describes coverage. Partial series are still usable.
+    final result = <String, List<DailyClose>>{};
+    for (final (index, item) in series.indexed) {
+      final entry = _jsonMap(item);
+      final asset = assets[index];
+      final points = entry['closes'];
+      final identityMatches = asset.toJson().entries.every(
+        (field) => entry[field.key] == field.value,
+      );
+      if (!identityMatches || points is! List) {
+        throw const FormatException('Invalid daily close series.');
+      }
+      final closes = <DailyClose>[];
+      for (final item in points) {
+        final point = _jsonMap(item);
+        final label = point['date'];
+        final date = label is String
+            ? DateTime.tryParse('${label}T00:00:00Z')
+            : null;
+        final close = _positiveDouble(point['close']);
+        if (date == null ||
+            date.toIso8601String().split('T').first != label ||
+            date.isBefore(start) ||
+            (closes.isNotEmpty && !date.isAfter(closes.last.date)) ||
+            close == null) {
+          throw const FormatException('Invalid daily close.');
+        }
+        closes.add((date: date, close: close));
+      }
+      result[asset.ticker] = List.unmodifiable(closes);
+    }
+    return Map.unmodifiable(result);
+  }
+
+  @override
   Future<MarketMap> fetchMarketMap(String market) async {
     final response = await _request(
       'POST',
@@ -760,9 +826,13 @@ class HttpPortfolioServerClient
     return baseUrl.replace(path: '$basePath$endpointPath');
   }
 
-  Future<T> _decodeSuccess<T>(HttpClientResponse response) async {
+  Future<T> _decodeSuccess<T>(
+    HttpClientResponse response, {
+    Duration? responseTimeout,
+  }) async {
+    final limit = responseTimeout ?? timeout;
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      await _transport(() => response.drain<void>().timeout(timeout));
+      await _transport(() => response.drain<void>().timeout(limit));
       final message = switch (response.statusCode) {
         HttpStatus.unauthorized || HttpStatus.forbidden =>
           'The portfolio server rejected the configured credential.',
@@ -772,15 +842,18 @@ class HttpPortfolioServerClient
       };
       throw PortfolioServerException(message, statusCode: response.statusCode);
     }
-    return _transport(() => _readBody<T>(response));
+    return _transport(() => _readBody<T>(response, responseTimeout: limit));
   }
 
   Future<Map<String, dynamic>> _decodeBody(HttpClientResponse response) =>
       _transport(() => _readBody(response));
 
-  Future<T> _readBody<T>(HttpClientResponse response) async {
+  Future<T> _readBody<T>(
+    HttpClientResponse response, {
+    Duration? responseTimeout,
+  }) async {
     final bytes = <int>[];
-    await for (final chunk in response.timeout(timeout)) {
+    await for (final chunk in response.timeout(responseTimeout ?? timeout)) {
       bytes.addAll(chunk);
       if (bytes.length > _maximumResponseBytes) {
         throw const PortfolioServerException(

@@ -1,10 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/models.dart';
+import 'package:portfolio_journal/models/performance_market_history.dart';
 import 'package:portfolio_journal/repositories/local_json_investment_repository.dart';
 import 'package:portfolio_journal/services/market_data_service.dart';
-import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   late Directory temporaryDirectory;
@@ -22,6 +23,64 @@ void main() {
       await temporaryDirectory.delete(recursive: true);
     }
   });
+
+  test(
+    'performance market history is reused until its coverage changes',
+    () async {
+      final service = _PerformanceMarketService();
+      final repository = await LocalJsonInvestmentRepository.open(
+        storageFile: storageFile,
+        marketDataService: service,
+      );
+      addTearDown(repository.close);
+      final today = DateTime.utc(2026, 7, 1);
+      Future<void> load(DateTime now, {bool retry = false}) async {
+        expect(
+          await repository.getPerformanceHistory(
+            await repository.getSnapshot(),
+            now: now,
+            retry: retry,
+          ),
+          isNotNull,
+        );
+      }
+
+      await repository.addTransaction(_buy(_asset, id: 'first'));
+      await load(today);
+      await repository.addTransaction(
+        _buy(_asset, id: 'second', date: DateTime.utc(2025, 2)),
+      );
+      await load(today);
+      expect(service.requests.length, 1);
+
+      await repository.addTransaction(
+        _buy(_asset, id: 'earlier', date: DateTime.utc(2024, 2)),
+      );
+      await load(today);
+      expect(service.requests.last.start, DateTime.utc(2024, 2));
+      const other = Asset(
+        ticker: 'OTHER',
+        name: 'Other',
+        type: AssetType.etf,
+        market: 'US',
+        sector: '',
+      );
+      await repository.addTransaction(_buy(other, id: 'other'));
+      await load(today);
+      expect(
+        service.requests.last.tickers,
+        unorderedEquals([_asset.ticker, 'OTHER']),
+      );
+
+      await load(today.add(const Duration(hours: 15))); // Midnight in Korea.
+      expect(service.requests.length, 4);
+      await repository.refreshMarketData();
+      await load(today.add(const Duration(hours: 15)));
+      expect(service.requests.length, 5);
+      await load(today.add(const Duration(hours: 15)), retry: true);
+      expect(service.requests.length, 6);
+    },
+  );
 
   test('creates an empty portfolio-only schema v5 store', () async {
     final repository = await LocalJsonInvestmentRepository.open(
@@ -859,5 +918,23 @@ class _TrackingMarketDataService extends MarketDataService {
   }) async {
     requestedTickers = [asset.ticker];
     return AssetPriceHistory.unavailable(asset: asset, range: range);
+  }
+}
+
+class _PerformanceMarketService extends _FakeMarketDataService {
+  _PerformanceMarketService() : super(const {});
+  final requests = <({DateTime start, List<String> tickers})>[];
+
+  @override
+  Future<PerformanceMarketHistory> fetchPerformanceMarketHistory(
+    List<Asset> assets, {
+    required DateTime start,
+  }) async {
+    requests.add((start: start, tickers: assets.map((a) => a.ticker).toList()));
+    return PerformanceMarketHistory(
+      closes: const {},
+      usdKrw: [(date: DateTime.utc(2020), close: 1400)],
+      benchmarks: const {},
+    );
   }
 }

@@ -1,14 +1,18 @@
+import 'dart:async';
 import 'dart:io';
-import 'package:flutter/material.dart';
-import '../services/portfolio_server_client.dart';
-import '../widgets/data_state_views.dart';
 
+import 'package:flutter/material.dart';
+
+import '../accounting/performance_history.dart';
 import '../charts/allocation_pie.dart';
+import '../charts/asset_trend_chart.dart';
 import '../models/models.dart';
 import '../repositories/investment_repository.dart';
+import '../services/portfolio_server_client.dart';
 import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
+import '../widgets/data_state_views.dart';
 import '../widgets/freshness_status.dart';
 import '../widgets/section_panel.dart';
 import 'asset_detail_screen.dart';
@@ -36,11 +40,28 @@ class DashboardScreen extends StatefulWidget {
 class DashboardScreenState extends State<DashboardScreen> {
   late Future<_DashboardData> _future;
   bool _refreshInFlight = false;
+  Timer? _historyDayTimer;
 
   @override
   void initState() {
     super.initState();
     _future = _load();
+    _scheduleHistoryDay();
+  }
+
+  void _scheduleHistoryDay() {
+    final now = DateTime.now();
+    _historyDayTimer = Timer(nextKoreanMidnight(now).difference(now), () {
+      if (!mounted) return;
+      if (!_refreshInFlight) _retry();
+      _scheduleHistoryDay();
+    });
+  }
+
+  @override
+  void dispose() {
+    _historyDayTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -53,17 +74,75 @@ class DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<_DashboardData> _load() async {
-    final snapshot = await widget.repository.getSnapshot();
-    final marketIndicators = await _loadMarketIndicators();
+    final repository = widget.repository;
+    return _withHistory(repository, await repository.getSnapshot());
+  }
+
+  Future<_DashboardData> _withHistory(
+    InvestmentRepository repository,
+    PortfolioSnapshot snapshot,
+  ) async {
+    final history = _loadHistory(repository, snapshot);
     return _DashboardData(
       snapshot: snapshot,
-      marketIndicators: marketIndicators,
+      marketIndicators: await _loadMarketIndicators(repository),
+      history: history,
+      hasTransactions:
+          snapshot.holdings.isEmpty &&
+          snapshot.cashBalances.values.every((balance) => balance == 0) &&
+          await _hasTransactions(repository),
     );
   }
 
-  Future<List<MarketIndicator>> _loadMarketIndicators() async {
+  Future<bool> _hasTransactions(InvestmentRepository repository) async {
     try {
-      final indicators = await widget.repository.getMarketIndicators();
+      return (await repository.getTransactions()).isNotEmpty;
+    } on Exception {
+      return false;
+    }
+  }
+
+  Future<PerformanceHistory?> _loadHistory(
+    InvestmentRepository repository,
+    PortfolioSnapshot snapshot, {
+    bool retry = false,
+  }) async {
+    if (repository.storageStatus.isReadOnlyCache) return null;
+    try {
+      return await repository.getPerformanceHistory(
+        snapshot,
+        now: DateTime.now(),
+        retry: retry,
+      );
+    } on Exception {
+      return null;
+    }
+  }
+
+  Future<void> _retryHistory(_DashboardData data) async {
+    final repository = widget.repository;
+    if (repository.storageStatus.isReadOnlyCache) {
+      try {
+        if (await repository.reconnect() &&
+            mounted &&
+            widget.repository == repository) {
+          _retry();
+        }
+      } on Exception {
+        // Leave the chart error visible when reconnection fails.
+      }
+      return;
+    }
+    setState(() {
+      data.history = _loadHistory(repository, data.snapshot, retry: true);
+    });
+  }
+
+  Future<List<MarketIndicator>> _loadMarketIndicators(
+    InvestmentRepository repository,
+  ) async {
+    try {
+      final indicators = await repository.getMarketIndicators();
       if (indicators.isNotEmpty) return indicators;
     } on IOException {
       // Optional market indicators may be unavailable offline.
@@ -74,15 +153,12 @@ class DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<_DashboardData> _refreshAndLoad({required bool marketDataOnly}) async {
+    final repository = widget.repository;
     try {
       final snapshot = marketDataOnly
-          ? await widget.repository.refreshMarketData()
-          : await widget.repository.refresh();
-      final marketIndicators = await _loadMarketIndicators();
-      return _DashboardData(
-        snapshot: snapshot,
-        marketIndicators: marketIndicators,
-      );
+          ? await repository.refreshMarketData()
+          : await repository.refresh();
+      return await _withHistory(repository, snapshot);
     } catch (_) {
       return await _load();
     } finally {
@@ -148,36 +224,70 @@ class DashboardScreenState extends State<DashboardScreen> {
         if (!snapshot.hasData) return const _DashboardLoadingState();
 
         final data = snapshot.data!;
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final layout = AdaptiveLayout.of(
-              context,
-              width: constraints.maxWidth,
-            );
-            return SingleChildScrollView(
-              padding: layout.screenPadding,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (data.marketIndicators.isNotEmpty) ...[
-                    _MarketIndicatorStrip(
-                      indicators: data.marketIndicators,
-                      onSelected: _openIndicator,
-                    ),
-                    SizedBox(height: layout.sectionGap),
-                  ],
-                  _DashboardValueHeader(data: data),
-                  SizedBox(height: layout.sectionGap),
-                  if (data.hasPortfolioData)
-                    _DashboardAllocation(
-                      snapshot: data.snapshot,
-                      currencyMode: widget.holdingsCurrencyMode,
-                      onHoldingSelected: _openAsset,
-                    )
-                  else
-                    const _EmptyPortfolioState(),
-                ],
-              ),
+        return FutureBuilder<PerformanceHistory?>(
+          future: data.history,
+          builder: (context, historyState) {
+            final loading =
+                historyState.connectionState != ConnectionState.done;
+            final history =
+                loading || widget.repository.storageStatus.isReadOnlyCache
+                ? null
+                : historyState.data;
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                final layout = AdaptiveLayout.of(
+                  context,
+                  width: constraints.maxWidth,
+                );
+                return SingleChildScrollView(
+                  padding: layout.screenPadding,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (data.marketIndicators.isNotEmpty) ...[
+                        _MarketIndicatorStrip(
+                          indicators: data.marketIndicators,
+                          onSelected: _openIndicator,
+                        ),
+                        SizedBox(height: layout.sectionGap),
+                      ],
+                      _DashboardValueHeader(data: data, history: history),
+                      SizedBox(height: layout.sectionGap),
+                      if (data.hasPortfolioData ||
+                          data.hasTransactions ||
+                          history != null) ...[
+                        SectionPanel(
+                          title: 'Asset trend',
+                          child: history != null
+                              ? AssetTrendChart(history: history)
+                              : loading
+                              ? const LinearProgressIndicator()
+                              : Wrap(
+                                  spacing: AppTheme.space8,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    const Text('History unavailable'),
+                                    TextButton(
+                                      onPressed: () => _retryHistory(data),
+                                      child: const Text('Retry'),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                        SizedBox(height: layout.sectionGap),
+                      ],
+                      if (data.hasPortfolioData)
+                        _DashboardAllocation(
+                          snapshot: data.snapshot,
+                          currencyMode: widget.holdingsCurrencyMode,
+                          onHoldingSelected: _openAsset,
+                        )
+                      else
+                        const _EmptyPortfolioState(),
+                    ],
+                  ),
+                );
+              },
             );
           },
         );
@@ -377,9 +487,10 @@ class _MarketIndicatorItem extends StatelessWidget {
 }
 
 class _DashboardValueHeader extends StatelessWidget {
-  const _DashboardValueHeader({required this.data});
+  const _DashboardValueHeader({required this.data, required this.history});
 
   final _DashboardData data;
+  final PerformanceHistory? history;
 
   @override
   Widget build(BuildContext context) {
@@ -414,22 +525,56 @@ class _DashboardValueHeader extends StatelessWidget {
             spacing: AppTheme.space16,
             runSpacing: AppTheme.space4,
             children: [
-              Text(
-                '${formatSignedCurrency(data.snapshot.dayChangeValue)} (${formatSignedPercent(data.snapshot.dayChangePercent)}) Today',
-                style: textTheme.bodyMedium?.copyWith(
-                  color: AppTheme.changeColor(data.snapshot.dayChangeValue),
-                ),
+              _ReturnMetric(
+                label: 'Today',
+                amount: history?.today.amount ?? data.snapshot.dayChangeValue,
+                rate: history?.today.rate ?? data.snapshot.dayChangePercent,
               ),
-              Text(
-                '${formatSignedCurrency(data.snapshot.totalReturn)} Total return',
-                style: textTheme.bodyMedium?.copyWith(
-                  color: AppTheme.changeColor(data.snapshot.totalReturn),
+              if (history case final history?)
+                _ReturnMetric(
+                  label: 'This month',
+                  amount: history.thisMonth.amount,
+                  rate: history.thisMonth.rate,
                 ),
+              _ReturnMetric(
+                label: 'Total return',
+                amount: data.snapshot.totalReturn,
+                rate: history?.totalRate,
               ),
             ],
           ),
           const SizedBox(height: AppTheme.space12),
           _DashboardValueBreakdown(snapshot: data.snapshot),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReturnMetric extends StatelessWidget {
+  const _ReturnMetric({required this.label, required this.amount, this.rate});
+
+  final String label;
+  final double amount;
+  final double? rate;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context).textTheme;
+    return Text.rich(
+      TextSpan(
+        style: theme.bodyMedium,
+        children: [
+          TextSpan(text: '$label  ', style: theme.labelMedium),
+          TextSpan(
+            text: formatSignedCurrency(amount),
+            style: TextStyle(color: AppTheme.changeColor(amount)),
+          ),
+          if (rate case final rate?)
+            TextSpan(
+              text: ' (${formatSignedPercent(rate)})',
+              style: TextStyle(color: AppTheme.changeColor(rate)),
+            ),
         ],
       ),
     );
@@ -589,13 +734,17 @@ class _SkeletonBox extends StatelessWidget {
 }
 
 class _DashboardData {
-  const _DashboardData({
+  _DashboardData({
     required this.snapshot,
     required this.marketIndicators,
+    required this.history,
+    required this.hasTransactions,
   });
 
   final PortfolioSnapshot snapshot;
   final List<MarketIndicator> marketIndicators;
+  Future<PerformanceHistory?> history;
+  final bool hasTransactions;
 
   bool get hasPortfolioData =>
       snapshot.holdings.isNotEmpty ||

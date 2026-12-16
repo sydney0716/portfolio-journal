@@ -7,6 +7,7 @@ import '../models/asset_price_history.dart';
 import '../models/market_indicator.dart';
 import '../models/market_map.dart';
 import '../models/portfolio_snapshot.dart';
+import '../models/performance_market_history.dart';
 import 'portfolio_server_client.dart';
 
 abstract class MarketDataService {
@@ -16,6 +17,12 @@ abstract class MarketDataService {
   Future<MarketMap?> fetchMarketMap(String market) async => null;
 
   Future<List<Asset>> searchAssets(String query) async => const [];
+
+  Future<PerformanceMarketHistory> fetchPerformanceMarketHistory(
+    List<Asset> assets, {
+    required DateTime start,
+  }) async =>
+      throw const MarketDataException('Performance history is unavailable.');
 
   Future<MarketDataSnapshot> fetchSnapshot(
     Iterable<Asset> assets, {
@@ -112,6 +119,14 @@ class CompositeMarketDataService extends MarketDataService {
   @override
   Future<List<Asset>> searchAssets(String query) =>
       securitiesAndFx?.searchAssets(query) ?? super.searchAssets(query);
+
+  @override
+  Future<PerformanceMarketHistory> fetchPerformanceMarketHistory(
+    List<Asset> assets, {
+    required DateTime start,
+  }) =>
+      securitiesAndFx?.fetchPerformanceMarketHistory(assets, start: start) ??
+      super.fetchPerformanceMarketHistory(assets, start: start);
 
   @override
   Future<MarketDataSnapshot> fetchSnapshot(
@@ -240,6 +255,93 @@ class ServerMarketDataService extends MarketDataService {
   const ServerMarketDataService(this._api);
 
   final PortfolioServerMarketDataApi _api;
+
+  @override
+  Future<PerformanceMarketHistory> fetchPerformanceMarketHistory(
+    List<Asset> assets, {
+    required DateTime start,
+  }) async {
+    final api = _api;
+    if (api is! PortfolioServerClosesApi) {
+      return super.fetchPerformanceMarketHistory(assets, start: start);
+    }
+    final closesApi = api as PortfolioServerClosesApi;
+    final listings = [
+      for (final asset in assets)
+        PortfolioServerMarketAsset(
+          ticker: asset.ticker,
+          type: asset.type.name,
+          market: asset.isKoreanListing ? 'KR' : 'US',
+          currency: asset.currency.toUpperCase(),
+        ),
+    ];
+    const batchSize = 100;
+    final closes = <String, List<DailyClose>>{};
+    final benchmarks = <PerformanceBenchmark, List<DailyClose>>{};
+    late final List<DailyClose> usdKrw;
+    await Future.wait<void>([
+      _performanceCandles(
+        const Asset(
+          ticker: 'USD_KRW',
+          name: 'USD/KRW',
+          type: AssetType.other,
+          market: 'INDICATOR',
+          sector: '',
+          currency: 'KRW',
+        ),
+        adjusted: false,
+      ).then((data) => usdKrw = data),
+      for (final benchmark in PerformanceBenchmark.values)
+        _performanceCandles(
+          Asset(
+            ticker: benchmark.ticker,
+            name: benchmark.label,
+            type: AssetType.etf,
+            market: 'US',
+            sector: '',
+          ),
+          adjusted: true,
+        ).then((data) => benchmarks[benchmark] = data),
+      (() async {
+        for (var index = 0; index < listings.length; index += batchSize) {
+          closes.addAll(
+            await closesApi.fetchDailyCloses(
+              assets: listings.skip(index).take(batchSize).toList(),
+              start: start,
+            ),
+          );
+        }
+      })(),
+    ], eagerError: true);
+    return PerformanceMarketHistory(
+      closes: closes,
+      usdKrw: usdKrw,
+      benchmarks: benchmarks,
+    );
+  }
+
+  Future<List<DailyClose>> _performanceCandles(
+    Asset asset, {
+    required bool adjusted,
+  }) async {
+    final history = adjusted
+        ? await fetchHistory(asset, range: MarketHistoryRange.all)
+        : await _fetchHistory(
+            asset,
+            type: 'indicator',
+            range: MarketHistoryRange.all,
+            interval: MarketHistoryInterval.oneDay,
+          );
+    if (!history.hasCandles ||
+        history.adjusted != adjusted ||
+        history.freshness.status.isProblem) {
+      throw const MarketDataException('Performance history is unavailable.');
+    }
+    return [
+      for (final candle in history.candles)
+        (date: candle.time, close: candle.close),
+    ];
+  }
 
   @override
   Future<MarketMap?> fetchMarketMap(String market) async {

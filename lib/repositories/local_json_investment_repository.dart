@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import '../accounting/performance_history.dart';
 import '../models/models.dart';
+import '../models/performance_market_history.dart';
 import '../services/market_data_service.dart';
 import '../services/serial_operation_queue.dart';
 import 'durable_json_file.dart';
@@ -32,6 +34,14 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
   final MarketDataService _marketDataService;
   final JsonWriteCheckpoint? writeCheckpoint;
   final _operations = SerialOperationQueue();
+
+  ({
+    DateTime day,
+    DateTime start,
+    Set<(String, AssetType, String, String)> assets,
+    Future<PerformanceMarketHistory> data,
+  })?
+  _performanceMarket;
 
   static Future<LocalJsonInvestmentRepository> open({
     File? storageFile,
@@ -143,6 +153,59 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
   }
 
   @override
+  Future<PerformanceHistory?> getPerformanceHistory(
+    PortfolioSnapshot live, {
+    required DateTime now,
+    bool retry = false,
+  }) async {
+    final state = _state;
+    final today = koreanDay(now);
+    final transactions = state.transactions
+        .where((tx) => !koreanDay(tx.date).isAfter(today))
+        .toList();
+    if (transactions.isEmpty) return null;
+    final start = transactions
+        .map((tx) => koreanDay(tx.date))
+        .reduce((a, b) => a.isBefore(b) ? a : b);
+    final assets = {
+      for (final tx in transactions)
+        if ((tx.asset.type == AssetType.stock ||
+                tx.asset.type == AssetType.etf) &&
+            (tx.asset.isKoreanListing ||
+                tx.asset.market.trim().toUpperCase() == 'US'))
+          tx.asset.ticker: tx.asset,
+    };
+    final identities = {
+      for (final asset in assets.values)
+        (asset.ticker, asset.type, asset.market, asset.currency),
+    };
+    var cached = _performanceMarket;
+    if (retry ||
+        cached == null ||
+        cached.day != today ||
+        cached.start.isAfter(start) ||
+        !cached.assets.containsAll(identities)) {
+      cached = (
+        day: today,
+        start: start,
+        assets: identities,
+        data: _marketDataService.fetchPerformanceMarketHistory(
+          assets.values.toList(),
+          start: start,
+        ),
+      );
+      _performanceMarket = cached;
+    }
+    return PerformanceHistory.calculate(
+      transactions: transactions,
+      openingCash: state.cashBalances,
+      live: live,
+      market: await cached.data,
+      today: today,
+    );
+  }
+
+  @override
   Future<List<MarketIndicator>> getMarketIndicators() async {
     return List.unmodifiable(_state.marketIndicators);
   }
@@ -156,9 +219,13 @@ class LocalJsonInvestmentRepository extends InvestmentRepository {
   Future<PortfolioSnapshot> refreshMarketData({
     Set<MarketDataCategory> categories = allMarketDataCategories,
   }) {
-    return _serializeOperation(
-      () => _refreshMarketDataNow(categories: categories),
-    );
+    return _serializeOperation(() async {
+      try {
+        return await _refreshMarketDataNow(categories: categories);
+      } finally {
+        _performanceMarket = null;
+      }
+    });
   }
 
   @override

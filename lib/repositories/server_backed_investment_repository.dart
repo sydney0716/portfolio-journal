@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import '../accounting/performance_history.dart';
 import '../models/models.dart';
 import '../services/broker_import.dart';
 import '../services/market_data_service.dart';
@@ -270,6 +271,21 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
     return _serializeOperation(
       () => _cache.refreshMarketData(categories: categories),
     );
+  }
+
+  @override
+  Future<PerformanceHistory?> getPerformanceHistory(
+    PortfolioSnapshot live, {
+    required DateTime now,
+    bool retry = false,
+  }) async {
+    if (!_serverAvailable) return null;
+    final history = await _cache.getPerformanceHistory(
+      live,
+      now: now,
+      retry: retry,
+    );
+    return _serverAvailable ? history : null;
   }
 
   @override

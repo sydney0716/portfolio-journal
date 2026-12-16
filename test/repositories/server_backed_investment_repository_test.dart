@@ -766,6 +766,14 @@ void main() {
 
       expect((await repository.getTransactions()).single.id, 'remote-buy');
       expect(repository.storageStatus.isReadOnlyCache, isTrue);
+      expect(
+        await repository.getPerformanceHistory(
+          await repository.getSnapshot(),
+          now: DateTime.utc(2026, 12, 16),
+          retry: true,
+        ),
+        isNull,
+      );
       final history = await repository.fetchIndicatorHistory(
         const MarketIndicator(
           id: 'SP500',

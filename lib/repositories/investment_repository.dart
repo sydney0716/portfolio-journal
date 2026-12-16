@@ -1,3 +1,4 @@
+import '../accounting/performance_history.dart';
 import '../models/models.dart';
 import '../services/broker_import.dart';
 
@@ -64,6 +65,12 @@ abstract class InvestmentRepository {
   Future<PortfolioSnapshot> refreshMarketData({
     Set<MarketDataCategory> categories = allMarketDataCategories,
   }) => refresh();
+  Future<PerformanceHistory?> getPerformanceHistory(
+    PortfolioSnapshot live, {
+    required DateTime now,
+    bool retry = false,
+  }) async => null;
+
   Future<AssetPriceHistory> fetchAssetPriceHistory(
     Asset asset, {
     MarketHistoryRange range = MarketHistoryRange.sixMonths,

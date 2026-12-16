@@ -1,12 +1,58 @@
+import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/asset.dart';
 import 'package:portfolio_journal/models/asset_price_history.dart';
+import 'package:portfolio_journal/models/market_map.dart';
+import 'package:portfolio_journal/models/performance_market_history.dart';
 import 'package:portfolio_journal/models/portfolio_snapshot.dart';
 import 'package:portfolio_journal/services/market_data_service.dart';
 import 'package:portfolio_journal/services/portfolio_server_client.dart';
-import 'package:flutter_test/flutter_test.dart';
-import 'package:portfolio_journal/models/market_map.dart';
 
 void main() {
+  test(
+    'loads adjusted ETFs and unadjusted FX alongside batched closes',
+    () async {
+      final api = _PerformanceApi();
+      final service = CompositeMarketDataService(
+        securitiesAndFx: ServerMarketDataService(api),
+      );
+      addTearDown(service.close);
+      final start = DateTime.utc(2026, 5, 1);
+      final assets = [
+        for (var i = 0; i < 101; i++)
+          Asset(
+            ticker: 'ETF$i',
+            name: '',
+            type: AssetType.etf,
+            market: 'KR',
+            sector: '',
+            currency: 'KRW',
+          ),
+      ];
+      final result = await service.fetchPerformanceMarketHistory(
+        assets,
+        start: start,
+      );
+      expect(api.closesBatches.map((batch) => batch.assets.length), [100, 1]);
+      expect(api.closesBatches.map((batch) => batch.start), [start, start]);
+      expect(api.closesBatches.first.assets.first.market, 'KR');
+      expect(
+        api.requests,
+        unorderedEquals([
+          ('USD_KRW', 'indicator', 'ALL', '1d'),
+          ('SPY', 'etf', 'ALL', '1d'),
+          ('ONEQ', 'etf', 'ALL', '1d'),
+          ('AGG', 'etf', 'ALL', '1d'),
+        ]),
+      );
+      expect(result.usdKrw.single.close, 1340);
+      expect(
+        result.benchmarks.keys,
+        unorderedEquals(PerformanceBenchmark.values),
+      );
+      expect(result.closes.length, 101);
+    },
+  );
+
   test('parses Upbit KRW crypto ticker payload fields', () {
     final quote = MarketQuote.fromUpbitJson({
       'market': 'KRW-BTC',
@@ -377,6 +423,53 @@ class _FakeServerMarketDataApi implements PortfolioServerMarketDataApi {
           low: 181,
           close: 182,
           volume: 11234567,
+        ),
+      ],
+      failedSymbols: const [],
+    );
+  }
+}
+
+class _PerformanceApi extends _FakeServerMarketDataApi
+    implements PortfolioServerClosesApi {
+  final requests = <(String, String, String, String)>[];
+  final closesBatches =
+      <({List<PortfolioServerMarketAsset> assets, DateTime start})>[];
+
+  @override
+  Future<Map<String, List<DailyClose>>> fetchDailyCloses({
+    required List<PortfolioServerMarketAsset> assets,
+    required DateTime start,
+  }) async {
+    closesBatches.add((assets: assets, start: start));
+    return {for (final asset in assets) asset.ticker: []};
+  }
+
+  @override
+  Future<PortfolioServerMarketHistory> fetchMarketHistory({
+    required PortfolioServerMarketAsset asset,
+    required String range,
+    required String interval,
+  }) async {
+    requests.add((asset.ticker, asset.type, range, interval));
+    final fx = asset.type == 'indicator';
+    final close = fx ? 1340.0 : 100.0;
+    return PortfolioServerMarketHistory(
+      provider: 'yfinance',
+      providerSymbol: asset.ticker,
+      interval: interval,
+      range: range,
+      currency: asset.currency,
+      adjusted: !fx,
+      asOf: DateTime.utc(2026, 7, 1),
+      freshness: const PortfolioServerMarketHistoryFreshness(status: 'cached'),
+      candles: [
+        PortfolioServerMarketCandle(
+          time: DateTime.utc(2026, 7, 1),
+          open: close,
+          high: close,
+          low: close,
+          close: close,
         ),
       ],
       failedSymbols: const [],
