@@ -459,17 +459,19 @@ void main() {
     await tester.pump(const Duration(hours: 1));
     expect(find.text('Sync issue'), findsOneWidget);
     const warning = '2026-03-02 USD: Unpaired exchange';
+    const tradeWarning = '2026-03-02 PORT: No matching Toss order';
     repository.syncs.last.complete((
       changed: true,
       holdingsMismatches: [
         (ticker: 'PORT', ledgerQuantity: 2.0, brokerQuantity: 3.0),
       ],
       unpairedExchanges: [warning],
+      tradeDateIssues: [tradeWarning],
     ));
     await tester.pumpAndSettle();
     expect(
       find.byTooltip(
-        '$warning\nHoldings mismatches\nPORT: ledger 2.0, broker 3.0',
+        '$warning\n$tradeWarning\nHoldings mismatches\nPORT: ledger 2.0, broker 3.0',
       ),
       findsOneWidget,
     );
@@ -484,10 +486,11 @@ void main() {
     repository.syncs.last.complete((
       changed: false,
       holdingsMismatches: <BrokerHoldingMismatch>[],
-      unpairedExchanges: [warning],
+      unpairedExchanges: <String>[],
+      tradeDateIssues: ['Toss trade dates unavailable'],
     ));
     await tester.pumpAndSettle();
-    expect(find.byTooltip(warning), findsOneWidget);
+    expect(find.byTooltip('Toss trade dates unavailable'), findsOneWidget);
 
     await tester.pump(const Duration(hours: 1));
     repository.syncs.last.complete(_unchangedBrokerSync);
@@ -640,6 +643,7 @@ const BrokerSyncOutcome _unchangedBrokerSync = (
   changed: false,
   holdingsMismatches: [],
   unpairedExchanges: [],
+  tradeDateIssues: [],
 );
 
 class _BackgroundBrokerRepository extends MockInvestmentRepository {

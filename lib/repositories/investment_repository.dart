@@ -6,6 +6,7 @@ typedef BrokerSyncOutcome = ({
   bool changed,
   List<BrokerHoldingMismatch> holdingsMismatches,
   List<String> unpairedExchanges,
+  List<String> tradeDateIssues,
 });
 
 class RepositoryStorageStatus {

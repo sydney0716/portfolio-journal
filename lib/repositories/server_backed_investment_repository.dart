@@ -394,11 +394,9 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
       records: histories[Broker.toss]?.records ?? const [],
       kisRecords: histories[Broker.kis]?.records ?? const [],
       catalog: catalog,
+      tradeDatesAvailable: histories[Broker.toss]?.tradeDatesAvailable ?? true,
     );
-    final transactions = mergeBrokerTransactions(
-      existing,
-      imported.transactions,
-    );
+    final transactions = imported.mergeWith(existing);
     final referencedTickers = {
       for (final asset in catalog) asset.ticker,
       for (final transaction in transactions) ...[
@@ -453,6 +451,7 @@ class ServerBackedInvestmentRepository extends InvestmentRepository {
       changed: changed,
       holdingsMismatches: holdingsMismatches,
       unpairedExchanges: imported.unpairedExchanges,
+      tradeDateIssues: imported.tradeDateIssues,
     );
   }
 

@@ -582,14 +582,17 @@ class HttpPortfolioServerClient
   static BrokerHistory _brokerHistory(Map<String, dynamic> result) {
     final records = result['records'];
     final holdings = result['holdings'];
+    final tradeDatesAvailable = result['tradeDatesAvailable'];
     if (records is! List ||
         holdings is! List ||
+        (tradeDatesAvailable != null && tradeDatesAvailable is! bool) ||
         !records.every((item) => item is Map<String, dynamic>)) {
       throw const FormatException('Invalid broker history response.');
     }
     return (
       records: records.cast<Map<String, dynamic>>(),
       holdings: [for (final row in holdings) _brokerHolding(_jsonMap(row))],
+      tradeDatesAvailable: tradeDatesAvailable as bool? ?? false,
     );
   }
 

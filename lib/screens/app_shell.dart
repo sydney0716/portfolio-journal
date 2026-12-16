@@ -526,6 +526,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final mismatches = result.holdingsMismatches;
       final issues = [
         ...result.unpairedExchanges,
+        ...result.tradeDateIssues,
         if (mismatches.isNotEmpty) ...[
           'Holdings mismatches',
           for (final mismatch in mismatches)

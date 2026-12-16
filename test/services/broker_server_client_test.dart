@@ -91,6 +91,30 @@ void main() {
       _Transport([toss, kis]),
     ).fetchBrokerRecords();
     expect(histories.keys, [Broker.toss, Broker.kis]);
+    expect(histories[Broker.toss]!.tradeDatesAvailable, isFalse);
+  });
+
+  test('carries Toss fill time and order history availability', () async {
+    for (final available in [true, false]) {
+      final trades = [
+        {
+          'type': 'BUY',
+          'filledAt': available ? '2026-08-13T10:00:00+09:00' : null,
+        },
+      ];
+      final histories = await _client(
+        _Transport([
+          {
+            ..._history('toss'),
+            'records': trades,
+            'tradeDatesAvailable': available,
+          },
+          _history('kis'),
+        ]),
+      ).fetchBrokerRecords();
+      expect(histories[Broker.toss]!.tradeDatesAvailable, available);
+      expect(histories[Broker.toss]!.records, trades);
+    }
   });
 
   test('a broker failure rejects even a successful sibling history', () async {

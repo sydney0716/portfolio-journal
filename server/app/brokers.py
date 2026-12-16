@@ -1,6 +1,7 @@
 import re
 from bisect import bisect_right
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, DecimalException
@@ -13,7 +14,7 @@ from pydantic import ValidationError
 
 from .kis import KST, KisClient, KisUnavailable
 from .models import BrokerHolding, BrokerRecord, BrokerRecords, BrokerRecordsUnavailable
-from .toss import TossClient, TossUnavailable
+from .toss import TossClient, TossUnavailable, _number, _object, _text
 
 _TOSS_NAMES_BY_ISIN = {"US9314271084": "Walgreens Boots Alliance"}
 
@@ -78,6 +79,7 @@ def _fetch_toss_records(client: TossClient) -> BrokerRecords:
         if isinstance(row.get("symbol"), str) and isinstance(row.get("currency"), str)
     }
     records = []
+    trades = []
     for row in settled:
         symbol = row.get("symbol")
         currency = row.get("currency")
@@ -89,6 +91,7 @@ def _fetch_toss_records(client: TossClient) -> BrokerRecords:
         record["price"] = row.get("filledPrice")
         record["name"] = stock.get("name")
         record["securityType"] = stock.get("securityType")
+        record["filledAt"] = None
         isin = row.get("isinCode")
         if (
             not symbol
@@ -98,7 +101,27 @@ def _fetch_toss_records(client: TossClient) -> BrokerRecords:
         ):
             record["symbol"] = isin
             record["name"] = _TOSS_NAMES_BY_ISIN.get(isin, isin)
-        records.append(BrokerRecord.model_validate(record))
+        normalized = BrokerRecord.model_validate(record)
+        records.append(normalized)
+        if (
+            symbol
+            and normalized.assetClass == "STOCK"
+            and normalized.type
+            in (
+                "BUY",
+                "SELL",
+            )
+        ):
+            trades.append(normalized)
+
+    trade_dates_available = True
+    if trades:
+        try:
+            orders = _toss_filled_orders(client.closed_orders(account_seq))
+        except TossUnavailable:
+            trade_dates_available = False
+        else:
+            _apply_toss_fill_times(trades, orders)
 
     return BrokerRecords(
         records=records,
@@ -106,7 +129,152 @@ def _fetch_toss_records(client: TossClient) -> BrokerRecords:
         fetchedAt=datetime.now(UTC),
         skippedUnsettled=unsettled,
         skippedCancellation=cancellations,
+        tradeDatesAvailable=trade_dates_available,
     )
+
+
+@dataclass(frozen=True)
+class _TossFill:
+    order_id: str
+    symbol: str
+    side: str
+    quantity: float
+    price: Decimal
+    time: datetime
+
+
+def _toss_time(value: Any) -> datetime | None:
+    if isinstance(value, str) and "T" in value:
+        try:
+            timestamp = datetime.fromisoformat(value)
+            return (
+                timestamp.replace(tzinfo=KST)
+                if timestamp.tzinfo is None
+                else timestamp.astimezone(KST)
+            )
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
+def _toss_filled_orders(rows: Iterable[dict[str, Any]]) -> Iterable[_TossFill]:
+    orders: dict[str, _TossFill] = {}
+    for row in rows:
+        execution = _object(row.get("execution"))
+        quantity = _number(execution.get("filledQuantity"))
+        # A canceled order can still have filled in part.
+        if quantity == 0:
+            continue
+        order_id = _text(row.get("orderId"))
+        symbol = _text(row.get("symbol"))
+        side = row.get("side")
+        price = _number(execution.get("averageFilledPrice"))
+        filled_at = _toss_time(execution.get("filledAt"))
+        if (
+            order_id is None
+            or symbol is None
+            or side not in ("BUY", "SELL")
+            or quantity is None
+            or quantity <= 0
+            or price is None
+            or price <= 0
+            or filled_at is None
+        ):
+            raise TossUnavailable("malformed-body")
+        order = _TossFill(
+            order_id, symbol, side, quantity, Decimal(str(price)), filled_at
+        )
+        if orders.setdefault(order_id, order) != order:
+            raise TossUnavailable("malformed-body")
+    return orders.values()
+
+
+def _apply_toss_fill_times(
+    trades: list[BrokerRecord], orders: Iterable[_TossFill]
+) -> None:
+    fills = defaultdict(list)
+    for order in orders:
+        fills[(order.symbol, order.side, order.quantity)].append(order)
+
+    candidates = {}
+    order_candidates = defaultdict(list)
+    settlement_times = {}
+    for index, trade in enumerate(trades):
+        timestamp = _toss_time(trade.transactionTime)
+        settled = trade.settlementDate or (timestamp.date() if timestamp else None)
+        if (
+            settled is None
+            or trade.quantity is None
+            or trade.price is None
+            or trade.price <= 0
+        ):
+            continue
+        price = Decimal(str(trade.price))
+        key = (trade.symbol, trade.type, trade.quantity)
+        settlement_times[index] = (
+            settled,
+            timestamp or datetime.combine(settled, time.min, KST),
+        )
+        candidates[index] = [
+            order
+            for order in fills[key]
+            if 0 <= (settled - order.time.date()).days <= 14
+            and abs(order.price - price) <= price * Decimal("0.0001")
+        ]
+        for order in candidates[index]:
+            order_candidates[order].append(index)
+
+    visited = set()
+    used = set()
+    for start, options in candidates.items():
+        if start in visited or not options:
+            continue
+        # Only trades that compete for these orders affect the counts.
+        indexes = [start]
+        visited.add(start)
+        group_orders = set()
+        for member in indexes:
+            for order in candidates[member]:
+                if order in group_orders:
+                    continue
+                group_orders.add(order)
+                for other in order_candidates[order]:
+                    if other not in visited:
+                        visited.add(other)
+                        indexes.append(other)
+        indexes.sort(key=settlement_times.__getitem__)
+        matching = sorted(group_orders, key=lambda order: (order.time, order.order_id))
+        if (
+            len(indexes) == len(matching)
+            and len({trades[index].price for index in indexes}) == 1
+            and len({order.price for order in matching}) == 1
+            and all(
+                order in candidates[index]
+                for index, order in zip(indexes, matching, strict=True)
+            )
+        ):
+            for index, order in zip(indexes, matching, strict=True):
+                trades[index].filledAt = order.time
+                used.add(order.order_id)
+
+    # An incomplete group can only supply dates where every candidate is on one day.
+    for index in sorted(
+        candidates, key=lambda index: (len(candidates[index]), settlement_times[index])
+    ):
+        options = candidates[index]
+        if (
+            trades[index].filledAt is not None
+            or len({order.time.date() for order in options}) != 1
+        ):
+            continue
+        order = min(
+            (order for order in options if order.order_id not in used),
+            key=lambda order: (order.time, order.order_id),
+            default=None,
+        )
+        if order is not None:
+            trades[index].filledAt = order.time
+            used.add(order.order_id)
 
 
 def fetch_kis_records(

@@ -58,6 +58,7 @@ class BrokerRecord(BaseModel):
     exchangeRate: FiniteFloat | None
     settlementDate: date | None
     transactionTime: str | None
+    filledAt: datetime | None = None
     id: str | None = None
     memo: str | None = None
 
@@ -78,6 +79,7 @@ class BrokerRecords(BaseModel):
     skippedUnsettled: int
     skippedCancellation: int
     skippedStockDividend: int = 0
+    tradeDatesAvailable: bool | None = None
 
 
 class BrokerRecordsUnavailable(BaseModel):

@@ -4,6 +4,95 @@ import 'package:portfolio_journal/services/broker_import.dart';
 
 void main() {
   test(
+    'uses Toss fill times for same-day buys and sells while keeping IDs',
+    () {
+      final rows = [
+        record('SELL', {'quantity': 1, 'price': 40}),
+        record('BUY', {'quantity': 1, 'price': 20}),
+        record('BUY', {'quantity': 1, 'price': 30}),
+        record('DIVIDEND', {'netAmount': 5}),
+      ];
+      final original = BrokerImport(catalog: [], records: rows).transactions;
+      const fills = [
+        '2026-08-13T10:01:00+09:00',
+        '2026-08-13T10:00:00+09:00',
+        '2026-08-13T10:02:00+09:00',
+        '2026-08-01T10:00:00+09:00',
+      ];
+      final imported = BrokerImport(
+        catalog: [],
+        records: [
+          for (final (index, row) in rows.indexed)
+            {...row, 'filledAt': fills[index]},
+        ],
+      );
+      expect(imported.tradeDateIssues, isEmpty);
+      final merged = imported.mergeWith(original);
+      expect(merged.map((tx) => tx.type), [
+        TransactionType.buy,
+        TransactionType.sell,
+        TransactionType.buy,
+        TransactionType.dividend,
+      ]);
+      expect(merged.map((tx) => tx.date), [
+        for (final index in [1, 0, 2]) DateTime.parse(fills[index]).toUtc(),
+        original.last.date,
+      ]);
+      expect(
+        merged.map((tx) => tx.id),
+        unorderedEquals(original.map((tx) => tx.id)),
+      );
+    },
+  );
+
+  test(
+    'reports missing fills for tickers and uses settlement time for new trades',
+    () {
+      final rows = [
+        record('BUY', {'quantity': 1, 'price': 20}),
+        record('SELL', {'symbol': 'US9314271084', 'quantity': 1, 'price': 20}),
+      ];
+      final imported = BrokerImport(catalog: [], records: rows);
+      expect(imported.tradeDateIssues, [
+        '2026-08-15 FUND: No matching Toss order',
+      ]);
+      expect(imported.mergeWith([]).map((tx) => tx.date), [
+        DateTime.utc(2026, 8, 15, 1),
+        DateTime.utc(2026, 8, 15, 1),
+      ]);
+      expect(
+        BrokerImport(
+          catalog: [],
+          records: rows,
+          tradeDatesAvailable: false,
+        ).tradeDateIssues,
+        ['Toss trade dates unavailable'],
+      );
+    },
+  );
+
+  test('a corrected Toss sell leaves the KIS buy timestamp intact', () {
+    final imported = BrokerImport(
+      catalog: [],
+      records: [
+        record('SELL', {
+          'symbol': '012340',
+          'marketCountry': 'KR',
+          'currency': 'KRW',
+          'quantity': 1,
+          'price': 1500,
+          'transactionTime': '2026-08-17T08:00:00+09:00',
+          'filledAt': '2026-08-15T08:00:00+09:00',
+        }),
+      ],
+      kisRecords: [kisRecord('0001', 'BUY', 1, 1000, '09:00:00')],
+    );
+    final trades = imported.mergeWith([]);
+    expect(trades.first.date, DateTime.utc(2026, 8, 14, 23));
+    expect(trades.last.date, DateTime.utc(2026, 8, 15));
+  });
+
+  test(
     'Toss transfer-in records a zero-cost acquisition with no reported price',
     () {
       final imported = BrokerImport(

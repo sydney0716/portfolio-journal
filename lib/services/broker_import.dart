@@ -8,6 +8,7 @@ import '../models/utc_timestamp.dart';
 typedef BrokerHistory = ({
   List<Map<String, dynamic>> records,
   List<BrokerHolding> holdings,
+  bool tradeDatesAvailable,
 });
 
 typedef BrokerHolding = ({String ticker, String market, double quantity});
@@ -80,59 +81,160 @@ class BrokerImport {
     required List<Map<String, dynamic>> records,
     List<Map<String, dynamic>> kisRecords = const [],
     required Iterable<Asset> catalog,
+    bool tradeDatesAvailable = true,
   }) {
     final mapper = _BrokerMapper(catalog);
-    mapper.mapToss(records);
+    mapper.mapToss(records, tradeDatesAvailable: tradeDatesAvailable);
     mapper.mapKis(kisRecords);
     assets = List.unmodifiable(mapper.assets.values);
     transactions = List.unmodifiable(mapper.transactions);
     unpairedExchanges = List.unmodifiable(mapper.unpairedExchanges);
+    tradeDateIssues = List.unmodifiable(
+      !tradeDatesAvailable
+          ? ['Toss trade dates unavailable']
+          : (mapper.tradeDateIssues..sort()),
+    );
+    _tossTradeDates = mapper.tossTradeDates;
   }
 
   late final List<Asset> assets;
   late final List<TransactionRecord> transactions;
   late final List<String> unpairedExchanges;
+  late final List<String> tradeDateIssues;
+  late final Map<String, _TossTradeDates> _tossTradeDates;
+
+  List<TransactionRecord> mergeWith(List<TransactionRecord> existing) =>
+      _mergeBrokerTransactions(existing, transactions, _tossTradeDates);
 }
 
-List<TransactionRecord> mergeBrokerTransactions(
+typedef _TossTradeDates = ({
+  DateTime settlementTime,
+  int settlementDay,
+  DateTime? fill,
+});
+
+List<TransactionRecord> _mergeBrokerTransactions(
   List<TransactionRecord> existing,
   List<TransactionRecord> fetched,
+  Map<String, _TossTradeDates> tradeDates,
 ) {
   final fetchedIds = {for (final transaction in fetched) transaction.id};
-  final existingIds = {for (final transaction in existing) transaction.id};
-  // Exact IDs take precedence. Each omitted Toss record can absorb one new ID.
-  final unmatchedToss = <_TossMatch, int>{};
+  final byId = {
+    for (final transaction in existing) transaction.id: transaction,
+  };
+  // Reserve exact IDs before considering a changed Toss ID.
+  final unmatchedToss = <_TossMatch, List<TransactionRecord>>{};
   for (final transaction in existing) {
     if (transaction.broker == Broker.toss &&
         !fetchedIds.contains(transaction.id)) {
-      final match = _tossMatch(transaction);
-      unmatchedToss.update(match, (count) => count + 1, ifAbsent: () => 1);
+      (unmatchedToss[_tossMatch(transaction)] ??= []).add(transaction);
     }
   }
 
-  final accepted = <TransactionRecord>[];
+  final matched = <String, TransactionRecord>{};
   for (final transaction in fetched) {
-    if (transaction.broker == Broker.toss &&
-        !existingIds.contains(transaction.id)) {
-      final match = _tossMatch(transaction);
-      final count = unmatchedToss[match] ?? 0;
-      if (count > 0) {
-        unmatchedToss[match] = count - 1;
-        continue;
-      }
+    if (transaction.broker != Broker.toss || byId.containsKey(transaction.id)) {
+      continue;
     }
-    accepted.add(transaction);
+    final dates = tradeDates[transaction.id];
+    final options = unmatchedToss[_tossMatch(transaction)];
+    if (options == null || options.isEmpty) continue;
+    final days = {
+      _kstDay(transaction.date),
+      if (dates != null) ...[
+        _kstDay(dates.settlementTime),
+        dates.settlementDay,
+      ],
+    };
+    final exactTime = options.indexWhere(
+      (item) =>
+          item.date == transaction.date || item.date == dates?.settlementTime,
+    );
+    final index = exactTime >= 0
+        ? exactTime
+        : options.indexWhere((item) => days.contains(_kstDay(item.date)));
+    if (index >= 0) {
+      matched[transaction.id] = options.removeAt(index);
+    }
   }
-  if (accepted.isEmpty) return existing;
-  return orderBrokerTransactions([
+
+  // Without a fill, a corrected trade can only be identified by its signature
+  // and settlement window. Require a unique match on both sides of that window.
+  final possible = <String, List<TransactionRecord>>{};
+  final claims = <String, int>{};
+  for (final transaction in fetched) {
+    final dates = tradeDates[transaction.id];
+    if (dates == null ||
+        dates.fill != null ||
+        byId.containsKey(transaction.id) ||
+        matched.containsKey(transaction.id)) {
+      continue;
+    }
+    final options = unmatchedToss[_tossMatch(transaction)] ?? const [];
+    final eligible = [
+      for (final item in options)
+        if (_canMatchWithinSettlementWindow(transaction, item, dates)) item,
+    ];
+    possible[transaction.id] = eligible;
+    for (final item in eligible) {
+      claims.update(item.id, (count) => count + 1, ifAbsent: () => 1);
+    }
+  }
+  for (final MapEntry(key: id, value: options) in possible.entries) {
+    if (options.length == 1 && claims[options.single.id] == 1) {
+      matched[id] = options.single;
+    }
+  }
+
+  final merged = {...byId};
+  final preserveDates = {
     for (final transaction in existing)
-      if (!fetchedIds.contains(transaction.id)) transaction,
-    ...accepted,
-  ], existing: existing);
+      if (!fetchedIds.contains(transaction.id)) transaction.id,
+  };
+  final settlementTimes = <String, DateTime>{};
+  for (final transaction in fetched) {
+    final previous = byId[transaction.id] ?? matched[transaction.id];
+    final dates = tradeDates[transaction.id];
+    if (dates != null) {
+      final id = previous?.id ?? transaction.id;
+      preserveDates.add(id);
+      if (transaction.type == TransactionType.sell) {
+        settlementTimes[id] = dates.settlementTime;
+      }
+      merged[id] = previous == null
+          ? transaction
+          : dates.fill == null
+          ? previous
+          : previous.withDate(dates.fill!);
+    } else if (!matched.containsKey(transaction.id)) {
+      merged[transaction.id] = transaction;
+    }
+  }
+  return orderBrokerTransactions(
+    merged.values,
+    existing: existing,
+    preserveDates: preserveDates,
+    settlementTimes: settlementTimes,
+  );
 }
 
+bool _canMatchWithinSettlementWindow(
+  TransactionRecord fetched,
+  TransactionRecord existing,
+  _TossTradeDates dates,
+) {
+  final offset = dates.settlementDay - _kstDay(existing.date);
+  return offset >= 0 &&
+      offset <= const Duration(days: 14).inMilliseconds &&
+      (fetched.asset.ticker == existing.asset.ticker ||
+          _isIsin(fetched.asset.ticker) ||
+          _isIsin(existing.asset.ticker));
+}
+
+bool _isIsin(String symbol) =>
+    RegExp(r'^[A-Z]{2}[A-Z0-9]{9}[0-9]$').hasMatch(symbol);
+
 typedef _TossMatch = ({
-  int day,
   TransactionType type,
   String currency,
   double quantity,
@@ -142,7 +244,6 @@ typedef _TossMatch = ({
 });
 
 _TossMatch _tossMatch(TransactionRecord transaction) => (
-  day: _kstDay(transaction.date),
   type: transaction.type,
   currency: transaction.asset.currency,
   quantity: transaction.quantity,
@@ -154,6 +255,8 @@ _TossMatch _tossMatch(TransactionRecord transaction) => (
 List<TransactionRecord> orderBrokerTransactions(
   Iterable<TransactionRecord> transactions, {
   List<TransactionRecord> existing = const [],
+  Set<String> preserveDates = const {},
+  Map<String, DateTime> settlementTimes = const {},
 }) {
   final existingBuyOrder = {
     for (final (index, transaction) in existing.indexed)
@@ -164,8 +267,9 @@ List<TransactionRecord> orderBrokerTransactions(
   final ordered = transactions.toList();
   for (final transaction in ordered) {
     if (transaction.type != TransactionType.sell) continue;
-    final key = (transaction.asset.ticker, _kstDay(transaction.date));
-    final date = transaction.date;
+    // Keep legacy buy clamping based on the sell's original broker timestamp.
+    final date = settlementTimes[transaction.id] ?? transaction.date;
+    final key = (transaction.asset.ticker, _kstDay(date));
     firstSell.update(
       key,
       (existing) => date.isBefore(existing) ? date : existing,
@@ -173,7 +277,9 @@ List<TransactionRecord> orderBrokerTransactions(
     );
   }
   DateTime effectiveDate(TransactionRecord transaction) {
-    if (transaction.type != TransactionType.buy || transaction.broker == null) {
+    if (transaction.type != TransactionType.buy ||
+        transaction.broker == null ||
+        preserveDates.contains(transaction.id)) {
       return transaction.date;
     }
     final sell =
@@ -229,9 +335,14 @@ class _BrokerMapper {
   final Map<String, Asset> assets;
   final List<TransactionRecord> transactions = [];
   final List<String> unpairedExchanges = [];
+  final List<String> tradeDateIssues = [];
+  final Map<String, _TossTradeDates> tossTradeDates = {};
   final Map<String, int> _occurrences = {};
 
-  void mapToss(List<Map<String, dynamic>> records) {
+  void mapToss(
+    List<Map<String, dynamic>> records, {
+    required bool tradeDatesAvailable,
+  }) {
     final outgoing = <_BrokerRecord>[];
     final incoming = <_BrokerRecord>[];
     for (final json in records) {
@@ -253,6 +364,23 @@ class _BrokerMapper {
               : _security(record);
           final tax = record.number('tax', missing: 0).abs();
           final fees = record.number('commission', missing: 0).abs();
+          final isTrade = !isDividend && !isTransfer;
+          final fill = isTrade && tradeDatesAvailable
+              ? record.fillTime()
+              : null;
+          final symbol = json['symbol'];
+          if (isTrade &&
+              fill == null &&
+              tradeDatesAvailable &&
+              symbol is String &&
+              symbol.isNotEmpty &&
+              !_isIsin(symbol)) {
+            final day = DateTime.fromMillisecondsSinceEpoch(
+              _kstDay(record.date),
+              isUtc: true,
+            ).toIso8601String().substring(0, 10);
+            tradeDateIssues.add('$day $symbol: No matching Toss order');
+          }
           _add(
             record,
             asset: asset,
@@ -270,6 +398,13 @@ class _BrokerMapper {
             fees: fees,
             tax: tax,
             memo: isTransfer ? 'Transfer in' : '',
+            tradeDates: isTrade
+                ? (
+                    settlementTime: record.date,
+                    settlementDay: record.settlementDay,
+                    fill: fill,
+                  )
+                : null,
           );
         case 'DEPOSIT' || 'WITHDRAWAL' || 'FEE' || 'INTEREST':
           final record = _BrokerRecord(json);
@@ -493,6 +628,7 @@ class _BrokerMapper {
     Asset? linkedAsset,
     _BrokerRecord? exchangeSource,
     String memo = '',
+    _TossTradeDates? tradeDates,
   }) {
     final key = jsonEncode([
       record.stableKey,
@@ -504,12 +640,14 @@ class _BrokerMapper {
       ifAbsent: () => 0,
     );
     final digest = sha256.convert(utf8.encode(jsonEncode([key, index])));
+    final id = '${Broker.toss.transactionPrefix}$digest';
+    if (tradeDates != null) tossTradeDates[id] = tradeDates;
     transactions.add(
       TransactionRecord(
-        id: '${Broker.toss.transactionPrefix}$digest',
+        id: id,
         asset: asset,
         type: type,
-        date: record.date,
+        date: tradeDates?.fill ?? record.date,
         quantity: quantity,
         price: price,
         fees: fees,
@@ -544,6 +682,24 @@ class _BrokerRecord {
   final Map<String, dynamic> json;
   late final DateTime date;
   late final bool hasTransactionTime;
+
+  int get settlementDay {
+    final settlement = json['settlementDate'];
+    final dateLabel = settlement is String
+        ? DateTime.tryParse('${settlement}T00:00:00Z')
+        : null;
+    return dateLabel?.millisecondsSinceEpoch ?? _kstDay(date);
+  }
+
+  DateTime? fillTime() {
+    final value = json['filledAt'];
+    if (value == null) return null;
+    try {
+      return parseOffsetTimestamp(value, field: 'Toss fill date');
+    } on FormatException {
+      fail('Invalid Toss fill date.');
+    }
+  }
 
   String get ticker =>
       (json['symbol'] ?? json['currency'] ?? 'Unknown ticker').toString();

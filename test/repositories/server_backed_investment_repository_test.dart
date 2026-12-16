@@ -152,6 +152,74 @@ void main() {
     });
 
     test(
+      'corrects an existing Toss trade once and retains its date on failure',
+      () async {
+        await openWithBrokerHistory();
+        final original = api.state!.ledger;
+        final before = (await repository.getTransactions()).singleWhere(
+          (tx) => tx.broker == Broker.toss,
+        );
+        final fill = DateTime.parse('2026-08-13T10:30:00+09:00');
+        api.rows.single['filledAt'] = fill.toIso8601String();
+
+        final corrected = (await repository.syncBrokers())!;
+        expect(corrected.changed, isTrue);
+        expect(corrected.tradeDateIssues, isEmpty);
+        final reopened = await open();
+        addTearDown(reopened.close);
+        expect(
+          (await reopened.getTransactions()).map((tx) => tx.toJson()),
+          unorderedEquals([
+            (original['transactions'] as List).first,
+            before.withDate(fill).toJson(),
+          ]),
+        );
+        expect(api.state!.ledger['journalEntries'], original['journalEntries']);
+        expect((await reopened.syncBrokers())!.changed, isFalse);
+
+        api.rows.single.remove('filledAt');
+        api.tradeDatesAvailable = false;
+        final failedHistory = (await reopened.syncBrokers())!;
+        expect(failedHistory.tradeDateIssues, ['Toss trade dates unavailable']);
+        expect(failedHistory.changed, isFalse);
+        expect(api.expectedRevisions, [1]);
+        expect(
+          (await reopened.getTransactions())
+              .singleWhere((tx) => tx.id == before.id)
+              .date,
+          fill,
+        );
+      },
+    );
+
+    test(
+      'corrects a changed Toss ID in place and recognises it on a later failure',
+      () async {
+        await openWithBrokerHistory();
+        final before = (await repository.getTransactions()).singleWhere(
+          (tx) => tx.broker == Broker.toss,
+        );
+        final fill = DateTime.parse('2026-08-13T11:00:00+09:00');
+        api.rows.single
+          ..['transactionTime'] = '2026-08-15T15:00:00+09:00'
+          ..['filledAt'] = fill.toIso8601String();
+        expect((await repository.syncBrokers())!.changed, isTrue);
+        expect((await repository.syncBrokers())!.changed, isFalse);
+
+        api.rows.single
+          ..['symbol'] = 'US9314271084'
+          ..remove('filledAt');
+        api.tradeDatesAvailable = false;
+        expect((await repository.syncBrokers())!.changed, isFalse);
+        final trades = (await repository.getTransactions()).where(
+          (tx) => tx.broker == Broker.toss,
+        );
+        expect(trades.single.toJson(), before.withDate(fill).toJson());
+        expect(api.expectedRevisions, [1]);
+      },
+    );
+
+    test(
       'empty and partial histories keep broker trades and journal links',
       () async {
         final first = api.rows.single;
@@ -1378,6 +1446,7 @@ class _BrokerApi extends _FakePortfolioServerApi
   final fetchStarted = Completer<void>();
   int brokerFetches = 0;
   bool omitToss = false;
+  bool tradeDatesAvailable = true;
 
   void seed(Map<String, dynamic> ledger) {
     state = PortfolioServerState(
@@ -1403,8 +1472,9 @@ class _BrokerApi extends _FakePortfolioServerApi
         Broker.toss: (
           records: rows,
           holdings: [(ticker: 'PORT', market: 'US', quantity: 3.0)],
+          tradeDatesAvailable: tradeDatesAvailable,
         ),
-      Broker.kis: (records: kisRows, holdings: []),
+      Broker.kis: (records: kisRows, holdings: [], tradeDatesAvailable: false),
     };
   }
 }

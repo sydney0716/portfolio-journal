@@ -26,6 +26,7 @@ _LIMITS = {
     "ACCOUNT": 1,
     "ASSET": 5,
     "TRANSACTION": 5,
+    "ORDER_HISTORY": 5,
 }
 _BATCH_SIZE = 200
 _REFRESH_MARGIN = 300
@@ -172,13 +173,26 @@ class TossClient:
         return _account_rows(self._get("/api/v1/accounts", "ACCOUNT"))
 
     def transactions(self, account_seq: int) -> Iterator[dict[str, Any]]:
-        params: dict[str, str | int] = {"limit": 100}
+        return self._account_pages(
+            "transactions", "TRANSACTION", account_seq, {"limit": 100}
+        )
+
+    def closed_orders(self, account_seq: int) -> Iterator[dict[str, Any]]:
+        return self._account_pages(
+            "orders", "ORDER_HISTORY", account_seq, {"status": "CLOSED", "limit": 100}
+        )
+
+    def _account_pages(
+        self,
+        resource: str,
+        group: str,
+        account_seq: int,
+        params: dict[str, str | int],
+    ) -> Iterator[dict[str, Any]]:
         seen_cursors: set[str] = set()
         while True:
-            page = _object(
-                self._get("/api/v1/transactions", "TRANSACTION", params, account_seq)
-            )
-            yield from _account_rows(page.get("transactions"))
+            page = _object(self._get(f"/api/v1/{resource}", group, params, account_seq))
+            yield from _account_rows(page.get(resource))
             cursor = page.get("nextCursor")
             has_next = page.get("hasNext")
             if has_next is False and cursor is None:
