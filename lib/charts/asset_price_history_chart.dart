@@ -3,11 +3,15 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import '../models/chart_indicator.dart';
 import '../models/models.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/freshness_status.dart';
 import 'asset_trend_chart.dart' show trendDateLabels;
+import 'indicators/indicator_series.dart';
+
+part 'asset_price_history_indicators.dart';
 
 enum PriceHistoryMarkerKind {
   buy('B', AppTheme.positive),
@@ -33,6 +37,7 @@ class AssetPriceHistoryChart extends StatefulWidget {
     required this.height,
     this.range = MarketHistoryRange.sixMonths,
     this.markers = const [],
+    this.indicators = ChartIndicator.defaults,
     this.buildSummary,
     this.formatPrice,
     this.onOlderHistoryNeeded,
@@ -42,6 +47,7 @@ class AssetPriceHistoryChart extends StatefulWidget {
   final double height;
   final MarketHistoryRange range;
   final List<PriceHistoryMarker> markers;
+  final List<ChartIndicator> indicators;
   final Widget Function(List<AssetPriceCandle>)? buildSummary;
   final String Function(double)? formatPrice;
   final VoidCallback? onOlderHistoryNeeded;
@@ -58,6 +64,18 @@ class _AssetPriceHistoryChartState extends State<AssetPriceHistoryChart> {
   late double _gestureAnchor;
   Offset? _pointer;
   double? _pendingStart;
+  late List<IndicatorSeries> _overlays;
+  late List<IndicatorSeries> _lowerSeries;
+
+  void _calculateIndicators() {
+    final series = IndicatorSeries.calculate(widget.indicators, [
+      for (final candle in _candles) candle.close,
+    ]);
+    _overlays = series.where((item) => item.indicator.kind.isOverlay).toList();
+    _lowerSeries = series
+        .where((item) => !item.indicator.kind.isOverlay)
+        .toList();
+  }
 
   List<AssetPriceCandle> get _candles => widget.history.candles;
   int get _minimum => math.min(10, _candles.length);
@@ -65,12 +83,17 @@ class _AssetPriceHistoryChartState extends State<AssetPriceHistoryChart> {
   @override
   void initState() {
     super.initState();
+    _calculateIndicators();
     _reset();
   }
 
   @override
   void didUpdateWidget(AssetPriceHistoryChart oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.history != widget.history ||
+        oldWidget.indicators != widget.indicators) {
+      _calculateIndicators();
+    }
     if (oldWidget.range != widget.range) {
       _reset();
     } else if (oldWidget.history != widget.history) {
@@ -114,25 +137,49 @@ class _AssetPriceHistoryChartState extends State<AssetPriceHistoryChart> {
     final first = (_start - .5).ceil();
     final end = math.min(_candles.length, (_start + _count - .5).ceil());
     final visible = _candles.sublist(first, end);
+    final legendHeight = MediaQuery.textScalerOf(
+      context,
+    ).scale(AppTheme.space16);
+    final plotTop = math.max(60.0, 44 + legendHeight * _overlays.length);
+    final priceHeight = math.max(widget.height, plotTop + 96);
+    final height =
+        priceHeight + _LowerIndicatorPane.height * _lowerSeries.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          height: widget.height,
+          height: height,
           width: double.infinity,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final size = constraints.biggest;
               final pane = _PricePane(
-                size: size,
+                width: size.width,
+                top: plotTop,
+                bottom: priceHeight - (_lowerSeries.isEmpty ? 48 : 22),
+                overlays: _overlays,
                 candles: _candles,
                 visible: visible,
                 first: first,
                 start: _start,
                 count: _count,
               );
+              final lowerPanes = [
+                for (final (index, series) in _lowerSeries.indexed)
+                  _LowerIndicatorPane(
+                    pane,
+                    series,
+                    top: priceHeight + index * _LowerIndicatorPane.height,
+                    isLast: index == _lowerSeries.length - 1,
+                  ),
+              ];
               final pointer = _pointer;
-              final cursor = pointer != null && pane.plot.contains(pointer)
+              final cursor =
+                  pointer != null &&
+                      (pane.plot.contains(pointer) ||
+                          lowerPanes.any(
+                            (lower) => lower.plot.contains(pointer),
+                          ))
                   ? pointer
                   : null;
               final index = cursor == null
@@ -242,32 +289,68 @@ class _AssetPriceHistoryChartState extends State<AssetPriceHistoryChart> {
                             fit: StackFit.expand,
                             children: [
                               CustomPaint(
-                                painter: _CandlePainter(pane, _price, cursor),
+                                painter: _CandlePainter(
+                                  pane,
+                                  _price,
+                                  cursor,
+                                  lowerPanes,
+                                ),
                               ),
                               Positioned(
                                 left: AppTheme.space12,
                                 right: AppTheme.space12,
                                 top: AppTheme.space8,
                                 child: IgnorePointer(
-                                  child: Wrap(
-                                    key: const Key('asset-chart-readout'),
-                                    spacing: AppTheme.space8,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      for (final value in readout)
-                                        Text(
-                                          value,
-                                          style: textTheme.labelSmall?.copyWith(
-                                            color:
-                                                value.startsWith('+') ||
-                                                    value.startsWith('-')
-                                                ? AppTheme.changeColor(change!)
-                                                : AppTheme.textMuted,
-                                          ),
+                                      Wrap(
+                                        key: const Key('asset-chart-readout'),
+                                        spacing: AppTheme.space8,
+                                        children: [
+                                          for (final value in readout)
+                                            Text(
+                                              value,
+                                              style: textTheme.labelSmall
+                                                  ?.copyWith(
+                                                    color:
+                                                        value.startsWith('+') ||
+                                                            value.startsWith(
+                                                              '-',
+                                                            )
+                                                        ? AppTheme.changeColor(
+                                                            change!,
+                                                          )
+                                                        : AppTheme.textMuted,
+                                                  ),
+                                            ),
+                                        ],
+                                      ),
+                                      for (final overlay in _overlays)
+                                        _IndicatorLegend(
+                                          series: overlay,
+                                          index: index,
                                         ),
                                     ],
                                   ),
                                 ),
                               ),
+                              for (final lower in lowerPanes)
+                                Positioned(
+                                  left: AppTheme.space12,
+                                  right: AppTheme.space12,
+                                  top: lower.top + AppTheme.space8,
+                                  child: IgnorePointer(
+                                    child: Align(
+                                      alignment: Alignment.topLeft,
+                                      child: _IndicatorLegend(
+                                        series: lower.series,
+                                        index: index,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               for (final marker in targets)
                                 Positioned.fromRect(
                                   rect: marker.bounds,
@@ -416,26 +499,33 @@ typedef _MarkerTarget = ({
 /// Common time and price geometry for candles and overlays.
 class _PricePane {
   _PricePane({
-    required Size size,
+    required double width,
+    required double top,
+    required double bottom,
+    required this.overlays,
     required this.candles,
     required this.visible,
     required this.first,
     required this.start,
     required this.count,
-  }) : plot = Rect.fromLTRB(
-         12,
-         60,
-         math.max(13, size.width - 76),
-         size.height - 48,
-       ) {
+  }) : plot = Rect.fromLTRB(12, top, math.max(13, width - 76), bottom) {
     for (var offset = 0; offset < visible.length; offset++) {
       final candle = visible[offset];
       if (candle.high > visible[highIndex].high) highIndex = offset;
       if (candle.low < visible[lowIndex].low) lowIndex = offset;
       maxVolume = math.max(maxVolume, candle.volume ?? 0);
     }
-    final low = visible[lowIndex].low;
-    final high = visible[highIndex].high;
+    var low = visible[lowIndex].low;
+    var high = visible[highIndex].high;
+    for (final overlay in overlays) {
+      for (var i = first; i < first + visible.length; i++) {
+        for (final value in overlay.valuesAt(i)) {
+          if (value == null) continue;
+          low = math.min(low, value);
+          high = math.max(high, value);
+        }
+      }
+    }
     final span = high - low;
     final padding = span == 0 ? math.max(high.abs() * .02, .01) : span * .15;
     minPrice = low - padding;
@@ -443,6 +533,7 @@ class _PricePane {
   }
 
   final Rect plot;
+  final List<IndicatorSeries> overlays;
   final List<AssetPriceCandle> candles;
   final List<AssetPriceCandle> visible;
   final int first;
@@ -497,20 +588,25 @@ class _PricePane {
 }
 
 class _CandlePainter extends CustomPainter {
-  const _CandlePainter(this.pane, this.price, this.cursor);
+  const _CandlePainter(this.pane, this.price, this.cursor, this.lowerPanes);
 
   final _PricePane pane;
   final String Function(double) price;
   final Offset? cursor;
+  final List<_LowerIndicatorPane> lowerPanes;
 
   @override
   void paint(Canvas canvas, Size size) {
     final plot = pane.plot;
     final grid = Paint()..color = AppTheme.border;
+    final latest = pane.candles.last.close;
+    final latestY = pane.y(latest).clamp(plot.top, plot.bottom).toDouble();
     final guide = Paint()..color = AppTheme.textMuted.withValues(alpha: .55);
     for (var i = 0; i <= 4; i++) {
       final y = plot.top + plot.height * i / 4;
       canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), grid);
+      // The latest-close tag takes precedence over a nearby axis label.
+      if ((y - latestY).abs() < 16) continue;
       _label(canvas, price(pane.priceAt(y)), Offset(plot.right + 4, y - 7));
     }
     canvas.drawLine(plot.topRight, plot.bottomRight, grid);
@@ -548,6 +644,12 @@ class _CandlePainter extends CustomPainter {
         paint,
       );
     }
+    for (final overlay in pane.overlays) {
+      if (overlay.indicator.kind == ChartIndicatorKind.bollingerBands) {
+        _paintBand(canvas, pane, overlay);
+      }
+      _paintIndicatorLines(canvas, pane, overlay, pane.y);
+    }
     canvas.restore();
 
     for (final (offset, high) in [
@@ -568,6 +670,11 @@ class _CandlePainter extends CustomPainter {
       );
     }
 
+    for (final lower in lowerPanes) {
+      lower.paint(canvas, grid, guide, cursor);
+    }
+
+    final dateY = lowerPanes.isEmpty ? plot.bottom + 25 : size.height - 20;
     final dates = trendDateLabels(
       [for (final candle in pane.visible) candle.time],
       maxLabels: math.max(1, plot.width ~/ 72),
@@ -577,14 +684,12 @@ class _CandlePainter extends CustomPainter {
       _label(
         canvas,
         label,
-        Offset(pane.x(pane.first + index) - 22, plot.bottom + 25),
+        Offset(pane.x(pane.first + index) - 22, dateY),
         minX: plot.left,
         maxX: plot.right,
       );
     }
 
-    final latest = pane.candles.last.close;
-    final latestY = pane.y(latest).clamp(plot.top, plot.bottom).toDouble();
     _dash(
       canvas,
       Offset(plot.left, latestY),
@@ -597,22 +702,24 @@ class _CandlePainter extends CustomPainter {
       final index = pane.indexAt(point.dx);
       final x = pane.x(index).clamp(plot.left, plot.right).toDouble();
       _dash(canvas, Offset(x, plot.top), Offset(x, plot.bottom), guide);
-      _dash(
-        canvas,
-        Offset(plot.left, point.dy),
-        Offset(plot.right, point.dy),
-        guide,
-      );
-      _label(
-        canvas,
-        price(pane.priceAt(point.dy)),
-        Offset(plot.right, point.dy - 8),
-        tag: true,
-      );
+      if (plot.contains(point)) {
+        _dash(
+          canvas,
+          Offset(plot.left, point.dy),
+          Offset(plot.right, point.dy),
+          guide,
+        );
+        _label(
+          canvas,
+          price(pane.priceAt(point.dy)),
+          Offset(plot.right, point.dy - 8),
+          tag: true,
+        );
+      }
       _label(
         canvas,
         pane.candles[index].time.toIso8601String().split('T').first,
-        Offset(x - 24, plot.bottom + 24),
+        Offset(x - 24, dateY - 1),
         minX: plot.left,
         maxX: plot.right,
         tag: true,

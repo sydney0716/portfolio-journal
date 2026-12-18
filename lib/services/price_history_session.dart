@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/asset_price_history.dart';
+import '../models/chart_indicator.dart';
 import '../models/portfolio_snapshot.dart';
 import '../repositories/investment_repository.dart';
 
@@ -17,7 +18,15 @@ class PriceHistorySession {
 
   final range = ValueNotifier(MarketHistoryRange.sixMonths);
   final revision = ValueNotifier(0);
-  void Function()? onRangeChanged;
+  final indicators = ValueNotifier<List<ChartIndicator>>(
+    ChartIndicator.defaults,
+  );
+  void Function()? onPreferencesChanged;
+
+  void setIndicators(List<ChartIndicator> next) {
+    indicators.value = List.unmodifiable(next.take(ChartIndicator.maxCount));
+    onPreferencesChanged?.call();
+  }
 
   final DateTime Function() _now;
   late DateTime _day;
@@ -64,7 +73,7 @@ class PriceHistorySession {
   void select(MarketHistoryRange next) {
     if (next == range.value) return;
     range.value = next;
-    onRangeChanged?.call();
+    onPreferencesChanged?.call();
   }
 
   Future<AssetPriceHistory> load(

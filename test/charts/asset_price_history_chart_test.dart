@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/charts/asset_price_history_chart.dart';
 import 'package:portfolio_journal/models/models.dart';
+import 'package:portfolio_journal/models/chart_indicator.dart';
 import 'package:portfolio_journal/charts/asset_trend_chart.dart'
     show trendDateLabels;
 import 'package:portfolio_journal/theme/app_theme.dart';
@@ -36,6 +37,76 @@ void main() {
       ).map((tick) => tick.$2),
       ['2021', '2022', '2023', '2024', '2025', '2026'],
     );
+  });
+
+  testWidgets('panes share the hover candle and disabled panes take no space', (
+    tester,
+  ) async {
+    const asset = Asset(
+      ticker: 'XYZ',
+      name: 'Example',
+      type: AssetType.stock,
+      market: 'US',
+      sector: 'Example',
+      currency: 'USD',
+    );
+    final rsi = ChartIndicator.initial(ChartIndicatorKind.rsi);
+    final macd = ChartIndicator.initial(ChartIndicatorKind.macd);
+    final history = AssetPriceHistory(
+      asset: asset,
+      range: MarketHistoryRange.all,
+      interval: MarketHistoryInterval.oneDay,
+      currency: 'USD',
+      freshness: const DataFreshness(),
+      candles: [
+        for (var i = 0; i < 60; i++)
+          AssetPriceCandle(
+            time: DateTime.utc(2026, 1, i + 1),
+            open: 100 + i.toDouble(),
+            high: 101 + i.toDouble(),
+            low: 99 + i.toDouble(),
+            close: 100 + i.toDouble(),
+          ),
+      ],
+    );
+
+    Future<void> show({required bool enabled}) => tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: Scaffold(
+          body: AssetPriceHistoryChart(
+            history: history,
+            height: 320,
+            range: MarketHistoryRange.all,
+            indicators: [
+              ...ChartIndicator.defaults,
+              rsi.withEnabled(enabled),
+              macd,
+            ],
+          ),
+        ),
+      ),
+    );
+
+    await show(enabled: true);
+    final chart = find.byKey(const Key('asset-candle-chart'));
+    expect(tester.getSize(chart).height, 560);
+    expect(find.text('MA 20  149.50'), findsOneWidget);
+    expect(find.text('RSI 14  100.00'), findsOneWidget);
+
+    final point = tester.getTopLeft(chart) + const Offset(370, 380);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: point);
+    await mouse.moveTo(point);
+    await tester.pump();
+    expect(find.text(r'C $130.00'), findsOneWidget);
+    expect(find.text('MA 20  120.50'), findsOneWidget);
+
+    await show(enabled: false);
+    expect(tester.getSize(chart).height, 440);
+    expect(find.textContaining('RSI 14'), findsNothing);
+    expect(find.textContaining('MACD 12 26 9'), findsOneWidget);
   });
 
   testWidgets('scroll anchors the readout and drag clamps at both ends', (

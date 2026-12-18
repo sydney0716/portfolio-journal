@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/display_preferences.dart';
+import 'package:portfolio_journal/models/chart_indicator.dart';
 import 'package:portfolio_journal/models/asset_price_history.dart';
 import 'package:portfolio_journal/services/display_preferences_store.dart';
 
@@ -36,6 +37,56 @@ void main() {
       expect(await file.readAsString(), isNot(contains('"navigationMode"')));
       await file.writeAsString('{damaged');
       expect((await store.load()).showStatusChip, isTrue);
+    },
+  );
+
+  test(
+    'preserves order, enabled state, duplicates and validated settings',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'chart-indicators-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/display.json');
+      final store = JsonDisplayPreferencesStore(file);
+      expect((await store.load()).indicators.map((item) => item.label), [
+        'MA 20',
+        'MA 60',
+      ]);
+      await file.writeAsString('''{
+      "indicators": [
+        {"kind":"bollingerBands","enabled":false,"period":10,"width":1.5},
+        {"kind":"movingAverage","enabled":true,"period":501},
+        {"kind":"macd","enabled":true,"fast":26,"slow":12,"signal":9},
+        {"kind":"rsi","enabled":true,"period":7},
+        {"kind":"bollingerBands","enabled":true,"period":30,"width":2},
+        {"kind":"invalid","enabled":true},
+        null
+      ]
+    }''');
+      final indicators = (await store.load()).indicators;
+      expect(indicators.map((item) => item.label), [
+        'BB 10 1.5',
+        'RSI 7',
+        'BB 30 2',
+      ]);
+      expect(indicators.map((item) => item.enabled), [false, true, true]);
+      await store.save(DisplayPreferences(indicators: indicators));
+      final reopened = await JsonDisplayPreferencesStore(file).load();
+      expect(
+        reopened.indicators.map((item) => item.toJson()),
+        indicators.map((item) => item.toJson()),
+      );
+      expect(
+        DisplayPreferences.fromJson({'indicators': []}).indicators,
+        isEmpty,
+      );
+      expect(
+        DisplayPreferences.fromJson({
+          'indicators': List.filled(20, ChartIndicator.defaults.first.toJson()),
+        }).indicators,
+        hasLength(ChartIndicator.maxCount),
+      );
     },
   );
 }

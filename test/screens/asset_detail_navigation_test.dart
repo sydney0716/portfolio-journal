@@ -54,7 +54,7 @@ void main() {
     },
   );
 
-  testWidgets('range choice is restored on another asset after relaunch', (
+  testWidgets('charts share range and indicators after relaunch', (
     tester,
   ) async {
     final store = MemoryDisplayPreferencesStore();
@@ -64,7 +64,16 @@ void main() {
     Future<void> launch() async {
       await tester.pumpWidget(
         InvestmentApp(
-          repository: MockInvestmentRepository.seeded(),
+          repository: MockInvestmentRepository.seeded(
+            marketIndicators: const [
+              MarketIndicator(
+                id: 'SP500',
+                label: 'S&P 500',
+                value: 6000,
+                dayChangePercent: .01,
+              ),
+            ],
+          ),
           displayPreferencesStore: store,
           refreshPreferencesStore: MemoryRefreshPreferencesStore(
             preferences: const MarketRefreshPreferences(
@@ -89,6 +98,21 @@ void main() {
     await tester.tap(find.text('YTD'));
     await tester.pumpAndSettle();
     expect((await store.load()).historyRange, MarketHistoryRange.ytd);
+    await tester.tap(find.text('Indicators'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('RSI'));
+    await tester.pumpAndSettle();
+    expect((await store.load()).indicators.map((item) => item.label), [
+      'MA 20',
+      'MA 60',
+      'RSI 14',
+    ]);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
@@ -100,6 +124,23 @@ void main() {
           .selected,
       isTrue,
     );
+    await tester.tap(find.text('Indicators'));
+    await tester.pumpAndSettle();
+    expect(find.text('RSI 14'), findsOneWidget);
+    expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
+
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    final index = find.byKey(const Key('indicator-SP500'));
+    await tester.ensureVisible(index);
+    await tester.tap(index);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Indicators'));
+    await tester.pumpAndSettle();
+    expect(find.text('RSI 14'), findsOneWidget);
+    expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
   });
 }
 

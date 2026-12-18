@@ -6,6 +6,7 @@ import '../charts/asset_price_history_chart.dart';
 import '../models/models.dart';
 import '../theme/app_theme.dart';
 import '../services/price_history_session.dart';
+import 'chart_indicators_dialog.dart';
 
 class PriceHistoryPanel extends StatefulWidget {
   const PriceHistoryPanel({
@@ -199,6 +200,10 @@ class _PriceHistoryPanelState extends State<PriceHistoryPanel> {
             _HistoryRangeSelector(
               range: _range,
               onSelectionChanged: _selectRange,
+              onIndicators: () => showDialog<void>(
+                context: context,
+                builder: (_) => ChartIndicatorsDialog(session: _session),
+              ),
             ),
             const SizedBox(height: AppTheme.space12),
             Builder(
@@ -269,18 +274,25 @@ class _PriceHistoryPanelState extends State<PriceHistoryPanel> {
                   children: [
                     Offstage(
                       offstage: waitingForOlder,
-                      child: AssetPriceHistoryChart(
-                        key: ValueKey(_reset),
-                        history: history,
-                        height: height,
-                        range: _range,
-                        markers: widget.markers,
-                        buildSummary: widget.buildSummary,
-                        formatPrice: widget.formatPrice,
-                        onOlderHistoryNeeded:
-                            _allPending && _coverage != MarketHistoryRange.all
-                            ? () => setState(() => _pannedPastStart = true)
-                            : null,
+                      child: ValueListenableBuilder(
+                        valueListenable: _session.indicators,
+                        builder: (context, indicators, _) =>
+                            AssetPriceHistoryChart(
+                              indicators: indicators,
+                              key: ValueKey(_reset),
+                              history: history,
+                              height: height,
+                              range: _range,
+                              markers: widget.markers,
+                              buildSummary: widget.buildSummary,
+                              formatPrice: widget.formatPrice,
+                              onOlderHistoryNeeded:
+                                  _allPending &&
+                                      _coverage != MarketHistoryRange.all
+                                  ? () =>
+                                        setState(() => _pannedPastStart = true)
+                                  : null,
+                            ),
                       ),
                     ),
                     if (waitingForOlder) loading,
@@ -299,10 +311,12 @@ class _HistoryRangeSelector extends StatelessWidget {
   const _HistoryRangeSelector({
     required this.range,
     required this.onSelectionChanged,
+    required this.onIndicators,
   });
 
   final MarketHistoryRange range;
   final ValueChanged<MarketHistoryRange> onSelectionChanged;
+  final VoidCallback onIndicators;
 
   @override
   Widget build(BuildContext context) {
@@ -319,6 +333,10 @@ class _HistoryRangeSelector extends StatelessWidget {
             showCheckmark: false,
             onSelected: (_) => onSelectionChanged(value),
           ),
+        OutlinedButton(
+          onPressed: onIndicators,
+          child: const Text('Indicators'),
+        ),
       ],
     );
   }

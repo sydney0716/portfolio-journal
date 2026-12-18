@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/models.dart';
+import 'package:portfolio_journal/models/chart_indicator.dart';
 import 'package:portfolio_journal/services/price_history_session.dart';
 import 'package:portfolio_journal/widgets/price_history_panel.dart';
 
@@ -113,11 +114,12 @@ void main() {
         return range == MarketHistoryRange.all ? all.future : initial.future;
       });
       expect(calls, [MarketHistoryRange.oneYear]);
-      initial.complete(_history(MarketHistoryRange.oneYear));
+      initial.complete(_history(MarketHistoryRange.oneYear, days: 30));
       await tester.pumpAndSettle();
       final chart = find.byKey(const Key('asset-candle-chart'));
       expect(chart, findsOneWidget);
       expect(calls, [MarketHistoryRange.oneYear, MarketHistoryRange.all]);
+      expect(find.text('MA 60  –'), findsOneWidget);
       await tester.tap(find.text('1M'));
       await tester.pumpAndSettle();
       final before = tester
@@ -130,6 +132,7 @@ void main() {
         tester.widget<Text>(find.byKey(const Key('viewport-dates'))).data,
         before,
       );
+      expect(find.text('MA 60  100.00'), findsOneWidget);
       expect(find.text('Loading price history'), findsNothing);
     },
   );
@@ -271,6 +274,86 @@ void main() {
     await tester.pumpAndSettle();
     expect(_chartLabel('AAA daily candle chart, 500 candles.'), findsOneWidget);
     expect(session.fullHistory('AAA', false)?.candles.length, 500);
+  });
+
+  testWidgets(
+    'indicator settings validate periods, MACD order, and band width',
+    (tester) async {
+      final session = PriceHistorySession();
+      await _mount(tester, session, (range) async => _history(range));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Indicators'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Settings').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), '1.5');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Whole number 1–500'), findsOneWidget);
+      expect(session.indicators.value.first.integer('period'), 20);
+      await tester.enterText(find.byType(TextFormField), '10');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(session.indicators.value.first.integer('period'), 10);
+
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('MACD'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Settings').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).first, '30');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Must be less than slow'), findsOneWidget);
+      expect(session.indicators.value.last.integer('fast'), 12);
+      await tester.enterText(find.byType(TextFormField).first, '4');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(session.indicators.value.last.label, 'MACD 4 26 9');
+
+      await tester.tap(find.byType(Switch).first);
+      await tester.pumpAndSettle();
+      expect(session.indicators.value.first.enabled, isFalse);
+      await tester.tap(find.text('Remove').first);
+      await tester.pumpAndSettle();
+      expect(session.indicators.value.map((item) => item.kind), [
+        ChartIndicatorKind.movingAverage,
+        ChartIndicatorKind.macd,
+      ]);
+
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bollinger Bands'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Settings').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).last, '1.25');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('0.1–5, up to one decimal'), findsOneWidget);
+      expect(session.indicators.value.last['width'], 2);
+      await tester.enterText(find.byType(TextFormField).last, '1.5');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(session.indicators.value.last['width'], 1.5);
+    },
+  );
+
+  testWidgets('the Add menu is disabled at ten indicators', (tester) async {
+    final session = PriceHistorySession()
+      ..setIndicators(
+        List.filled(ChartIndicator.maxCount, ChartIndicator.defaults.first),
+      );
+    await _mount(tester, session, (range) async => _history(range));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Indicators'));
+    await tester.pumpAndSettle();
+    final menu = find.byType(PopupMenuButton<ChartIndicatorKind>);
+    expect(
+      tester.widget<PopupMenuButton<ChartIndicatorKind>>(menu).enabled,
+      isFalse,
+    );
   });
 
   for (final width in [320.0, 800.0]) {

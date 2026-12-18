@@ -244,7 +244,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _refreshPreferences = widget.initialRefreshPreferences;
     PriceHistorySession.of(widget.repository)
       ..range.value = widget.initialDisplayPreferences.historyRange
-      ..onRangeChanged = _saveDisplayPreferences;
+      ..indicators.value = widget.initialDisplayPreferences.indicators
+      ..onPreferencesChanged = _saveDisplayPreferences;
     _showStatusChip = widget.initialDisplayPreferences.showStatusChip;
     _twoLineCompactHoldings =
         widget.initialDisplayPreferences.twoLineCompactHoldings;
@@ -258,7 +259,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    PriceHistorySession.of(widget.repository).onRangeChanged = null;
+    PriceHistorySession.of(widget.repository).onPreferencesChanged = null;
     _autoRefreshTimer?.cancel();
     _brokerSyncTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -580,13 +581,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _saveDisplayPreferences() {
     final store = widget.displayPreferencesStore;
     if (store == null) return;
+    final history = PriceHistorySession.of(widget.repository);
     unawaited(
       store
           .save(
             DisplayPreferences(
-              historyRange: PriceHistorySession.of(
-                widget.repository,
-              ).range.value,
+              indicators: history.indicators.value,
+              historyRange: history.range.value,
               showStatusChip: _showStatusChip,
               twoLineCompactHoldings: _twoLineCompactHoldings,
             ),
