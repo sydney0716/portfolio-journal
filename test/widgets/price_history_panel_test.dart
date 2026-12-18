@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/models.dart';
+import 'package:portfolio_journal/services/price_history_session.dart';
 import 'package:portfolio_journal/widgets/price_history_panel.dart';
 
 void main() {
@@ -10,6 +13,264 @@ void main() {
     expect(MarketHistoryRange.fromLabel('All'), MarketHistoryRange.all);
     expect(MarketHistoryRange.all.label, 'ALL');
     expect(MarketHistoryRange.all.buttonLabel, 'All');
+  });
+
+  testWidgets(
+    'preset sets the window and the session remembers it across assets',
+    (tester) async {
+      final session = PriceHistorySession();
+      final requests = <(String, MarketHistoryRange)>[];
+      Future<void> open(String ticker) async {
+        final asset = Asset(
+          ticker: ticker,
+          name: ticker,
+          type: AssetType.stock,
+          market: 'US',
+          sector: 'Example',
+          currency: 'USD',
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: PriceHistoryPanel(
+                key: ValueKey(ticker),
+                ticker: ticker,
+                session: session,
+                loadHistory: (range) async {
+                  requests.add((ticker, range));
+                  return AssetPriceHistory(
+                    asset: asset,
+                    range: range,
+                    interval: MarketHistoryInterval.oneDay,
+                    currency: 'USD',
+                    freshness: const DataFreshness(),
+                    candles: [
+                      for (var i = 0; i < 90; i++)
+                        AssetPriceCandle(
+                          time: DateTime.utc(2025, 11, i + 1),
+                          open: 100,
+                          high: 105,
+                          low: 95,
+                          close: 100,
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await open('AAA');
+      expect(
+        _chartLabel('AAA daily candle chart, 90 candles.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('YTD'));
+      await tester.pumpAndSettle();
+      expect(
+        _chartLabel('AAA daily candle chart, 29 candles.'),
+        findsOneWidget,
+      );
+
+      await open('BBB');
+      expect(
+        _chartLabel('BBB daily candle chart, 29 candles.'),
+        findsOneWidget,
+      );
+      await open('AAA');
+      expect(
+        _chartLabel('AAA daily candle chart, 29 candles.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('5Y'));
+      await tester.pumpAndSettle();
+      await open('BBB');
+      expect(
+        _chartLabel('BBB daily candle chart, 90 candles.'),
+        findsOneWidget,
+      );
+      expect(requests, [
+        ('AAA', MarketHistoryRange.oneYear),
+        ('AAA', MarketHistoryRange.all),
+        ('BBB', MarketHistoryRange.oneYear),
+        ('BBB', MarketHistoryRange.all),
+      ]);
+    },
+  );
+
+  testWidgets(
+    'the recent chart arrives first and keeps its window after prepend',
+    (tester) async {
+      final session = PriceHistorySession();
+      final initial = Completer<AssetPriceHistory>();
+      final all = Completer<AssetPriceHistory>();
+      final calls = <MarketHistoryRange>[];
+      await _mount(tester, session, (range) {
+        calls.add(range);
+        return range == MarketHistoryRange.all ? all.future : initial.future;
+      });
+      expect(calls, [MarketHistoryRange.oneYear]);
+      initial.complete(_history(MarketHistoryRange.oneYear));
+      await tester.pumpAndSettle();
+      final chart = find.byKey(const Key('asset-candle-chart'));
+      expect(chart, findsOneWidget);
+      expect(calls, [MarketHistoryRange.oneYear, MarketHistoryRange.all]);
+      await tester.tap(find.text('1M'));
+      await tester.pumpAndSettle();
+      final before = tester
+          .widget<Text>(find.byKey(const Key('viewport-dates')))
+          .data;
+
+      all.complete(_history(MarketHistoryRange.all, days: 500));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('viewport-dates'))).data,
+        before,
+      );
+      expect(find.text('Loading price history'), findsNothing);
+    },
+  );
+
+  testWidgets('a wider preset waits for ALL and falls back when it fails', (
+    tester,
+  ) async {
+    final session = PriceHistorySession()
+      ..select(MarketHistoryRange.threeYears);
+    final all = Completer<AssetPriceHistory>();
+    final calls = <MarketHistoryRange>[];
+    await _mount(tester, session, (range) async {
+      calls.add(range);
+      return range == MarketHistoryRange.all ? all.future : _history(range);
+    });
+    await tester.pumpAndSettle();
+    expect(calls, [MarketHistoryRange.threeYears, MarketHistoryRange.all]);
+    await tester.tap(find.text('5Y'));
+    await tester.pump();
+    expect(find.text('Loading price history'), findsOneWidget);
+    all.completeError(StateError('Full history timed out'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
+    expect(find.text('Loading price history'), findsNothing);
+    expect(find.byKey(const Key('asset-history-retry')), findsNothing);
+  });
+
+  testWidgets('panning before recent history waits for the older candles', (
+    tester,
+  ) async {
+    final all = Completer<AssetPriceHistory>();
+    await _mount(
+      tester,
+      PriceHistorySession(),
+      (range) async =>
+          range == MarketHistoryRange.all ? all.future : _history(range),
+    );
+    await tester.pumpAndSettle();
+    final chart = find.byKey(const Key('asset-candle-chart'));
+    final drag = await tester.startGesture(tester.getCenter(chart));
+    await drag.moveBy(const Offset(35, 0));
+    await drag.moveBy(const Offset(850, 0));
+    await drag.up();
+    await tester.pump();
+    expect(find.text('Loading price history'), findsOneWidget);
+    all.complete(_history(MarketHistoryRange.all, days: 500));
+    await tester.pumpAndSettle();
+    expect(chart, findsOneWidget);
+    expect(find.text('Loading price history'), findsNothing);
+  });
+
+  testWidgets(
+    'refresh and KST midnight reload without hiding visible candles',
+    (tester) async {
+      var now = DateTime.utc(2026, 5, 18, 14, 59, 59);
+      final session = PriceHistorySession(now: () => now);
+      final pending = <Completer<AssetPriceHistory>>[];
+      final ranges = <MarketHistoryRange>[];
+      await _mount(tester, session, (range) {
+        ranges.add(range);
+        final result = Completer<AssetPriceHistory>();
+        pending.add(result);
+        return result.future;
+      });
+      Future<void> completeLoad(int index) async {
+        pending[index].complete(_history(MarketHistoryRange.oneYear));
+        await tester.pump();
+        pending[index + 1].complete(
+          _history(MarketHistoryRange.all, days: 500),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await completeLoad(0);
+      await tester.tap(find.text('1M'));
+      await tester.pumpAndSettle();
+      session.marketDataRefreshed(
+        PortfolioSnapshot(
+          holdings: const [],
+          refreshedAt: now,
+          refreshOutcome: RefreshOutcome.failed(attemptedAt: now),
+        ),
+      );
+      await tester.pump();
+      expect(ranges.length, 2);
+      session.marketDataRefreshed(
+        PortfolioSnapshot(holdings: const [], refreshedAt: now),
+      );
+      await tester.pump();
+      expect(ranges.length, 3);
+      expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
+      await completeLoad(2);
+
+      now = now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(ranges.length, 5);
+      expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
+      await completeLoad(4);
+      expect(ranges, [
+        for (var i = 0; i < 3; i++) ...[
+          MarketHistoryRange.oneYear,
+          MarketHistoryRange.all,
+        ],
+      ]);
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '1M'))
+            .selected,
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets('an invalidated full request cannot replace a refreshed chart', (
+    tester,
+  ) async {
+    final session = PriceHistorySession();
+    final oldFull = Completer<AssetPriceHistory>();
+    final newFull = Completer<AssetPriceHistory>();
+    var fullRequests = 0;
+    await _mount(tester, session, (range) async {
+      if (range != MarketHistoryRange.all) return _history(range);
+      return ++fullRequests == 1 ? oldFull.future : newFull.future;
+    });
+    await tester.pumpAndSettle();
+    session.marketDataRefreshed(
+      PortfolioSnapshot(
+        holdings: const [],
+        refreshedAt: DateTime.utc(2026, 5, 18),
+      ),
+    );
+    await tester.pumpAndSettle();
+    newFull.complete(_history(MarketHistoryRange.all, days: 500));
+    await tester.pumpAndSettle();
+    oldFull.complete(_history(MarketHistoryRange.all, days: 700));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
+    expect(_chartLabel('AAA daily candle chart, 500 candles.'), findsOneWidget);
+    expect(session.fullHistory('AAA', false)?.candles.length, 500);
   });
 
   for (final width in [320.0, 800.0]) {
@@ -48,21 +309,74 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(requested, [MarketHistoryRange.sixMonths]);
-      for (final label in ['1M', '3M', '6M', '1Y', '3Y', '5Y', 'All']) {
+      expect(requested, [MarketHistoryRange.oneYear]);
+      for (final label in ['1M', '3M', '6M', 'YTD', '1Y', '3Y', '5Y', 'All']) {
         expect(find.text(label), findsOneWidget);
       }
       for (final label in ['3Y', '5Y', 'All']) {
         await tester.tap(find.text(label));
         await tester.pumpAndSettle();
       }
-      expect(requested, [
-        MarketHistoryRange.sixMonths,
-        MarketHistoryRange.threeYears,
-        MarketHistoryRange.fiveYears,
-        MarketHistoryRange.all,
-      ]);
+      expect(requested, [MarketHistoryRange.oneYear]);
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All'))
+            .selected,
+        isTrue,
+      );
       expect(tester.takeException(), isNull);
     });
   }
 }
+
+Finder _chartLabel(String label) => find.byWidgetPredicate(
+  (widget) => widget is Semantics && widget.properties.label == label,
+);
+
+const _asset = Asset(
+  ticker: 'AAA',
+  name: 'Example',
+  type: AssetType.stock,
+  market: 'US',
+  sector: 'Example',
+  currency: 'USD',
+);
+
+AssetPriceHistory _history(MarketHistoryRange range, {int days = 120}) =>
+    AssetPriceHistory(
+      asset: _asset,
+      range: range,
+      interval: MarketHistoryInterval.oneDay,
+      currency: _asset.currency,
+      freshness: const DataFreshness(),
+      candles: [
+        for (var i = days - 1; i >= 0; i--)
+          AssetPriceCandle(
+            time: DateTime.utc(2026, 5, 18 - i),
+            open: 100,
+            high: 105,
+            low: 95,
+            close: 100,
+          ),
+      ],
+    );
+
+Future<void> _mount(
+  WidgetTester tester,
+  PriceHistorySession session,
+  Future<AssetPriceHistory> Function(MarketHistoryRange) load,
+) => tester.pumpWidget(
+  MaterialApp(
+    home: Scaffold(
+      body: PriceHistoryPanel(
+        ticker: _asset.ticker,
+        session: session,
+        loadHistory: load,
+        buildSummary: (candles) => Text(
+          '${candles.first.time} – ${candles.last.time}',
+          key: const Key('viewport-dates'),
+        ),
+      ),
+    ),
+  ),
+);

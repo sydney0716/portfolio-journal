@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../charts/asset_price_history_chart.dart';
 import '../models/models.dart';
 import '../theme/app_theme.dart';
+import '../services/price_history_session.dart';
 
 class PriceHistoryPanel extends StatefulWidget {
   const PriceHistoryPanel({
@@ -10,12 +13,22 @@ class PriceHistoryPanel extends StatefulWidget {
     required this.ticker,
     required this.loadHistory,
     this.buildSummary,
+    this.buildHeader,
+    this.markers = const [],
+    this.session,
+    this.isIndicator = false,
+    this.formatPrice,
     this.showStatusDetails = true,
   });
 
   final String ticker;
   final Future<AssetPriceHistory> Function(MarketHistoryRange) loadHistory;
-  final Widget Function(AssetPriceHistory)? buildSummary;
+  final Widget Function(List<AssetPriceCandle>)? buildSummary;
+  final Widget Function(AssetPriceHistory?)? buildHeader;
+  final List<PriceHistoryMarker> markers;
+  final PriceHistorySession? session;
+  final bool isIndicator;
+  final String Function(double)? formatPrice;
   final bool showStatusDetails;
 
   @override
@@ -23,37 +36,163 @@ class PriceHistoryPanel extends StatefulWidget {
 }
 
 class _PriceHistoryPanelState extends State<PriceHistoryPanel> {
-  var _range = MarketHistoryRange.sixMonths;
-  late Future<AssetPriceHistory> _future;
+  late final PriceHistorySession _session;
+  late MarketHistoryRange _range;
+  AssetPriceHistory? _history;
+  Object? _error;
+  Timer? _dayTimer;
+  var _request = 0;
+  var _reset = 0;
+  var _allPending = false;
+  var _pannedPastStart = false;
+  var _waitingForPreset = false;
+  MarketHistoryRange? _coverage;
 
   @override
   void initState() {
     super.initState();
-    _future = _load();
+    _session = widget.session ?? PriceHistorySession();
+    _range = _session.range.value;
+    _session.range.addListener(_applySharedRange);
+    _session.revision.addListener(_reload);
+    // Check after mounting so an expired session can notify other detail routes.
+    unawaited(
+      Future.microtask(() {
+        if (!mounted) return;
+        final revision = _session.revision.value;
+        _session.checkDay();
+        if (revision == _session.revision.value) _reload();
+        _scheduleDayCheck();
+      }),
+    );
   }
 
-  Future<AssetPriceHistory> _load() => widget.loadHistory(_range);
-
-  void _selectRange(Set<MarketHistoryRange> selected) {
-    final next = selected.single;
-    if (next == _range) return;
-    setState(() {
-      _range = next;
-      _future = _load();
-    });
-  }
-
-  void _retry() {
-    setState(() {
-      _future = _load();
+  void _scheduleDayCheck() {
+    _dayTimer = Timer(_session.untilNextDay, () {
+      _session.checkDay();
+      _scheduleDayCheck();
     });
   }
 
   @override
-  Widget build(BuildContext context) {
+  void dispose() {
+    _dayTimer?.cancel();
+    _session.range.removeListener(_applySharedRange);
+    _session.revision.removeListener(_reload);
+    super.dispose();
+  }
+
+  Future<AssetPriceHistory> _load(MarketHistoryRange range) => _session.load(
+    widget.ticker,
+    widget.isIndicator,
+    range,
+    widget.loadHistory,
+  );
+
+  void _reload() => unawaited(_loadStages());
+
+  Future<void> _loadStages() async {
+    final request = ++_request;
+    bool current() => mounted && request == _request;
+    final cached = _session.fullHistory(widget.ticker, widget.isIndicator);
+    if (cached != null) {
+      setState(() {
+        _history = cached;
+        _coverage = MarketHistoryRange.all;
+      });
+      return;
+    }
+    final initial = switch (_range) {
+      MarketHistoryRange.threeYears || MarketHistoryRange.fiveYears => _range,
+      _ => MarketHistoryRange.oneYear,
+    };
+    setState(() {
+      _error = null;
+      _allPending = false;
+      _pannedPastStart = false;
+      if (_history case final history?
+          when !PriceHistorySession.isUsable(history)) {
+        _history = null;
+      }
+    });
+
+    final AssetPriceHistory recent;
+    try {
+      recent = await _load(initial);
+    } catch (error) {
+      if (current() && _history == null) setState(() => _error = error);
+      return;
+    }
+    if (!current()) return;
+    if (!PriceHistorySession.isUsable(recent)) {
+      if (_history == null) setState(() => _history = recent);
+      return;
+    }
+
+    setState(() {
+      // During refresh, retain the wider data until its replacement is ready.
+      if (_coverage == null || _coverage!.index <= initial.index) {
+        _history = recent;
+        _coverage = initial;
+      }
+      _allPending = true;
+    });
+
+    AssetPriceHistory? full;
+    try {
+      final result = await _load(MarketHistoryRange.all);
+      if (PriceHistorySession.isUsable(result)) full = result;
+    } catch (_) {
+      // The recent candles remain usable if the background request fails.
+    }
+    if (!current()) return;
+    setState(() {
+      if (full != null &&
+          _waitingForPreset &&
+          _range.index > _coverage!.index) {
+        _reset++;
+      }
+      _waitingForPreset = false;
+      _history = full ?? recent;
+      _coverage = full == null ? initial : MarketHistoryRange.all;
+      _allPending = false;
+      _pannedPastStart = false;
+    });
+  }
+
+  void _applySharedRange() => _resetRange(_session.range.value);
+
+  void _selectRange(MarketHistoryRange next) {
+    if (_session.range.value == next) {
+      _resetRange(next);
+    } else {
+      _session.select(next);
+    }
+  }
+
+  void _resetRange(MarketHistoryRange next) {
+    setState(() {
+      _range = next;
+      _waitingForPreset =
+          next.index > (_coverage ?? MarketHistoryRange.oneYear).index;
+      _reset++;
+      _pannedPastStart = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      if (widget.buildHeader case final header?) header(_history),
+      _buildHistory(),
+    ],
+  );
+
+  Widget _buildHistory() {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final height = constraints.maxWidth < 520 ? 220.0 : 300.0;
+        final height = constraints.maxWidth < 520 ? 290.0 : 360.0;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -62,10 +201,9 @@ class _PriceHistoryPanelState extends State<PriceHistoryPanel> {
               onSelectionChanged: _selectRange,
             ),
             const SizedBox(height: AppTheme.space12),
-            FutureBuilder<AssetPriceHistory>(
-              future: _future,
-              builder: (context, snapshot) {
-                if (snapshot.hasError && !snapshot.hasData) {
+            Builder(
+              builder: (context) {
+                if (_error != null) {
                   return _HistoryMessagePanel(
                     key: const Key('asset-price-history-error'),
                     ticker: widget.ticker,
@@ -76,25 +214,23 @@ class _PriceHistoryPanelState extends State<PriceHistoryPanel> {
                         : 'Check the connection and try loading this range again.',
                     action: FilledButton(
                       key: const Key('asset-history-retry'),
-                      onPressed: _retry,
+                      onPressed: _reload,
                       child: const Text('Retry'),
                     ),
                   );
                 }
-                if (snapshot.connectionState == ConnectionState.waiting ||
-                    !snapshot.hasData) {
-                  return _HistoryMessagePanel(
-                    key: const Key('asset-price-history-loading'),
-                    ticker: widget.ticker,
-                    height: height,
-                    title: 'Loading price history',
-                    message: !widget.showStatusDetails
-                        ? null
-                        : 'Fetching daily candles from the market data server.',
-                    progress: true,
-                  );
-                }
-                final history = snapshot.data!;
+                final loading = _HistoryMessagePanel(
+                  key: const Key('asset-price-history-loading'),
+                  ticker: widget.ticker,
+                  height: height,
+                  title: 'Loading price history',
+                  message: widget.showStatusDetails
+                      ? 'Fetching daily candles from the market data server.'
+                      : null,
+                  progress: true,
+                );
+                final history = _history;
+                if (history == null) return loading;
                 final status = history.freshness.status;
                 if (status == DataFreshnessStatus.unavailable ||
                     status == DataFreshnessStatus.failed) {
@@ -123,18 +259,31 @@ class _PriceHistoryPanelState extends State<PriceHistoryPanel> {
                     footer: AssetPriceHistoryMetadata(history: history),
                   );
                 }
-                final chart = AssetPriceHistoryChart(
-                  history: history,
-                  height: height,
-                );
-                final summary = widget.buildSummary;
-                if (summary == null) return chart;
+                final waitingForOlder =
+                    _allPending &&
+                    _coverage != MarketHistoryRange.all &&
+                    (_pannedPastStart ||
+                        (_waitingForPreset && _range.index > _coverage!.index));
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    chart,
-                    const SizedBox(height: AppTheme.space12),
-                    summary(history),
+                    Offstage(
+                      offstage: waitingForOlder,
+                      child: AssetPriceHistoryChart(
+                        key: ValueKey(_reset),
+                        history: history,
+                        height: height,
+                        range: _range,
+                        markers: widget.markers,
+                        buildSummary: widget.buildSummary,
+                        formatPrice: widget.formatPrice,
+                        onOlderHistoryNeeded:
+                            _allPending && _coverage != MarketHistoryRange.all
+                            ? () => setState(() => _pannedPastStart = true)
+                            : null,
+                      ),
+                    ),
+                    if (waitingForOlder) loading,
                   ],
                 );
               },
@@ -153,42 +302,24 @@ class _HistoryRangeSelector extends StatelessWidget {
   });
 
   final MarketHistoryRange range;
-  final ValueChanged<Set<MarketHistoryRange>> onSelectionChanged;
+  final ValueChanged<MarketHistoryRange> onSelectionChanged;
 
   @override
   Widget build(BuildContext context) {
     Text labelFor(MarketHistoryRange value) =>
         Text(value.buttonLabel, key: Key('asset-history-range-${value.label}'));
-    return LayoutBuilder(
+    return Wrap(
       key: const Key('asset-history-range-selector'),
-      builder: (context, constraints) {
-        if (constraints.maxWidth < 480 ||
-            MediaQuery.textScalerOf(context).scale(14) > 18) {
-          return Wrap(
-            spacing: AppTheme.space8,
-            children: [
-              for (final value in MarketHistoryRange.values)
-                ChoiceChip(
-                  label: labelFor(value),
-                  selected: value == range,
-                  showCheckmark: false,
-                  onSelected: (selected) {
-                    if (selected) onSelectionChanged({value});
-                  },
-                ),
-            ],
-          );
-        }
-        return SegmentedButton<MarketHistoryRange>(
-          segments: [
-            for (final value in MarketHistoryRange.values)
-              ButtonSegment(value: value, label: labelFor(value)),
-          ],
-          selected: {range},
-          onSelectionChanged: onSelectionChanged,
-          showSelectedIcon: false,
-        );
-      },
+      spacing: AppTheme.space8,
+      children: [
+        for (final value in MarketHistoryRange.values)
+          ChoiceChip(
+            label: labelFor(value),
+            selected: value == range,
+            showCheckmark: false,
+            onSelected: (_) => onSelectionChanged(value),
+          ),
+      ],
     );
   }
 }

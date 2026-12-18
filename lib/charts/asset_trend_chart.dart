@@ -254,19 +254,37 @@ const _months = [
 List<(int, String)> trendDateLabels(
   List<DateTime> days, {
   required int maxLabels,
+  bool tradingDays = false,
 }) {
   final short = days.length <= 100;
   for (final step in short ? const [1, 2, 4] : const [1, 2, 3, 6, 12, 24]) {
     final ticks = <int>[];
     for (final (index, day) in days.indexed) {
+      final previousDay = index == 0 ? null : days[index - 1];
       if (short) {
         final previous = ticks.lastOrNull;
-        if (day.weekday == DateTime.monday &&
-            (previous == null || index - previous >= step * 7)) {
+        final isMonday = day.weekday == DateTime.monday;
+        final opensWeek =
+            tradingDays &&
+            previousDay != null &&
+            day.difference(previousDay).inDays > day.weekday - 1;
+        if ((isMonday || opensWeek) &&
+            (previous == null ||
+                (tradingDays
+                        ? day.difference(days[previous]).inDays
+                        : index - previous) >=
+                    step * 7)) {
           ticks.add(index);
         }
-      } else if (day.day == 1 && (day.year * 12 + day.month - 1) % step == 0) {
-        ticks.add(index);
+      } else {
+        final opensMonth =
+            day.day == 1 ||
+            (tradingDays &&
+                previousDay != null &&
+                previousDay.month != day.month);
+        if (opensMonth && (day.year * 12 + day.month - 1) % step == 0) {
+          ticks.add(index);
+        }
       }
     }
     if (ticks.length > maxLabels) continue;

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../repositories/investment_repository.dart';
 import '../theme/app_theme.dart';
+import '../services/price_history_session.dart';
 import '../utils/adaptive_layout.dart';
 import '../widgets/freshness_status.dart';
 import '../widgets/section_panel.dart';
@@ -45,7 +46,9 @@ class SettingsScreenState extends State<SettingsScreen> {
       _refreshOutcome = null;
     });
     try {
-      final snapshot = await widget.repository.refresh();
+      final repository = widget.repository;
+      final snapshot = await repository.refresh();
+      PriceHistorySession.of(repository).marketDataRefreshed(snapshot);
       if (!mounted) return;
       setState(() {
         _refreshing = false;

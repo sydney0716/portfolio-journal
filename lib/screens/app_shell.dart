@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../models/display_preferences.dart';
 import '../services/display_preferences_store.dart';
+import '../services/price_history_session.dart';
 import '../repositories/investment_repository.dart';
 import '../services/broker_import.dart';
 import '../services/portfolio_server_client.dart';
@@ -241,6 +242,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _refreshPreferences = widget.initialRefreshPreferences;
+    PriceHistorySession.of(widget.repository)
+      ..range.value = widget.initialDisplayPreferences.historyRange
+      ..onRangeChanged = _saveDisplayPreferences;
     _showStatusChip = widget.initialDisplayPreferences.showStatusChip;
     _twoLineCompactHoldings =
         widget.initialDisplayPreferences.twoLineCompactHoldings;
@@ -254,6 +258,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    PriceHistorySession.of(widget.repository).onRangeChanged = null;
     _autoRefreshTimer?.cancel();
     _brokerSyncTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -579,6 +584,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       store
           .save(
             DisplayPreferences(
+              historyRange: PriceHistorySession.of(
+                widget.repository,
+              ).range.value,
               showStatusChip: _showStatusChip,
               twoLineCompactHoldings: _twoLineCompactHoldings,
             ),
@@ -674,7 +682,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       await _saveRefreshPreferences(preferences);
       try {
         if (!mounted) return;
-        await widget.repository.refreshMarketData(categories: categories);
+        final repository = widget.repository;
+        final snapshot = await repository.refreshMarketData(
+          categories: categories,
+        );
+        PriceHistorySession.of(repository).marketDataRefreshed(snapshot);
         if (mounted) {
           setState(() => _marketDataRevision += 1);
         }

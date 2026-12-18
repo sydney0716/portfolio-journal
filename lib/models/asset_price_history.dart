@@ -5,6 +5,7 @@ enum MarketHistoryRange {
   oneMonth('1M'),
   threeMonths('3M'),
   sixMonths('6M'),
+  ytd('YTD'),
   oneYear('1Y'),
   threeYears('3Y'),
   fiveYears('5Y'),

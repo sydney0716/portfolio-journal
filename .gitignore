@@ -19,6 +19,7 @@ transactions/
 *_holdings*.csv
 *_portfolio*.csv
 *_transactions*.csv
+ref/
 
 # Secrets, credentials, and signing material
 .env

@@ -1,3 +1,5 @@
+import 'package:flutter/gestures.dart';
+import 'package:portfolio_journal/charts/asset_price_history_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/models.dart';
@@ -197,11 +199,11 @@ void main() {
       );
       expect(
         find.descendant(of: summary, matching: find.text('Quantity')),
-        findsNothing,
+        findsOneWidget,
       );
       expect(
-        find.descendant(of: summary, matching: find.text('Average cost')),
-        findsNothing,
+        find.descendant(of: summary, matching: find.text('Avg cost')),
+        findsOneWidget,
       );
       expect(
         find.descendant(of: summary, matching: find.text('Latest price')),
@@ -221,12 +223,51 @@ void main() {
     },
   );
 
+  testWidgets(
+    'position weight includes cash in both currencies and ranks holdings',
+    (tester) async {
+      final repository = _AssetDetailRepository(
+        holdings: const [
+          Holding(
+            asset: _apple,
+            quantity: 2,
+            averagePrice: 80,
+            latestPrice: 100,
+            dayChangePercent: .25,
+          ),
+          Holding(
+            asset: _microsoft,
+            quantity: 4,
+            averagePrice: 80,
+            latestPrice: 100,
+          ),
+        ],
+        transactions: const [],
+        cash: const {'KRW': 140000, 'USD': 300},
+      );
+      await _pumpAssetDetail(tester, repository);
+      expect(find.text('20.0%'), findsOneWidget);
+      expect(find.text('#2 of 2'), findsOneWidget);
+      expect(find.text('₩280,000'), findsOneWidget);
+      expect(find.text(r'+$20.00 (+25.0%)'), findsOneWidget);
+    },
+  );
+
   testWidgets('closed asset keeps identity and transaction history', (
     tester,
   ) async {
     final repository = _AssetDetailRepository(
       holdings: const [],
       transactions: [
+        testTransaction(
+          id: 'closed-buy',
+          asset: _apple,
+          type: TransactionType.buy,
+          date: DateTime(2026, 6, 1),
+          quantity: 2,
+          price: 100,
+          memo: '',
+        ),
         testTransaction(
           id: 'closed-sale',
           asset: _apple,
@@ -248,6 +289,18 @@ void main() {
       'Apple Inc.',
     );
     expect(find.text('No current position'), findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('asset-position-realized-pnl')))
+          .data,
+      r'+$60.00',
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('asset-position-quantity')))
+          .data,
+      '–',
+    );
     expect(
       find.textContaining('transaction history remains available'),
       findsOneWidget,
@@ -330,7 +383,10 @@ void main() {
 
     await _pumpAssetDetail(tester, repository);
 
-    expect(repository.historyRanges, [MarketHistoryRange.sixMonths]);
+    expect(repository.historyRanges, [
+      MarketHistoryRange.oneYear,
+      MarketHistoryRange.all,
+    ]);
     expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
     expect(
       find.byKey(const Key('asset-price-history-placeholder')),
@@ -343,8 +399,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repository.historyRanges, [
-      MarketHistoryRange.sixMonths,
-      MarketHistoryRange.oneMonth,
+      MarketHistoryRange.oneYear,
+      MarketHistoryRange.all,
     ]);
     expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
     expect(
@@ -358,6 +414,67 @@ void main() {
       'Apple Inc.',
     );
   });
+
+  testWidgets(
+    'weekend trades share the next candle marker and notes use the time axis',
+    (tester) async {
+      final repo = _HistoryAssetDetailRepository(
+        holdings: const [],
+        transactions: [
+          for (final (id, date, quantity) in [
+            ('weekend-a', DateTime.utc(2026, 8, 8), 2.0),
+            ('weekend-b', DateTime.utc(2026, 8, 7, 15, 30), 3.0),
+          ])
+            testTransaction(
+              id: id,
+              asset: _apple,
+              date: date,
+              quantity: quantity,
+              price: 180,
+            ),
+        ],
+      );
+      await repo.saveNote(
+        Note(
+          id: 'note',
+          asset: _apple,
+          date: DateTime.utc(2026, 8, 8),
+          title: 'Review the entry',
+          body: '',
+          tags: const [],
+        ),
+      );
+      await _pumpAssetDetail(tester, repo);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      // The fourth candle is Monday, August 10. Both Saturday buys attach here.
+      final buy = find.byKey(const ValueKey((3, PriceHistoryMarkerKind.buy)));
+      expect(find.text('B'), findsOneWidget);
+      await mouse.addPointer(location: tester.getCenter(buy));
+      await mouse.moveTo(tester.getCenter(buy));
+      await tester.pump();
+      final tooltip = find.byKey(const Key('asset-chart-marker-tooltip'));
+      for (final line in [r'Buy 2 @ $180.00', r'Buy 3 @ $180.00']) {
+        expect(
+          find.descendant(of: tooltip, matching: find.text(line)),
+          findsOneWidget,
+        );
+      }
+
+      final note = find.byKey(const ValueKey((3, PriceHistoryMarkerKind.note)));
+      expect(tester.getCenter(note).dy, greaterThan(tester.getCenter(buy).dy));
+      await mouse.moveTo(tester.getCenter(note));
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: tooltip,
+          matching: find.text('26-08-08 Review the entry'),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('asset page keeps chart visible when returning to cached range', (
     tester,
@@ -377,7 +494,10 @@ void main() {
 
     await _pumpAssetDetail(tester, repository);
 
-    expect(repository.historyRanges, [MarketHistoryRange.sixMonths]);
+    expect(repository.historyRanges, [
+      MarketHistoryRange.oneYear,
+      MarketHistoryRange.all,
+    ]);
     expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
     expect(find.byKey(const Key('asset-price-history-error')), findsNothing);
     expect(find.byKey(const Key('asset-history-stale-warning')), findsNothing);
@@ -389,9 +509,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repository.historyRanges, [
-      MarketHistoryRange.sixMonths,
       MarketHistoryRange.oneYear,
-      MarketHistoryRange.sixMonths,
+      MarketHistoryRange.all,
     ]);
     expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
     expect(find.byKey(const Key('asset-price-history-error')), findsNothing);
@@ -478,7 +597,7 @@ void main() {
     await tester.tap(find.byKey(const Key('asset-history-retry')));
     await tester.pumpAndSettle();
 
-    expect(repository.historyReads, 2);
+    expect(repository.historyReads, 3);
     expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
     expect(
       find.byKey(const Key('asset-transaction-apple-buy')),
@@ -619,11 +738,13 @@ class _AssetDetailRepository extends MockInvestmentRepository {
     required this.holdings,
     required this.transactions,
     this.priceFreshness,
+    this.cash = const {'KRW': 0},
   }) : super.seeded();
 
   final List<Holding> holdings;
   final List<TransactionRecord> transactions;
   final DataFreshness? priceFreshness;
+  final Map<String, double> cash;
 
   @override
   List<Asset> get allAssets => const [_apple, _microsoft, _usdCash, _krwCash];
@@ -632,7 +753,7 @@ class _AssetDetailRepository extends MockInvestmentRepository {
   Future<PortfolioSnapshot> getSnapshot() async {
     return PortfolioSnapshot(
       holdings: holdings,
-      cashBalances: const {'KRW': 0},
+      cashBalances: cash,
       exchangeRates: const {'KRW': 1, 'USD': 1400},
       refreshedAt: DateTime(2026, 8, 1),
       priceFreshness: priceFreshness,
@@ -770,6 +891,14 @@ AssetPriceHistory _history({
         low: 180,
         close: 187,
         volume: 13234567,
+      ),
+      AssetPriceCandle(
+        time: DateTime.utc(2026, 8, 10),
+        open: 187,
+        high: 193,
+        low: 185,
+        close: 192,
+        volume: 12111000,
       ),
     ],
   );

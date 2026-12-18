@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../charts/asset_price_history_chart.dart';
 import '../models/models.dart';
 import '../repositories/investment_repository.dart';
+import '../services/price_history_session.dart';
 import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
@@ -51,15 +53,18 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
   }
 
   Future<_AssetDetailData> _load() async {
+    final repository = widget.repository;
+    final requestedAsset = widget.asset;
     final results = await Future.wait<Object?>([
-      widget.repository.getSnapshot(),
-      widget.repository.getTransactions(),
-      widget.repository.getAssetProfile(widget.asset.ticker),
+      repository.getSnapshot(),
+      repository.getTransactions(),
+      repository.getAssetProfile(requestedAsset.ticker),
+      repository.getNotes(),
     ]);
     final snapshot = results[0] as PortfolioSnapshot;
     final allTransactions = results[1] as List<TransactionRecord>;
     final profile = results[2] as AssetProfile?;
-    final ticker = widget.asset.ticker.toUpperCase();
+    final ticker = requestedAsset.ticker.toUpperCase();
 
     Holding? position;
     for (final holding in snapshot.holdings) {
@@ -69,8 +74,8 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
       }
     }
 
-    var asset = position?.asset ?? widget.asset;
-    for (final catalogAsset in widget.repository.allAssets) {
+    var asset = position?.asset ?? requestedAsset;
+    for (final catalogAsset in repository.allAssets) {
       if (catalogAsset.ticker.toUpperCase() == ticker) {
         asset = catalogAsset;
         break;
@@ -91,15 +96,52 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
             return b.id.compareTo(a.id);
           });
 
+    final notes = results[3] as List<Note>;
+    final markers = <PriceHistoryMarker>[
+      for (final trade in transactions)
+        if (trade.asset.ticker.toUpperCase() == ticker &&
+            (trade.type == TransactionType.buy ||
+                trade.type == TransactionType.sell))
+          (
+            date: _kstDate(trade.date),
+            kind: trade.type == TransactionType.buy
+                ? PriceHistoryMarkerKind.buy
+                : PriceHistoryMarkerKind.sell,
+            text:
+                '${trade.typeLabel} ${formatQuantity(trade.quantity)} @ ${formatTransactionPrice(trade)}',
+          ),
+      for (final note in notes)
+        if (note.asset?.ticker.toUpperCase() == ticker)
+          (
+            date: _kstDate(note.date),
+            kind: PriceHistoryMarkerKind.note,
+            text: '${formatDate(_kstDate(note.date))} ${note.title}',
+          ),
+    ];
+    final realized =
+        PortfolioAccounting.project(
+              openingHoldings: const [],
+              openingCashBalances: const {},
+              transactions: allTransactions,
+              exchangeRates: snapshot.exchangeRates,
+            ).realizedEvents
+            .where((event) => event.asset.ticker.toUpperCase() == ticker)
+            .fold<double>(0, (sum, event) => sum + event.realizedGainLoss);
+
     final data = _AssetDetailData(
       asset: asset,
       snapshot: snapshot,
       position: position,
       transactions: transactions.take(_recentTransactionLimit).toList(),
       profile: profile,
+      markers: markers,
+      realized: realized,
     );
     final name = _catalogName(asset);
-    if (mounted && _assetName != name) {
+    if (mounted &&
+        repository == widget.repository &&
+        requestedAsset.ticker == widget.asset.ticker &&
+        _assetName != name) {
       setState(() => _assetName = name);
     }
     return data;
@@ -141,6 +183,8 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
           position: data.position,
           transactions: data.transactions,
           profile: saved,
+          markers: data.markers,
+          realized: data.realized,
         ),
       );
     });
@@ -188,6 +232,11 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
   }
 }
 
+DateTime _kstDate(DateTime time) {
+  final korea = time.toUtc().add(const Duration(hours: 9));
+  return DateTime.utc(korea.year, korea.month, korea.day);
+}
+
 String _catalogName(Asset asset) {
   final name = asset.name.trim();
   return name.isEmpty ? asset.ticker : name;
@@ -200,6 +249,8 @@ class _AssetDetailData {
     required this.position,
     required this.transactions,
     required this.profile,
+    required this.markers,
+    required this.realized,
   });
 
   final Asset asset;
@@ -207,6 +258,8 @@ class _AssetDetailData {
   final Holding? position;
   final List<TransactionRecord> transactions;
   final AssetProfile? profile;
+  final List<PriceHistoryMarker> markers;
+  final double realized;
 }
 
 class _AssetDetailContent extends StatelessWidget {
@@ -227,54 +280,75 @@ class _AssetDetailContent extends StatelessWidget {
         final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
         return SingleChildScrollView(
           padding: layout.screenPadding,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1120),
-              child: Column(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Column(
+                key: const Key('asset-detail-top-row'),
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _AssetHeader(
-                    asset: data.asset,
-                    name: _catalogName(data.asset),
-                    onOpenSettings: onOpenSettings,
-                  ),
-                  SizedBox(height: layout.sectionGap),
-                  _AssetOverviewRow(
-                    repository: repository,
-                    data: data,
-                    gap: layout.sectionGap,
+                  PriceHistoryPanel(
+                    key: ValueKey((repository, data.asset.ticker)),
+                    ticker: data.asset.ticker,
+                    session: PriceHistorySession.of(repository),
+                    markers: data.markers,
+                    loadHistory: (range) => repository.fetchAssetPriceHistory(
+                      data.asset,
+                      range: range,
+                    ),
+                    buildHeader: (history) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _AssetHeader(
+                          asset: data.asset,
+                          name: _catalogName(data.asset),
+                          holding: data.position,
+                          candles: history?.candles ?? const [],
+                          onOpenSettings: onOpenSettings,
+                        ),
+                        SizedBox(height: layout.sectionGap),
+                        Text(
+                          'Price history',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: AppTheme.space12),
+                      ],
+                    ),
                   ),
                   SizedBox(height: layout.sectionGap),
                   SectionPanel(
-                    title: 'Recent transactions',
-                    actions: [
-                      TextButton(
-                        key: const Key('asset-view-all-transactions'),
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (context) => Scaffold(
-                              appBar: AppBar(
-                                title: Text(
-                                  '${data.asset.ticker} transactions',
-                                ),
-                              ),
-                              body: TransactionsScreen(
-                                repository: repository,
-                                initialTicker: data.asset.ticker,
-                              ),
-                            ),
-                          ),
-                        ),
-                        child: const Text('View all transactions'),
-                      ),
-                    ],
-                    child: data.transactions.isEmpty
-                        ? const _NoRecentTransactions()
-                        : _RecentTransactions(transactions: data.transactions),
+                    title: 'Current position',
+                    child: _PositionSummary(data: data),
                   ),
                 ],
               ),
-            ),
+              SizedBox(height: layout.sectionGap),
+              SectionPanel(
+                title: 'Recent transactions',
+                actions: [
+                  TextButton(
+                    key: const Key('asset-view-all-transactions'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (context) => Scaffold(
+                          appBar: AppBar(
+                            title: Text('${data.asset.ticker} transactions'),
+                          ),
+                          body: TransactionsScreen(
+                            repository: repository,
+                            initialTicker: data.asset.ticker,
+                          ),
+                        ),
+                      ),
+                    ),
+                    child: const Text('View all transactions'),
+                  ),
+                ],
+                child: data.transactions.isEmpty
+                    ? const _NoRecentTransactions()
+                    : _RecentTransactions(transactions: data.transactions),
+              ),
+            ],
           ),
         );
       },
@@ -286,16 +360,34 @@ class _AssetHeader extends StatelessWidget {
   const _AssetHeader({
     required this.asset,
     required this.name,
+    required this.holding,
+    required this.candles,
     required this.onOpenSettings,
   });
 
   final Asset asset;
   final String name;
+  final Holding? holding;
+  final List<AssetPriceCandle> candles;
   final VoidCallback onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final price = holding?.latestPrice ?? candles.lastOrNull?.close;
+    final previous = candles.length < 2
+        ? null
+        : candles[candles.length - 2].close;
+    final percent = holding != null
+        ? holding!.dayChangePercent
+        : price == null || previous == null || previous == 0
+        ? null
+        : (price - previous) / previous;
+    final change = price == null || percent == null || percent <= -1
+        ? null
+        : holding == null
+        ? price - previous!
+        : price - price / (1 + percent);
     final titleBlock = Semantics(
       header: true,
       child: Column(
@@ -311,6 +403,29 @@ class _AssetHeader extends StatelessWidget {
             asset.ticker,
             style: textTheme.bodyLarge?.copyWith(color: AppTheme.textMuted),
           ),
+          if (price != null) ...[
+            const SizedBox(height: AppTheme.space8),
+            Wrap(
+              spacing: AppTheme.space12,
+              runSpacing: AppTheme.space4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  formatCurrency(price, currency: asset.currency),
+                  key: const Key('asset-latest-price'),
+                  style: textTheme.titleLarge,
+                ),
+                if (change != null)
+                  Text(
+                    '${formatSignedCurrency(change, currency: asset.currency)} (${formatSignedPercent(percent!)})',
+                    key: const Key('asset-day-change'),
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: AppTheme.changeColor(change),
+                    ),
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -345,110 +460,120 @@ class _AssetHeader extends StatelessWidget {
   }
 }
 
-class _AssetOverviewRow extends StatelessWidget {
-  const _AssetOverviewRow({
-    required this.repository,
-    required this.data,
-    required this.gap,
-  });
-
-  final InvestmentRepository repository;
-  final _AssetDetailData data;
-  final double gap;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final chart = SectionPanel(
-          title: 'Price history',
-          child: PriceHistoryPanel(
-            key: ValueKey((repository, data.asset.ticker)),
-            ticker: data.asset.ticker,
-            loadHistory: (range) =>
-                repository.fetchAssetPriceHistory(data.asset, range: range),
-          ),
-        );
-        final position = SectionPanel(
-          title: 'Current position',
-          child: data.position == null
-              ? const _NoCurrentPosition()
-              : _PositionSummary(
-                  holding: data.position!,
-                  hasStaleValuation: data.snapshot.hasStaleValuation,
-                ),
-        );
-        if (constraints.maxWidth >= 840) {
-          return KeyedSubtree(
-            key: const Key('asset-detail-top-row'),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(flex: 3, child: chart),
-                SizedBox(width: gap),
-                Expanded(flex: 2, child: position),
-              ],
-            ),
-          );
-        }
-        return KeyedSubtree(
-          key: const Key('asset-detail-top-row'),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              chart,
-              SizedBox(height: gap),
-              position,
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
 class _PositionSummary extends StatelessWidget {
-  const _PositionSummary({
-    required this.holding,
-    required this.hasStaleValuation,
-  });
+  const _PositionSummary({required this.data});
 
-  final Holding holding;
-  final bool hasStaleValuation;
+  final _AssetDetailData data;
 
   @override
   Widget build(BuildContext context) {
-    final gainLossPercent = holding.gainLossPercent;
-    final signedGainLoss = formatSignedCurrency(
-      holding.gainLoss,
-      currency: holding.asset.currency,
-    );
+    final holding = data.position;
+    final snapshot = data.snapshot;
+    final currency = data.asset.currency.toUpperCase();
+    final rate = ExchangeRateHelper.rateFor(currency, snapshot.exchangeRates);
+    final valueInBase = holding?.marketValueInBase(snapshot.exchangeRates);
+    final rank = valueInBase == null
+        ? null
+        : 1 +
+              snapshot.holdings
+                  .where(
+                    (other) =>
+                        other.marketValueInBase(snapshot.exchangeRates) >
+                        valueInBase,
+                  )
+                  .length;
+    final weight = valueInBase == null || snapshot.totalValue == 0
+        ? null
+        : valueInBase / snapshot.totalValue;
+    const missing = '–';
+    final values = <Widget>[
+      _PositionSummaryValue(
+        label: 'Quantity',
+        value: holding == null ? missing : formatQuantity(holding.quantity),
+        valueKey: const Key('asset-position-quantity'),
+      ),
+      _PositionSummaryValue(
+        label: 'Avg cost',
+        value: holding == null
+            ? missing
+            : formatCurrency(holding.averagePrice, currency: currency),
+        valueKey: const Key('asset-position-average-cost'),
+      ),
+      _PositionSummaryValue(
+        label: 'Market value',
+        value: holding == null
+            ? missing
+            : formatCurrency(holding.marketValue, currency: currency),
+        valueKey: const Key('asset-position-market-value'),
+        secondary: currency == 'KRW' || valueInBase == null
+            ? null
+            : formatCurrency(valueInBase),
+        showStaleMarker: holding != null && snapshot.hasStaleValuation,
+      ),
+      _PositionSummaryValue(
+        label: 'Unrealized P&L',
+        value: holding == null
+            ? missing
+            : formatSignedCurrency(holding.gainLoss, currency: currency),
+        valueKey: const Key('asset-position-unrealized-pnl'),
+        valueColor: holding == null
+            ? null
+            : AppTheme.changeColor(holding.gainLoss),
+        secondary: holding == null
+            ? null
+            : formatSignedPercent(holding.gainLossPercent),
+        secondaryKey: const Key('asset-position-unrealized-pnl-percent'),
+      ),
+      _PositionSummaryValue(
+        label: 'Realized P&L',
+        value: formatSignedCurrency(data.realized, currency: currency),
+        valueKey: const Key('asset-position-realized-pnl'),
+        valueColor: AppTheme.changeColor(data.realized),
+        secondary: currency == 'KRW'
+            ? null
+            : formatSignedCurrency(data.realized * rate),
+      ),
+      _PositionSummaryValue(
+        label: 'Weight',
+        value: weight == null ? missing : formatPercent(weight),
+        valueKey: const Key('asset-position-weight'),
+        secondary: rank == null
+            ? null
+            : '#$rank of ${snapshot.holdings.length}',
+      ),
+    ];
 
-    return Wrap(
-      key: const Key('asset-current-position-summary'),
-      spacing: AppTheme.space32,
-      runSpacing: AppTheme.space16,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _PositionSummaryValue(
-          label: 'Market value',
-          value: formatCurrency(
-            holding.marketValue,
-            currency: holding.asset.currency,
-          ),
-          valueKey: const Key('asset-position-market-value'),
-          showStaleMarker: hasStaleValuation,
-        ),
-        _PositionSummaryValue(
-          label: 'Unrealized P&L',
-          value: signedGainLoss,
-          valueColor: AppTheme.changeColor(holding.gainLoss),
-          valueKey: const Key('asset-position-unrealized-pnl'),
-        ),
-        _PositionSummaryValue(
-          label: 'Unrealized P&L %',
-          value: formatSignedPercent(gainLossPercent),
-          valueColor: AppTheme.changeColor(gainLossPercent),
-          valueKey: const Key('asset-position-unrealized-pnl-percent'),
+        if (holding == null) ...[
+          const _NoCurrentPosition(),
+          const SizedBox(height: AppTheme.space12),
+        ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const gap = AppTheme.space16;
+            final width = constraints.maxWidth;
+            final columns = width >= 940
+                ? 6
+                : width >= 655
+                ? 4
+                : width >= 470
+                ? 3
+                : width >= 260
+                ? 2
+                : 1;
+            final itemWidth = (width - gap * (columns - 1)) / columns;
+            return Wrap(
+              key: const Key('asset-current-position-summary'),
+              spacing: gap,
+              runSpacing: gap,
+              children: [
+                for (final value in values)
+                  SizedBox(width: itemWidth - .01, child: value),
+              ],
+            );
+          },
         ),
       ],
     );
@@ -461,6 +586,8 @@ class _PositionSummaryValue extends StatelessWidget {
     required this.value,
     required this.valueKey,
     this.valueColor,
+    this.secondary,
+    this.secondaryKey,
     this.showStaleMarker = false,
   });
 
@@ -468,6 +595,8 @@ class _PositionSummaryValue extends StatelessWidget {
   final String value;
   final Key valueKey;
   final Color? valueColor;
+  final String? secondary;
+  final Key? secondaryKey;
   final bool showStaleMarker;
 
   @override
@@ -499,6 +628,8 @@ class _PositionSummaryValue extends StatelessWidget {
             style: textTheme.titleLarge?.copyWith(color: valueColor),
           ),
         ),
+        if (secondary case final detail?)
+          Text(detail, key: secondaryKey, style: textTheme.bodySmall),
       ],
     );
   }

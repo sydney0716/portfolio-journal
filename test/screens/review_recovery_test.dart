@@ -196,7 +196,7 @@ void main() {
   });
 
   testWidgets(
-    'pending range replaces retained chart with honest loading state',
+    'a preset within recent history keeps candles visible during the full request',
     (tester) async {
       final repository = _HistoryRepository();
       await _pump(
@@ -211,12 +211,12 @@ void main() {
       await tester.pump();
       expect(
         find.byKey(const Key('asset-price-history-loading')),
-        findsOneWidget,
+        findsNothing,
       );
-      expect(find.byKey(const Key('asset-candle-chart')), findsNothing);
+      expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
       repository.pending.completeError(StateError('offline'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('asset-history-retry')), findsOneWidget);
+      expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
     },
   );
 
@@ -438,7 +438,7 @@ class _HistoryRepository extends MockInvestmentRepository {
     MarketHistoryRange range = MarketHistoryRange.sixMonths,
     MarketHistoryInterval interval = MarketHistoryInterval.oneDay,
   }) async {
-    if (range == MarketHistoryRange.oneMonth) return pending.future;
+    if (range == MarketHistoryRange.all) return pending.future;
     return AssetPriceHistory(
       asset: asset,
       range: range,

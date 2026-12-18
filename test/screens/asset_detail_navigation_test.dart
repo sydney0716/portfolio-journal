@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/app/investment_app.dart';
 import 'package:portfolio_journal/models/models.dart';
+import 'package:portfolio_journal/services/display_preferences_store.dart';
 import '../support/memory_refresh_preferences_store.dart';
 
 import '../support/mock_investment_repository.dart';
@@ -52,6 +53,54 @@ void main() {
       expect(repository.ledgerWrites, 0);
     },
   );
+
+  testWidgets('range choice is restored on another asset after relaunch', (
+    tester,
+  ) async {
+    final store = MemoryDisplayPreferencesStore();
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    Future<void> launch() async {
+      await tester.pumpWidget(
+        InvestmentApp(
+          repository: MockInvestmentRepository.seeded(),
+          displayPreferencesStore: store,
+          refreshPreferencesStore: MemoryRefreshPreferencesStore(
+            preferences: const MarketRefreshPreferences(
+              crypto: MarketRefreshInterval.manual,
+              securities: MarketRefreshInterval.manual,
+              fx: MarketRefreshInterval.manual,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> open(String name) async {
+      await tester.ensureVisible(find.text(name));
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+    }
+
+    await launch();
+    await open('Apple Inc.');
+    await tester.tap(find.text('YTD'));
+    await tester.pumpAndSettle();
+    expect((await store.load()).historyRange, MarketHistoryRange.ytd);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await launch();
+    await open('Microsoft Corp.');
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'YTD'))
+          .selected,
+      isTrue,
+    );
+  });
 }
 
 DataTable _dashboardTable(WidgetTester tester) =>

@@ -82,7 +82,7 @@ void main() {
       IndicatorDetailScreen(repository: repository, indicator: indicator),
     );
 
-    expect(repository.ranges, [MarketHistoryRange.sixMonths]);
+    expect(repository.ranges, [MarketHistoryRange.oneYear]);
     expect(find.text('5,500.0'), findsOneWidget);
     expect(
       tester.widget<Text>(find.text('+1.9%')).style?.color,
@@ -92,7 +92,7 @@ void main() {
     expect(find.text('Loading price history'), findsOneWidget);
 
     repository.pending.single.complete(
-      _history(indicator, MarketHistoryRange.sixMonths, first: 100, last: 125),
+      _history(indicator, MarketHistoryRange.oneYear, first: 100, last: 125),
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
@@ -107,24 +107,17 @@ void main() {
     );
 
     await tester.tap(find.text('1M'));
-    await tester.pump();
-    expect(repository.ranges, [
-      MarketHistoryRange.sixMonths,
-      MarketHistoryRange.oneMonth,
-    ]);
-    expect(find.text('Loading price history'), findsOneWidget);
-    expect(find.text('High'), findsNothing);
-
-    repository.pending.last.complete(
-      _history(indicator, MarketHistoryRange.oneMonth, first: 150, last: 120),
-    );
     await tester.pumpAndSettle();
-    expect(find.text('160.0'), findsOneWidget);
-    expect(find.text('110.0'), findsOneWidget);
-    expect(
-      tester.widget<Text>(find.text('-20.0%')).style?.color,
-      AppTheme.negative,
-    );
+    expect(repository.ranges, [
+      MarketHistoryRange.oneYear,
+      MarketHistoryRange.all,
+    ]);
+    expect(find.text('135.0'), findsOneWidget);
+    expect(find.text('90.0'), findsOneWidget);
+    expect(find.text('Loading price history'), findsNothing);
+    expect(find.text('B'), findsNothing);
+    expect(find.text('S'), findsNothing);
+    expect(find.text('N'), findsNothing);
   });
 
   testWidgets('history errors can retry the selected range', (tester) async {
@@ -140,12 +133,12 @@ void main() {
 
     await tester.tap(find.text('Retry'));
     await tester.pump();
-    expect(repository.ranges, List.filled(2, MarketHistoryRange.sixMonths));
+    expect(repository.ranges, List.filled(2, MarketHistoryRange.oneYear));
 
     repository.pending.last.complete(
       _history(
         _fx,
-        MarketHistoryRange.sixMonths,
+        MarketHistoryRange.oneYear,
         first: 1380,
         last: 1390,
         status: DataFreshnessStatus.stale,
@@ -178,7 +171,7 @@ class _HistoryRepository extends MockInvestmentRepository {
   @override
   Future<AssetPriceHistory> fetchIndicatorHistory(
     MarketIndicator indicator, {
-    MarketHistoryRange range = MarketHistoryRange.sixMonths,
+    MarketHistoryRange range = MarketHistoryRange.all,
   }) {
     ranges.add(range);
     final result = Completer<AssetPriceHistory>();

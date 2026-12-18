@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../repositories/investment_repository.dart';
+import '../services/price_history_session.dart';
 import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
@@ -76,11 +77,15 @@ class IndicatorDetailScreen extends StatelessWidget {
                       child: PriceHistoryPanel(
                         key: ValueKey((repository, indicator.id)),
                         ticker: indicator.id,
+                        session: PriceHistorySession.of(repository),
+                        isIndicator: true,
+                        formatPrice: (value) =>
+                            formatMarketIndicatorValue(indicator, value),
                         loadHistory: (range) => repository
                             .fetchIndicatorHistory(indicator, range: range),
-                        buildSummary: (history) => _RangeSummary(
+                        buildSummary: (candles) => _RangeSummary(
                           indicator: indicator,
-                          candles: history.candles,
+                          candles: candles,
                         ),
                         showStatusDetails: false,
                       ),

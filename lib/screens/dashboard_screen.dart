@@ -10,6 +10,7 @@ import '../models/models.dart';
 import '../repositories/investment_repository.dart';
 import '../services/portfolio_server_client.dart';
 import '../theme/app_theme.dart';
+import '../services/price_history_session.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
 import '../widgets/data_state_views.dart';
@@ -158,6 +159,7 @@ class DashboardScreenState extends State<DashboardScreen> {
       final snapshot = marketDataOnly
           ? await repository.refreshMarketData()
           : await repository.refresh();
+      PriceHistorySession.of(repository).marketDataRefreshed(snapshot);
       return await _withHistory(repository, snapshot);
     } catch (_) {
       return await _load();

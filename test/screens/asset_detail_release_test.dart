@@ -90,17 +90,10 @@ void main() {
 
         final chart = find.byKey(const Key('asset-price-history-placeholder'));
         final summary = find.byKey(const Key('asset-current-position-summary'));
-        if (width >= 840) {
-          expect(
-            tester.getTopLeft(summary).dx,
-            greaterThan(tester.getTopLeft(chart).dx),
-          );
-        } else {
-          expect(
-            tester.getTopLeft(summary).dy,
-            greaterThan(tester.getTopLeft(chart).dy),
-          );
-        }
+        expect(
+          tester.getTopLeft(summary).dy,
+          greaterThan(tester.getTopLeft(chart).dy),
+        );
         expect(
           find.byKey(const Key('asset-detail-settings-name')),
           findsNothing,
