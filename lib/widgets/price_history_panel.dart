@@ -16,6 +16,7 @@ class PriceHistoryPanel extends StatefulWidget {
     this.buildSummary,
     this.buildHeader,
     this.markers = const [],
+    this.onMarkerTap,
     this.session,
     this.isIndicator = false,
     this.formatPrice,
@@ -27,6 +28,7 @@ class PriceHistoryPanel extends StatefulWidget {
   final Widget Function(List<AssetPriceCandle>)? buildSummary;
   final Widget Function(AssetPriceHistory?)? buildHeader;
   final List<PriceHistoryMarker> markers;
+  final ValueChanged<List<PriceHistoryMarker>>? onMarkerTap;
   final PriceHistorySession? session;
   final bool isIndicator;
   final String Function(double)? formatPrice;
@@ -284,6 +286,7 @@ class _PriceHistoryPanelState extends State<PriceHistoryPanel> {
                               height: height,
                               range: _range,
                               markers: widget.markers,
+                              onMarkerTap: widget.onMarkerTap,
                               buildSummary: widget.buildSummary,
                               formatPrice: widget.formatPrice,
                               onOlderHistoryNeeded:

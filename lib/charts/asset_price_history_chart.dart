@@ -41,6 +41,7 @@ class AssetPriceHistoryChart extends StatefulWidget {
     this.buildSummary,
     this.formatPrice,
     this.onOlderHistoryNeeded,
+    this.onMarkerTap,
   });
 
   final AssetPriceHistory history;
@@ -51,6 +52,7 @@ class AssetPriceHistoryChart extends StatefulWidget {
   final Widget Function(List<AssetPriceCandle>)? buildSummary;
   final String Function(double)? formatPrice;
   final VoidCallback? onOlderHistoryNeeded;
+  final ValueChanged<List<PriceHistoryMarker>>? onMarkerTap;
 
   @override
   State<AssetPriceHistoryChart> createState() => _AssetPriceHistoryChartState();
@@ -191,19 +193,22 @@ class _AssetPriceHistoryChartState extends State<AssetPriceHistoryChart> {
                   ? null
                   : (candle.close - previous) / previous;
               final targets = pane.markers(widget.markers);
-              _MarkerTarget? hovered;
-              var distance = double.infinity;
-              if (pointer != null) {
+              _MarkerTarget? markerAt(Offset position) {
+                _MarkerTarget? hit;
+                var distance = double.infinity;
                 for (final marker in targets) {
                   final nextDistance =
-                      (marker.bounds.center - pointer).distanceSquared;
-                  if (marker.bounds.contains(pointer) &&
+                      (marker.bounds.center - position).distanceSquared;
+                  if (marker.bounds.contains(position) &&
                       nextDistance < distance) {
-                    hovered = marker;
+                    hit = marker;
                     distance = nextDistance;
                   }
                 }
+                return hit;
               }
+
+              final hovered = pointer == null ? null : markerAt(pointer);
               final textTheme = Theme.of(context).textTheme;
               final readout = [
                 'O ${_price(candle.open)}',
@@ -250,8 +255,14 @@ class _AssetPriceHistoryChartState extends State<AssetPriceHistoryChart> {
                     },
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTapUp: (details) =>
-                          setState(() => _pointer = details.localPosition),
+                      onTapUp: (details) {
+                        final position = details.localPosition;
+                        setState(() => _pointer = position);
+                        final marker = markerAt(position);
+                        if (marker != null) {
+                          widget.onMarkerTap?.call(marker.items);
+                        }
+                      },
                       onScaleStart: (details) {
                         _gestureStart = _start;
                         _gestureCount = _count;
@@ -421,7 +432,7 @@ class _AssetPriceHistoryChartState extends State<AssetPriceHistoryChart> {
                                           children: [
                                             for (final item in hovered.items)
                                               Text(
-                                                item,
+                                                item.text,
                                                 style: textTheme.bodySmall,
                                               ),
                                           ],
@@ -493,7 +504,7 @@ typedef _MarkerTarget = ({
   int index,
   PriceHistoryMarkerKind kind,
   Rect bounds,
-  List<String> items,
+  List<PriceHistoryMarker> items,
 });
 
 /// Common time and price geometry for candles and overlays.
@@ -556,7 +567,7 @@ class _PricePane {
       (start + fraction(x) * count).floor().clamp(0, candles.length - 1);
 
   List<_MarkerTarget> markers(List<PriceHistoryMarker> markers) {
-    final grouped = <(int, PriceHistoryMarkerKind), List<String>>{};
+    final grouped = <(int, PriceHistoryMarkerKind), List<PriceHistoryMarker>>{};
     for (final marker in markers) {
       final index = _lowerBound(candles, marker.date);
       if (index < first ||
@@ -565,7 +576,7 @@ class _PricePane {
           x(index) > plot.right) {
         continue;
       }
-      (grouped[(index, marker.kind)] ??= []).add(marker.text);
+      (grouped[(index, marker.kind)] ??= []).add(marker);
     }
     return [
       for (final MapEntry(key: (index, kind), value: items) in grouped.entries)

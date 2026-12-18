@@ -6,6 +6,7 @@ import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/repositories/investment_repository.dart';
 import 'package:portfolio_journal/screens/asset_detail_screen.dart';
 import 'package:portfolio_journal/theme/app_theme.dart';
+import 'package:portfolio_journal/screens/transaction_dialogs/transaction_journal_dialog.dart';
 
 import '../support/mock_investment_repository.dart';
 import '../transaction_test_helpers.dart';
@@ -311,33 +312,223 @@ void main() {
     );
   });
 
-  testWidgets('asset page has a useful empty transaction state', (
+  testWidgets('an empty asset journal shows counts and one empty line', (
     tester,
   ) async {
-    final repository = _AssetDetailRepository(
+    await _pumpAssetDetail(
+      tester,
+      _AssetDetailRepository(holdings: const [], transactions: const []),
+    );
+
+    for (final label in ['All (0)', 'Buy (0)', 'Sell (0)', 'Notes (0)']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    await tester.ensureVisible(find.text('Notes (0)'));
+    await tester.tap(find.text('Notes (0)'));
+    await tester.pumpAndSettle();
+    expect(find.text('No journal items'), findsOneWidget);
+    expect(find.text('View all transactions'), findsOneWidget);
+  });
+
+  testWidgets('journal orders and filters asset items and shows sell P&L', (
+    tester,
+  ) async {
+    final earlier = DateTime.utc(2026, 8, 5);
+    final later = DateTime.utc(2026, 8, 8);
+    final repository = _HistoryAssetDetailRepository(
       holdings: const [],
-      transactions: const [],
+      transactions: [
+        testTransaction(
+          id: 'sell',
+          asset: _apple,
+          date: later,
+          type: TransactionType.sell,
+          quantity: 1,
+          price: 130,
+        ),
+        testTransaction(
+          id: 'buy-b',
+          asset: _apple,
+          date: earlier,
+          quantity: 2,
+          price: 100,
+          memo: 'Memo preview\nHidden line',
+        ),
+        testTransaction(
+          id: 'buy-a',
+          asset: _apple,
+          date: earlier,
+          quantity: 1,
+          price: 100,
+        ),
+        testTransaction(
+          id: 'other',
+          asset: _microsoft,
+          date: later,
+          quantity: 1,
+          price: 20,
+        ),
+      ],
+    );
+    await repository.saveEntry(
+      _entry(
+        id: 'sell-entry',
+        transactionId: 'sell',
+        date: later,
+        rationale: 'Trimmed exposure\nSecond line',
+        tags: ['risk'],
+      ),
+    );
+    await repository.saveEntry(
+      _entry(
+        id: 'b-unlinked',
+        date: later,
+        rationale: 'Open questions\nSecond line',
+        tags: ['review'],
+      ),
+    );
+    await repository.saveNote(
+      Note(
+        id: 'a-note',
+        asset: _apple,
+        date: later,
+        title: 'Earnings notes',
+        body: 'Details',
+        tags: ['earnings'],
+      ),
+    );
+    await repository.saveNote(
+      Note(
+        id: 'other-note',
+        asset: _microsoft,
+        date: later,
+        title: 'Other asset',
+        body: '',
+        tags: const [],
+      ),
     );
 
     await _pumpAssetDetail(tester, repository);
+    final rows = [
+      for (final id in [
+        'transaction-sell',
+        'note-a-note',
+        'entry-b-unlinked',
+        'transaction-buy-a',
+        'transaction-buy-b',
+      ])
+        find.byKey(Key('asset-$id')),
+    ];
+    for (final (index, row) in rows.indexed) {
+      expect(row, findsOneWidget);
+      if (index > 0) {
+        expect(
+          tester.getTopLeft(row).dy,
+          greaterThan(tester.getTopLeft(rows[index - 1]).dy),
+        );
+      }
+    }
+    for (final label in [
+      'All (5)',
+      'Buy (2)',
+      'Sell (1)',
+      'Notes (2)',
+      'Trimmed exposure',
+      'Memo preview',
+      'risk',
+      'review',
+      'earnings',
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
+    final pnl = tester.widget<Text>(
+      find.descendant(of: rows.first, matching: find.text(r'+$30.00 (+30.0%)')),
+    );
+    expect(pnl.style?.color, AppTheme.changeColor(30));
+    expect(find.textContaining('Second line'), findsNothing);
+    expect(find.textContaining('Hidden line'), findsNothing);
 
-    expect(find.text('No transactions for this asset'), findsOneWidget);
+    await tester.ensureVisible(find.text('Notes (2)'));
+    await tester.tap(find.text('Notes (2)'));
+    await tester.pumpAndSettle();
+    expect(rows[0], findsNothing);
+    expect(rows[1], findsOneWidget);
+    expect(rows[2], findsOneWidget);
+    expect(rows[3], findsNothing);
+
+    await tester.ensureVisible(rows[2]);
+    await tester.tap(rows[2]);
+    await tester.pumpAndSettle();
+    final unlinked = tester.widget<TransactionJournalDialog>(
+      find.byType(TransactionJournalDialog),
+    );
+    expect(unlinked.entry?.id, 'b-unlinked');
+    expect(unlinked.transaction, isNull);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Sell (1)'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(rows[0]);
+    await tester.tap(rows[0]);
+    await tester.pumpAndSettle();
+    final dialog = tester.widget<TransactionJournalDialog>(
+      find.byType(TransactionJournalDialog),
+    );
+    expect(dialog.transaction?.id, 'sell');
+    expect(dialog.entry?.id, 'sell-entry');
+    expect(dialog.pnl?.amount, 30);
+    final rationale = find.byKey(
+      const Key('transaction-journal-rationale-field'),
+    );
+    await tester.ensureVisible(rationale);
+    await tester.enterText(rationale, 'Updated reasoning');
+    await tester.tap(find.byKey(const Key('transaction-journal-save-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Updated reasoning'), findsOneWidget);
+    expect(find.text('Trimmed exposure'), findsNothing);
+
+    await tester.tap(find.text('Notes (2)'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(rows[1]);
+    await tester.tap(rows[1]);
+    await tester.pumpAndSettle();
+    final title = find.byKey(const Key('note-editor-title'));
     expect(
-      find.text('Ledger entries for this ticker will appear here.'),
-      findsOneWidget,
+      tester.widget<TextFormField>(title).controller?.text,
+      'Earnings notes',
+    );
+    await tester.enterText(title, 'Updated earnings note');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Updated earnings note'), findsOneWidget);
+    final chart = tester.widget<AssetPriceHistoryChart>(
+      find.byType(AssetPriceHistoryChart),
+    );
+    expect(
+      chart.markers.map((marker) => marker.text),
+      contains('26-08-08 Updated earnings note'),
     );
   });
 
-  testWidgets('asset history includes transactions using it as linked asset', (
+  testWidgets('journal shows all buys and excludes linked cash exchanges', (
     tester,
   ) async {
     final repository = _AssetDetailRepository(
       holdings: const [],
       transactions: [
+        for (var i = 0; i < 12; i++)
+          testTransaction(
+            id: '$i',
+            asset: _apple,
+            date: DateTime(2026, 7, i + 1),
+            quantity: 1,
+            price: 100,
+          ),
         testTransaction(
           id: 'krw-to-usd',
           asset: _usdCash,
-          linkedAsset: _krwCash,
+          linkedAsset: _apple,
           type: TransactionType.exchange,
           date: DateTime(2026, 7, 10),
           quantity: 10,
@@ -347,13 +538,63 @@ void main() {
       ],
     );
 
-    await _pumpAssetDetail(tester, repository, asset: _krwCash);
+    await _pumpAssetDetail(tester, repository);
 
-    expect(
-      find.byKey(const Key('asset-transaction-krw-to-usd')),
-      findsOneWidget,
+    expect(find.text('All (12)'), findsOneWidget);
+    expect(find.text('Buy (12)'), findsOneWidget);
+    expect(find.byKey(const Key('asset-transaction-0')), findsOneWidget);
+    expect(find.byKey(const Key('asset-transaction-krw-to-usd')), findsNothing);
+  });
+
+  testWidgets('asset journals and notes open read-only in the cache', (
+    tester,
+  ) async {
+    final date = DateTime.utc(2026, 8, 8);
+    final repository = _ReadOnlyAssetDetailRepository(
+      holdings: const [],
+      transactions: [
+        testTransaction(
+          id: 'buy',
+          asset: _apple,
+          date: date,
+          quantity: 1,
+          price: 100,
+        ),
+      ],
+      notes: [
+        Note(
+          id: 'cached',
+          asset: _apple,
+          date: date,
+          title: 'Cached note',
+          body: '',
+          tags: const [],
+        ),
+      ],
     );
-    expect(find.text('Converted KRW to USD.'), findsOneWidget);
+    await _pumpAssetDetail(tester, repository);
+
+    final buy = find.byKey(const Key('asset-transaction-buy'));
+    await tester.ensureVisible(buy);
+    await tester.tap(buy);
+    await tester.pumpAndSettle();
+    final journalSave = tester.widget<FilledButton>(
+      find.byKey(const Key('transaction-journal-save-button')),
+    );
+    expect(journalSave.onPressed, isNull);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    final note = find.byKey(const Key('asset-note-cached'));
+    await tester.ensureVisible(note);
+    await tester.tap(note);
+    await tester.pumpAndSettle();
+    final noteTitle = tester.widget<TextFormField>(
+      find.byKey(const Key('note-editor-title')),
+    );
+    expect(noteTitle.controller?.text, 'Cached note');
+    expect(noteTitle.enabled, isFalse);
+    expect(find.text('Save'), findsNothing);
   });
 
   testWidgets('asset page renders candle history and switches ranges', (
@@ -475,6 +716,64 @@ void main() {
       );
     },
   );
+
+  testWidgets('only tapping a marker scrolls and highlights its grouped rows', (
+    tester,
+  ) async {
+    final repository = _HistoryAssetDetailRepository(
+      holdings: const [],
+      transactions: [
+        for (final (id, day) in [('first', 8), ('second', 9)])
+          testTransaction(
+            id: id,
+            asset: _apple,
+            date: DateTime.utc(2026, 8, day),
+            quantity: 1,
+            price: 180,
+          ),
+      ],
+    );
+    await _pumpAssetDetail(tester, repository, size: const Size(1280, 610));
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    await tester.ensureVisible(find.text('Notes (0)'));
+    await tester.tap(find.text('Notes (0)'));
+    await tester.pumpAndSettle();
+    scroll.position.jumpTo(0);
+    await tester.pump();
+
+    final buy = find.byKey(const ValueKey((3, PriceHistoryMarkerKind.buy)));
+    await tester.drag(buy, const Offset(75, 0));
+    await tester.pumpAndSettle();
+    expect(scroll.position.pixels, 0);
+    expect(find.byKey(const Key('asset-transaction-first')), findsNothing);
+
+    await tester.tap(buy);
+    await tester.pumpAndSettle();
+    expect(scroll.position.pixels, greaterThan(0));
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All (2)'))
+          .selected,
+      isTrue,
+    );
+    final firstRow = find.byKey(const Key('asset-transaction-second'));
+    expect(tester.getRect(firstRow).bottom, lessThanOrEqualTo(610));
+
+    List<Color?> rowColors() => [
+      for (final id in ['first', 'second'])
+        tester
+            .widget<Material>(
+              find.descendant(
+                of: find.byKey(Key('asset-transaction-$id')),
+                matching: find.byType(Material),
+              ),
+            )
+            .color,
+    ];
+    expect(rowColors(), [AppTheme.surfaceAlt, AppTheme.surfaceAlt]);
+    await tester.pump(const Duration(seconds: 2));
+    expect(rowColors(), [Colors.transparent, Colors.transparent]);
+  });
 
   testWidgets('asset page keeps chart visible when returning to cached range', (
     tester,
@@ -729,6 +1028,24 @@ Future<void> _pumpAssetDetail(
   await tester.pumpAndSettle();
 }
 
+TradeJournalEntry _entry({
+  required String id,
+  String? transactionId,
+  required DateTime date,
+  required String rationale,
+  required List<String> tags,
+}) => TradeJournalEntry(
+  id: id,
+  transactionId: transactionId,
+  asset: _apple,
+  side: transactionId == null ? TransactionSide.buy : TransactionSide.sell,
+  date: date,
+  memo: '',
+  investmentRationale: rationale,
+  postTradeEvaluation: '',
+  tags: tags,
+);
+
 String _fieldText(WidgetTester tester, Key key) {
   return tester.widget<TextFormField>(find.byKey(key)).controller!.text;
 }
@@ -818,9 +1135,14 @@ class _ReadOnlyAssetDetailRepository extends _AssetDetailRepository {
   _ReadOnlyAssetDetailRepository({
     required super.holdings,
     required super.transactions,
+    this.notes = const [],
   });
 
+  final List<Note> notes;
   int profileWrites = 0;
+
+  @override
+  Future<List<Note>> getNotes() async => notes;
 
   @override
   RepositoryStorageStatus get storageStatus => const RepositoryStorageStatus(

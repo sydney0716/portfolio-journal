@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../charts/asset_price_history_chart.dart';
@@ -7,15 +10,18 @@ import '../services/price_history_session.dart';
 import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
+import '../utils/transaction_pnl.dart';
 import '../widgets/data_state_views.dart';
 import '../widgets/freshness_status.dart';
 import '../widgets/price_history_panel.dart';
 import '../widgets/section_panel.dart';
+import 'note_editor.dart';
+import 'transaction_dialogs/transaction_journal_dialog.dart';
 import 'transactions_screen.dart';
 
 part 'assets/asset_profile_dialog.dart';
 
-const _recentTransactionLimit = 10;
+part 'assets/asset_journal_timeline.dart';
 
 class AssetDetailScreen extends StatefulWidget {
   const AssetDetailScreen({
@@ -60,6 +66,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
       repository.getTransactions(),
       repository.getAssetProfile(requestedAsset.ticker),
       repository.getNotes(),
+      repository.getEntries(),
     ]);
     final snapshot = results[0] as PortfolioSnapshot;
     final allTransactions = results[1] as List<TransactionRecord>;
@@ -82,59 +89,52 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
       }
     }
 
-    final transactions =
-        allTransactions
-            .where(
-              (transaction) =>
-                  transaction.asset.ticker.toUpperCase() == ticker ||
-                  transaction.linkedAsset?.ticker.toUpperCase() == ticker,
-            )
-            .toList()
-          ..sort((a, b) {
-            final dateComparison = b.date.compareTo(a.date);
-            if (dateComparison != 0) return dateComparison;
-            return b.id.compareTo(a.id);
-          });
-
     final notes = results[3] as List<Note>;
-    final markers = <PriceHistoryMarker>[
-      for (final trade in transactions)
-        if (trade.asset.ticker.toUpperCase() == ticker &&
-            (trade.type == TransactionType.buy ||
-                trade.type == TransactionType.sell))
-          (
-            date: _kstDate(trade.date),
-            kind: trade.type == TransactionType.buy
-                ? PriceHistoryMarkerKind.buy
-                : PriceHistoryMarkerKind.sell,
-            text:
-                '${trade.typeLabel} ${formatQuantity(trade.quantity)} @ ${formatTransactionPrice(trade)}',
-          ),
-      for (final note in notes)
-        if (note.asset?.ticker.toUpperCase() == ticker)
-          (
-            date: _kstDate(note.date),
-            kind: PriceHistoryMarkerKind.note,
-            text: '${formatDate(_kstDate(note.date))} ${note.title}',
-          ),
-    ];
-    final realized =
-        PortfolioAccounting.project(
-              openingHoldings: const [],
-              openingCashBalances: const {},
-              transactions: allTransactions,
-              exchangeRates: snapshot.exchangeRates,
-            ).realizedEvents
-            .where((event) => event.asset.ticker.toUpperCase() == ticker)
-            .fold<double>(0, (sum, event) => sum + event.realizedGainLoss);
+    final entries = results[4] as List<TradeJournalEntry>;
+    final entriesByTrade = {
+      for (final entry in entries) ?entry.transactionId: entry,
+    };
+    final pnl = TransactionPnL.byTransactionId(
+      allTransactions,
+      snapshot.exchangeRates,
+    );
+    final timeline =
+        [
+          for (final trade in allTransactions)
+            if (trade.asset.ticker.toUpperCase() == ticker &&
+                (trade.type == TransactionType.buy ||
+                    trade.type == TransactionType.sell))
+              _AssetJournalItem(
+                trade: trade,
+                entry: entriesByTrade[trade.id],
+                pnl: pnl[trade.id],
+              ),
+          for (final entry in entries)
+            if (entry.transactionId == null &&
+                entry.asset.ticker.toUpperCase() == ticker)
+              _AssetJournalItem(entry: entry),
+          for (final note in notes)
+            if (note.asset?.ticker.toUpperCase() == ticker)
+              _AssetJournalItem(note: note),
+        ]..sort((a, b) {
+          final date = b.date.compareTo(a.date);
+          if (date != 0) return date;
+          final type = (a.trade == null ? 1 : 0).compareTo(
+            b.trade == null ? 1 : 0,
+          );
+          if (type != 0) return type;
+          return a.id.compareTo(b.id);
+        });
+    final realized = pnl.values
+        .where((event) => event.asset.ticker.toUpperCase() == ticker)
+        .fold<double>(0, (sum, event) => sum + event.amount);
 
     final data = _AssetDetailData(
       asset: asset,
       snapshot: snapshot,
       position: position,
-      transactions: transactions.take(_recentTransactionLimit).toList(),
+      timeline: timeline,
       profile: profile,
-      markers: markers,
       realized: realized,
     );
     final name = _catalogName(asset);
@@ -181,9 +181,8 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
           asset: data.asset,
           snapshot: data.snapshot,
           position: data.position,
-          transactions: data.transactions,
+          timeline: data.timeline,
           profile: saved,
-          markers: data.markers,
           realized: data.realized,
         ),
       );
@@ -222,9 +221,11 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
             );
           }
           return _AssetDetailContent(
+            key: ValueKey((widget.repository, snapshot.data!.asset.ticker)),
             repository: widget.repository,
             data: snapshot.data!,
             onOpenSettings: () => _openAssetSettings(snapshot.data!),
+            onJournalSaved: _retry,
           );
         },
       ),
@@ -247,34 +248,98 @@ class _AssetDetailData {
     required this.asset,
     required this.snapshot,
     required this.position,
-    required this.transactions,
+    required this.timeline,
     required this.profile,
-    required this.markers,
     required this.realized,
   });
 
   final Asset asset;
   final PortfolioSnapshot snapshot;
   final Holding? position;
-  final List<TransactionRecord> transactions;
+  final List<_AssetJournalItem> timeline;
   final AssetProfile? profile;
-  final List<PriceHistoryMarker> markers;
   final double realized;
 }
 
-class _AssetDetailContent extends StatelessWidget {
+class _AssetDetailContent extends StatefulWidget {
   const _AssetDetailContent({
+    super.key,
     required this.repository,
     required this.data,
     required this.onOpenSettings,
+    required this.onJournalSaved,
   });
 
   final InvestmentRepository repository;
   final _AssetDetailData data;
   final VoidCallback onOpenSettings;
 
+  final VoidCallback onJournalSaved;
+
+  @override
+  State<_AssetDetailContent> createState() => _AssetDetailContentState();
+}
+
+class _AssetDetailContentState extends State<_AssetDetailContent> {
+  _AssetJournalFilter _filter = _AssetJournalFilter.all;
+  final _markerAnchor = GlobalKey();
+  Set<PriceHistoryMarker> _highlighted = const {};
+  Timer? _highlightTimer;
+
+  @override
+  void dispose() {
+    _highlightTimer?.cancel();
+    super.dispose();
+  }
+
+  void _showMarkerRows(List<PriceHistoryMarker> markers) {
+    _highlightTimer?.cancel();
+    setState(() {
+      _filter = _AssetJournalFilter.all;
+      _highlighted = markers.toSet();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _markerAnchor.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(
+          target,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        );
+      }
+    });
+    _highlightTimer = Timer(const Duration(seconds: 2), () {
+      setState(() => _highlighted = const {});
+    });
+  }
+
+  Future<void> _openJournalItem(_AssetJournalItem item) async {
+    final repository = widget.repository;
+    final note = item.note;
+    final saved = note != null
+        ? await showNoteEditor(context, repository, note: note)
+        : await showDialog<bool>(
+            context: context,
+            builder: (context) => TransactionJournalDialog(
+              transaction: item.trade,
+              entry: item.entry,
+              pnl: item.pnl,
+              isReadOnly: repository.storageStatus.isReadOnlyCache,
+              onSave: repository.saveEntry,
+            ),
+          );
+    if (saved == true && mounted) widget.onJournalSaved();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final data = widget.data;
+    final repository = widget.repository;
+    final markers = [for (final item in data.timeline) ?item.marker];
+    final firstHighlighted = data.timeline
+        .where((item) => _highlighted.contains(item.marker))
+        .firstOrNull;
     return LayoutBuilder(
       builder: (context, constraints) {
         final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
@@ -291,7 +356,8 @@ class _AssetDetailContent extends StatelessWidget {
                     key: ValueKey((repository, data.asset.ticker)),
                     ticker: data.asset.ticker,
                     session: PriceHistorySession.of(repository),
-                    markers: data.markers,
+                    markers: markers,
+                    onMarkerTap: _showMarkerRows,
                     loadHistory: (range) => repository.fetchAssetPriceHistory(
                       data.asset,
                       range: range,
@@ -304,7 +370,7 @@ class _AssetDetailContent extends StatelessWidget {
                           name: _catalogName(data.asset),
                           holding: data.position,
                           candles: history?.candles ?? const [],
-                          onOpenSettings: onOpenSettings,
+                          onOpenSettings: widget.onOpenSettings,
                         ),
                         SizedBox(height: layout.sectionGap),
                         Text(
@@ -324,7 +390,7 @@ class _AssetDetailContent extends StatelessWidget {
               ),
               SizedBox(height: layout.sectionGap),
               SectionPanel(
-                title: 'Recent transactions',
+                title: 'Journal',
                 actions: [
                   TextButton(
                     key: const Key('asset-view-all-transactions'),
@@ -344,9 +410,15 @@ class _AssetDetailContent extends StatelessWidget {
                     child: const Text('View all transactions'),
                   ),
                 ],
-                child: data.transactions.isEmpty
-                    ? const _NoRecentTransactions()
-                    : _RecentTransactions(transactions: data.transactions),
+                child: _AssetJournalTimeline(
+                  items: data.timeline,
+                  filter: _filter,
+                  onFilterChanged: (filter) => setState(() => _filter = filter),
+                  highlighted: _highlighted,
+                  firstHighlighted: firstHighlighted,
+                  markerAnchor: _markerAnchor,
+                  onOpen: _openJournalItem,
+                ),
               ),
             ],
           ),
@@ -648,18 +720,6 @@ class _NoCurrentPosition extends StatelessWidget {
   }
 }
 
-class _NoRecentTransactions extends StatelessWidget {
-  const _NoRecentTransactions();
-
-  @override
-  Widget build(BuildContext context) {
-    return const _DetailEmptyState(
-      title: 'No transactions for this asset',
-      message: 'Ledger entries for this ticker will appear here.',
-    );
-  }
-}
-
 class _DetailEmptyState extends StatelessWidget {
   const _DetailEmptyState({required this.title, required this.message});
 
@@ -679,80 +739,6 @@ class _DetailEmptyState extends StatelessWidget {
           style: textTheme.bodyMedium?.copyWith(color: AppTheme.textMuted),
         ),
       ],
-    );
-  }
-}
-
-class _RecentTransactions extends StatelessWidget {
-  const _RecentTransactions({required this.transactions});
-
-  final List<TransactionRecord> transactions;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        for (var index = 0; index < transactions.length; index++) ...[
-          _RecentTransactionRow(transaction: transactions[index]),
-          if (index < transactions.length - 1)
-            const Divider(height: 1, thickness: 1, color: AppTheme.border),
-        ],
-      ],
-    );
-  }
-}
-
-class _RecentTransactionRow extends StatelessWidget {
-  const _RecentTransactionRow({required this.transaction});
-
-  final TransactionRecord transaction;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final amount = formatCurrency(
-      transaction.grossAmount,
-      currency: transaction.asset.currency,
-    );
-    final details = transaction.type.requiresQuantity
-        ? '${formatQuantity(transaction.quantity)} @ ${formatCurrency(transaction.price, currency: transaction.asset.currency)}'
-        : amount;
-    final memo = transaction.memo.trim();
-
-    return Semantics(
-      container: true,
-      label:
-          '${transaction.typeLabel}, ${formatDate(transaction.date)}, $details',
-      child: Padding(
-        key: Key('asset-transaction-${transaction.id}'),
-        padding: const EdgeInsets.symmetric(vertical: AppTheme.space12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(transaction.typeLabel, style: textTheme.labelMedium),
-            const SizedBox(width: AppTheme.space12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(details, style: textTheme.bodyMedium),
-                  if (memo.isNotEmpty) ...[
-                    const SizedBox(height: AppTheme.space4),
-                    Text(
-                      memo,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodySmall,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(width: AppTheme.space12),
-            Text(formatDate(transaction.date), style: textTheme.labelMedium),
-          ],
-        ),
-      ),
     );
   }
 }
