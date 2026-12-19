@@ -1,4 +1,5 @@
 import 'package:portfolio_journal/models/models.dart';
+import 'package:portfolio_journal/screens/asset_detail_screen.dart';
 import 'package:portfolio_journal/screens/transactions_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -154,7 +155,11 @@ void main() {
     final rowValues = {
       for (final row in table.rows)
         (row.cells[1].child as Text).data: [
-          for (final cell in row.cells.take(6)) (cell.child as Text).data,
+          for (final cell in row.cells.take(6))
+            switch (cell.child) {
+              Semantics(child: InkWell(child: final Text text)) => text.data,
+              final child => (child as Text).data,
+            },
         ],
     };
     expect(rowValues['Buy'], [
@@ -567,6 +572,148 @@ void main() {
     );
     expect(dividend.quantity, 4);
   });
+
+  for (final width in [1280.0, 390.0]) {
+    testWidgets('asset names open sold assets at $width px', (tester) async {
+      await pumpScreen(
+        tester,
+        TransactionsScreen(repository: _SoldAssetRepository()),
+        size: Size(width, 900),
+      );
+      await tester.pumpAndSettle();
+
+      expect(_assetLink('KRW'), findsNothing);
+      final link = _assetLink(_SoldAssetRepository.sold.name);
+      expect(
+        tester.getSemantics(link),
+        isSemantics(isButton: true, hasTapAction: true, isFocusable: true),
+      );
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<AssetDetailScreen>(find.byType(AssetDetailScreen)).asset,
+        _SoldAssetRepository.sold,
+      );
+    });
+  }
+
+  testWidgets('the asset whose transactions are shown is not a link', (
+    tester,
+  ) async {
+    final repository = _SortTransactionsRepository();
+    await pumpScreen(
+      tester,
+      TransactionsScreen(
+        repository: repository,
+        sourceAsset: repository.allAssets.firstWhere(
+          (asset) => asset.ticker == 'AAPL',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Apple Inc.'), findsNWidgets(2));
+    expect(_assetLink('Apple Inc.'), findsNothing);
+  });
+
+  testWidgets('going back keeps the page and scroll position', (tester) async {
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: _ManyTransactionsRepository()),
+      size: const Size(1280, 400),
+    );
+    await tester.pumpAndSettle();
+    final next = find.byKey(const Key('transaction-window-next-button'));
+    await tester.ensureVisible(next);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    final link = _assetLink('Apple Inc.').last;
+    await tester.ensureVisible(link);
+    await tester.pumpAndSettle();
+    final position = tester.getTopLeft(link);
+    expect(
+      tester
+          .state<ScrollableState>(
+            find.ancestor(of: link, matching: find.byType(Scrollable)).last,
+          )
+          .position
+          .pixels,
+      greaterThan(0),
+    );
+
+    await _openAndReturn(tester, link);
+    expect(find.text('21-25 of 25'), findsOneWidget);
+    expect(tester.getTopLeft(link), position);
+  });
+
+  testWidgets('going back keeps the filter, sort and expanded group', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      TransactionsScreen(repository: _SortTransactionsRepository()),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('transaction-filter-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('transaction-filter-ticker-field')),
+      'aapl',
+    );
+    await tester.tap(find.byKey(const Key('transaction-filter-apply-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const Key('transaction-sort-toggle')),
+        matching: find.text('Asset'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('transaction-asset-group-AAPL')));
+    await tester.pumpAndSettle();
+
+    await _openAndReturn(tester, _assetLink('Apple Inc.').first);
+    expect(find.text('26-06-02'), findsOneWidget);
+    expect(find.text('26-06-01'), findsOneWidget);
+    expect(find.byKey(const Key('transaction-asset-group-MSFT')), findsNothing);
+  });
+}
+
+Finder _assetLink(String name) =>
+    find.ancestor(of: find.text(name), matching: find.byType(InkWell));
+
+Future<void> _openAndReturn(WidgetTester tester, Finder link) async {
+  await tester.tap(link);
+  await tester.pumpAndSettle();
+  expect(find.byType(AssetDetailScreen), findsOneWidget);
+  await tester.pageBack();
+  await tester.pumpAndSettle();
+  expect(find.byType(AssetDetailScreen), findsNothing);
+}
+
+class _SoldAssetRepository extends MockInvestmentRepository {
+  _SoldAssetRepository() : super.seeded();
+
+  static const sold = Asset(
+    ticker: 'SOLD',
+    name: 'Sold Company',
+    type: AssetType.stock,
+    market: 'US',
+    sector: 'Technology',
+  );
+  static const krw = Asset(
+    ticker: 'KRW',
+    name: 'Korean Won',
+    type: AssetType.cash,
+    market: 'KR',
+    sector: 'Cash',
+    currency: 'KRW',
+  );
+
+  @override
+  Future<List<TransactionRecord>> getTransactions() async => [
+    testTransaction(id: 'cash', type: TransactionType.deposit, asset: krw),
+    testTransaction(id: 'sell', type: TransactionType.sell, asset: sold),
+  ];
 }
 
 class _EmptyTransactionsRepository extends MockInvestmentRepository {

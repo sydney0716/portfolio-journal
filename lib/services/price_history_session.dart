@@ -17,11 +17,17 @@ class PriceHistorySession {
       _sessions[repository] ??= PriceHistorySession();
 
   final range = ValueNotifier(MarketHistoryRange.sixMonths);
+  final expandedAssetChart = ValueNotifier(false);
   final revision = ValueNotifier(0);
   final indicators = ValueNotifier<List<ChartIndicator>>(
     ChartIndicator.defaults,
   );
   void Function()? onPreferencesChanged;
+
+  void toggleAssetChart() {
+    expandedAssetChart.value = !expandedAssetChart.value;
+    onPreferencesChanged?.call();
+  }
 
   void setIndicators(List<ChartIndicator> next) {
     indicators.value = List.unmodifiable(next.take(ChartIndicator.maxCount));

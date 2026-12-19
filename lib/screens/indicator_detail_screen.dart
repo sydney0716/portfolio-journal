@@ -19,6 +19,17 @@ class IndicatorDetailScreen extends StatelessWidget {
     required this.indicator,
   });
 
+  static const routeName = 'indicator_detail';
+
+  static MaterialPageRoute<void> route({
+    required InvestmentRepository repository,
+    required MarketIndicator indicator,
+  }) => MaterialPageRoute<void>(
+    settings: const RouteSettings(name: routeName),
+    builder: (context) =>
+        IndicatorDetailScreen(repository: repository, indicator: indicator),
+  );
+
   final InvestmentRepository repository;
   final MarketIndicator indicator;
 
@@ -36,7 +47,7 @@ class IndicatorDetailScreen extends StatelessWidget {
       buildSummary: (candles) =>
           _RangeSummary(indicator: indicator, candles: candles),
       showStatusDetails: false,
-      builder: (chart, _, range, onRangeChanged) => Scaffold(
+      builder: (buildChart, _, range, onRangeChanged) => Scaffold(
         appBar: ChartDetailAppBar(
           context: context,
           title: onRangeChanged == null
@@ -58,11 +69,10 @@ class IndicatorDetailScreen extends StatelessWidget {
             );
             return SingleChildScrollView(
               padding: layout.screenPadding.copyWith(top: 0),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1120),
-                  child: chart,
-                ),
+              child: buildChart(
+                pricePaneHeight: constraints.maxWidth >= 900
+                    ? constraints.maxHeight - 80 - layout.sectionGap
+                    : null,
               ),
             );
           },

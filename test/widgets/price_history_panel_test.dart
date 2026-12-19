@@ -17,6 +17,80 @@ void main() {
     expect(MarketHistoryRange.all.buttonLabel, 'All');
   });
 
+  testWidgets('wide chart and message states reserve the same pane height', (
+    tester,
+  ) async {
+    final session = PriceHistorySession()
+      ..setIndicators([
+        ChartIndicator.initial(ChartIndicatorKind.rsi),
+        ChartIndicator.initial(ChartIndicatorKind.macd),
+      ]);
+    var pending = Completer<AssetPriceHistory>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PriceHistoryPanel(
+          ticker: _asset.ticker,
+          session: session,
+          loadHistory: (_) => pending.future,
+          builder: (buildChart, _, _, _) => Scaffold(
+            body: SingleChildScrollView(
+              child: buildChart(pricePaneHeight: 300),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    void expectHeight(String key) =>
+        expect(tester.getSize(find.byKey(Key(key))).height, 600);
+
+    expectHeight('asset-price-history-loading');
+    pending.completeError(StateError('History is unavailable'));
+    await tester.pumpAndSettle();
+    expectHeight('asset-price-history-error');
+
+    pending = Completer<AssetPriceHistory>();
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    expectHeight('asset-price-history-loading');
+    pending.complete(
+      const AssetPriceHistory(
+        asset: _asset,
+        range: MarketHistoryRange.oneYear,
+        interval: MarketHistoryInterval.oneDay,
+        currency: 'USD',
+        freshness: DataFreshness(),
+        candles: [],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expectHeight('asset-price-history-placeholder');
+
+    pending = Completer<AssetPriceHistory>();
+    session.revision.value++;
+    await tester.pump();
+    pending.complete(
+      AssetPriceHistory(
+        asset: _asset,
+        range: MarketHistoryRange.oneYear,
+        interval: MarketHistoryInterval.oneDay,
+        currency: 'USD',
+        freshness: const DataFreshness(),
+        candles: [
+          AssetPriceCandle(
+            time: DateTime.utc(2026, 1, 1),
+            open: 100,
+            high: 105,
+            low: 95,
+            close: 101,
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expectHeight('asset-candle-chart');
+  });
+
   testWidgets(
     'preset sets the window and the session remembers it across assets',
     (tester) async {
@@ -416,13 +490,13 @@ void main() {
 }
 
 Widget Function(
-  Widget,
+  Widget Function({double? pricePaneHeight, bool? expanded}),
   AssetPriceHistory?,
   MarketHistoryRange,
   ValueChanged<MarketHistoryRange>?,
 )
 _historyPage(PriceHistorySession session) =>
-    (chart, _, range, select) => Builder(
+    (buildChart, _, range, select) => Builder(
       builder: (context) => Scaffold(
         appBar: ChartDetailAppBar(
           context: context,
@@ -431,7 +505,7 @@ _historyPage(PriceHistorySession session) =>
           range: range,
           onRangeChanged: select,
         ),
-        body: SingleChildScrollView(child: chart),
+        body: SingleChildScrollView(child: buildChart()),
       ),
     );
 

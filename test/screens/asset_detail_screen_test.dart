@@ -92,7 +92,7 @@ void main() {
   testWidgets('asset without a position has no valuation marker', (
     tester,
   ) async {
-    final repository = _AssetDetailRepository(
+    final repository = _HistoryAssetDetailRepository(
       holdings: const [
         Holding(
           asset: _microsoft,
@@ -109,7 +109,50 @@ void main() {
 
     expect(find.text('No current position'), findsOneWidget);
     expect(find.byKey(const Key('valuation-stale-marker')), findsNothing);
+    expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
+    expect(find.byKey(const Key('asset-chart-average-cost')), findsNothing);
   });
+
+  for (final (price, percent, amount, color) in [
+    (125.0, '+25.0%', r'+$100.00', AppTheme.positive),
+    (75.0, '-25.0%', r'-$100.00', AppTheme.negative),
+  ]) {
+    testWidgets('unrealized P&L emphasizes $percent above the amount', (
+      tester,
+    ) async {
+      await _pumpAssetDetail(
+        tester,
+        _AssetDetailRepository(
+          holdings: [
+            Holding(
+              asset: _apple,
+              quantity: 4,
+              averagePrice: 100,
+              latestPrice: price,
+            ),
+          ],
+          transactions: const [],
+        ),
+      );
+      final percentFinder = find.byKey(
+        const Key('asset-position-unrealized-pnl-percent'),
+      );
+      final amountFinder = find.byKey(
+        const Key('asset-position-unrealized-pnl'),
+      );
+      final percentText = tester.widget<Text>(percentFinder);
+      final amountText = tester.widget<Text>(amountFinder);
+      final theme = Theme.of(tester.element(percentFinder)).textTheme;
+      expect(percentText.data, percent);
+      expect(percentText.style, theme.titleLarge!.copyWith(color: color));
+      expect(amountText.data, amount);
+      expect(amountText.style, theme.bodySmall);
+      expect(
+        tester.getBottomLeft(percentFinder).dy,
+        lessThanOrEqualTo(tester.getTopLeft(amountFinder).dy),
+      );
+    });
+  }
 
   testWidgets(
     'asset page shows chart, position summary, and filtered activity',
@@ -674,6 +717,13 @@ void main() {
     ]);
     expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
     expect(
+      find.descendant(
+        of: find.byKey(const Key('asset-chart-average-cost')),
+        matching: find.text(r'↓ $100.00'),
+      ),
+      findsOneWidget,
+    );
+    expect(
       find.byKey(const Key('asset-price-history-placeholder')),
       findsNothing,
     );
@@ -761,23 +811,30 @@ void main() {
     },
   );
 
-  testWidgets('only tapping a marker scrolls and highlights its grouped rows', (
+  testWidgets('wide chart switches layouts without resetting its viewport', (
     tester,
   ) async {
     final repository = _HistoryAssetDetailRepository(
       holdings: const [],
-      transactions: [
-        for (final (id, day) in [('first', 8), ('second', 9)])
-          testTransaction(
-            id: id,
-            asset: _apple,
-            date: DateTime.utc(2026, 8, day),
-            quantity: 1,
-            price: 180,
-          ),
-      ],
+      transactions: const [],
+      olderDays: 60,
     );
-    await _pumpAssetDetail(tester, repository, size: const Size(1280, 610));
+    await _pumpAssetDetail(tester, repository, size: const Size(1280, 800));
+    final chart = find.byKey(const Key('asset-candle-chart'));
+    final position = find.text('Current position');
+    final journal = find.text('Journal');
+    final originalChart = tester.getRect(chart);
+    final requests = List.of(repository.historyRanges);
+    expect(tester.getTopLeft(position).dy, originalChart.top);
+    expect(
+      tester
+          .getSize(find.byKey(const Key('asset-current-position-summary')))
+          .width,
+      closeTo(300, .1),
+    );
+    final gap = tester.getTopLeft(position).dx - originalChart.right;
+    expect(tester.getTopLeft(journal).dy, closeTo(720, 1));
+
     final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);
     await tester.ensureVisible(find.text('Notes (0)'));
     await tester.tap(find.text('Notes (0)'));
@@ -785,39 +842,140 @@ void main() {
     scroll.position.jumpTo(0);
     await tester.pump();
 
-    final buy = find.byKey(const ValueKey((3, PriceHistoryMarkerKind.buy)));
-    await tester.drag(buy, const Offset(75, 0));
-    await tester.pumpAndSettle();
-    expect(scroll.position.pixels, 0);
-    expect(find.byKey(const Key('asset-transaction-first')), findsNothing);
+    Offset middle() {
+      final rect = tester.getRect(chart);
+      return rect.topLeft + Offset(12 + (rect.width - 88) * .45, 160);
+    }
 
-    await tester.tap(buy);
-    await tester.pumpAndSettle();
-    expect(scroll.position.pixels, greaterThan(0));
-    expect(
-      tester
-          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All (2)'))
-          .selected,
-      isTrue,
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: middle(),
+        scrollDelta: const Offset(0, -2000),
+      ),
     );
-    final firstRow = find.byKey(const Key('asset-transaction-second'));
-    expect(tester.getRect(firstRow).bottom, lessThanOrEqualTo(610));
+    await tester.pump();
+    final drag = await tester.startGesture(middle());
+    await drag.moveBy(const Offset(25, 0));
+    await drag.moveBy(const Offset(25, 0));
+    await drag.moveBy(const Offset(4500, 0));
+    await drag.up();
+    await tester.pump();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: middle());
+    await mouse.moveTo(middle());
+    await tester.pump();
 
-    List<Color?> rowColors() => [
-      for (final id in ['first', 'second'])
+    String closeReadout() => tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byKey(const Key('asset-chart-readout')),
+            matching: find.textContaining(RegExp('^C ')),
+          ),
+        )
+        .single
+        .data!;
+    final closeBefore = closeReadout();
+    expect(closeBefore, r'C $104.00');
+    final zoomed = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.label == 'AAPL daily candle chart, 10 candles.',
+    );
+    expect(zoomed, findsOneWidget);
+
+    for (final (tooltip, expanded) in [
+      ('Expand chart', true),
+      ('Collapse chart', false),
+    ]) {
+      await tester.tap(find.byTooltip(tooltip));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(chart).height, originalChart.height);
+      if (expanded) {
+        expect(tester.getSize(chart).width, originalChart.width + 300 + gap);
+        expect(tester.getTopLeft(position).dy, closeTo(720, 1));
+      } else {
+        expect(tester.getRect(chart), originalChart);
+      }
+      await mouse.moveTo(middle() + const Offset(0, 1));
+      await tester.pump();
+      expect(zoomed, findsOneWidget);
+      expect(closeReadout(), closeBefore);
+      expect(repository.historyRanges, requests);
+      expect(
         tester
-            .widget<Material>(
-              find.descendant(
-                of: find.byKey(Key('asset-transaction-$id')),
-                matching: find.byType(Material),
-              ),
-            )
-            .color,
-    ];
-    expect(rowColors(), [AppTheme.surfaceAlt, AppTheme.surfaceAlt]);
-    await tester.pump(const Duration(seconds: 2));
-    expect(rowColors(), [Colors.transparent, Colors.transparent]);
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Notes (0)'))
+            .selected,
+        isTrue,
+      );
+    }
   });
+
+  for (final expanded in [false, true]) {
+    testWidgets('marker tap highlights grouped rows, expanded=$expanded', (
+      tester,
+    ) async {
+      final repository = _HistoryAssetDetailRepository(
+        holdings: const [],
+        transactions: [
+          for (final (id, day) in [('first', 8), ('second', 9)])
+            testTransaction(
+              id: id,
+              asset: _apple,
+              date: DateTime.utc(2026, 8, day),
+              quantity: 1,
+              price: 180,
+            ),
+        ],
+      );
+      await _pumpAssetDetail(tester, repository, size: const Size(1280, 610));
+      if (expanded) {
+        await tester.tap(find.byTooltip('Expand chart'));
+        await tester.pumpAndSettle();
+      }
+      final scroll = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('Notes (0)'));
+      await tester.tap(find.text('Notes (0)'));
+      await tester.pumpAndSettle();
+      scroll.position.jumpTo(0);
+      await tester.pump();
+
+      final buy = find.byKey(const ValueKey((3, PriceHistoryMarkerKind.buy)));
+      await tester.dragFrom(tester.getCenter(buy), const Offset(75, 0));
+      await tester.pumpAndSettle();
+      expect(scroll.position.pixels, 0);
+      expect(find.byKey(const Key('asset-transaction-first')), findsNothing);
+
+      await tester.tapAt(tester.getCenter(buy));
+      await tester.pumpAndSettle();
+      expect(scroll.position.pixels, greaterThan(0));
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All (2)'))
+            .selected,
+        isTrue,
+      );
+      final firstRow = find.byKey(const Key('asset-transaction-second'));
+      expect(tester.getRect(firstRow).bottom, lessThanOrEqualTo(610));
+
+      List<Color?> rowColors() => [
+        for (final id in ['first', 'second'])
+          tester
+              .widget<Material>(
+                find.descendant(
+                  of: find.byKey(Key('asset-transaction-$id')),
+                  matching: find.byType(Material),
+                ),
+              )
+              .color,
+      ];
+      expect(rowColors(), [AppTheme.surfaceAlt, AppTheme.surfaceAlt]);
+      await tester.pump(const Duration(seconds: 2));
+      expect(rowColors(), [Colors.transparent, Colors.transparent]);
+    });
+  }
 
   testWidgets('asset page keeps chart visible when returning to cached range', (
     tester,
@@ -1129,10 +1287,13 @@ class _HistoryAssetDetailRepository extends _AssetDetailRepository {
   _HistoryAssetDetailRepository({
     required super.holdings,
     required super.transactions,
+    super.priceFreshness,
+    this.olderDays = 0,
     this.freshnessStatus = DataFreshnessStatus.fresh,
     this.freshnessMessage,
   });
 
+  final int olderDays;
   final DataFreshnessStatus freshnessStatus;
   final String? freshnessMessage;
   final historyRanges = <MarketHistoryRange>[];
@@ -1147,6 +1308,7 @@ class _HistoryAssetDetailRepository extends _AssetDetailRepository {
     return _history(
       asset: asset,
       range: range,
+      olderDays: olderDays,
       freshnessStatus: freshnessStatus,
       freshnessMessage: freshnessMessage,
     );
@@ -1217,6 +1379,7 @@ AssetPriceHistory _history({
   required MarketHistoryRange range,
   DataFreshnessStatus freshnessStatus = DataFreshnessStatus.fresh,
   String? freshnessMessage,
+  int olderDays = 0,
 }) {
   return AssetPriceHistory(
     asset: asset,
@@ -1234,6 +1397,14 @@ AssetPriceHistory _history({
       message: freshnessMessage,
     ),
     candles: [
+      for (var i = 0; i < olderDays; i++)
+        AssetPriceCandle(
+          time: DateTime.utc(2026, 8, 5 - olderDays + i),
+          open: 100.0 + i,
+          high: 101.0 + i,
+          low: 99.0 + i,
+          close: 100.0 + i,
+        ),
       AssetPriceCandle(
         time: DateTime.utc(2026, 8, 5),
         open: 180,

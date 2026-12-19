@@ -141,13 +141,11 @@ class MarketTreemap extends StatelessWidget {
     required this.map,
     required this.aspectRatio,
     required this.onOpenAsset,
-    required this.isHeld,
   });
 
   final MarketMap map;
   final double aspectRatio;
-  final ValueChanged<MarketMapTile> onOpenAsset;
-  final bool Function(MarketMapTile tile) isHeld;
+  final void Function(MarketMapTile tile, String sector) onOpenAsset;
 
   @override
   Widget build(BuildContext context) {
@@ -165,7 +163,6 @@ class MarketTreemap extends StatelessWidget {
                 child: _Sector(
                   key: ValueKey(sector.item.name),
                   sector: sector.item,
-                  isHeld: isHeld,
                   onOpenAsset: onOpenAsset,
                 ),
               ),
@@ -177,16 +174,10 @@ class MarketTreemap extends StatelessWidget {
 }
 
 class _Sector extends StatelessWidget {
-  const _Sector({
-    super.key,
-    required this.sector,
-    required this.isHeld,
-    required this.onOpenAsset,
-  });
+  const _Sector({super.key, required this.sector, required this.onOpenAsset});
 
   final MarketMapSector sector;
-  final bool Function(MarketMapTile tile) isHeld;
-  final ValueChanged<MarketMapTile> onOpenAsset;
+  final void Function(MarketMapTile tile, String sector) onOpenAsset;
 
   @override
   Widget build(BuildContext context) {
@@ -225,9 +216,7 @@ class _Sector extends StatelessWidget {
                   child: _Tile(
                     key: ValueKey(cell.item.ticker),
                     tile: cell.item,
-                    onOpen: isHeld(cell.item)
-                        ? () => onOpenAsset(cell.item)
-                        : null,
+                    onOpen: () => onOpenAsset(cell.item, sector.name),
                   ),
                 ),
             ],
@@ -240,22 +229,14 @@ class _Sector extends StatelessWidget {
 
 const _minimumTickerSize = 6.0;
 
-class _Tile extends StatefulWidget {
-  const _Tile({super.key, required this.tile, this.onOpen});
+class _Tile extends StatelessWidget {
+  const _Tile({super.key, required this.tile, required this.onOpen});
 
   final MarketMapTile tile;
-  final VoidCallback? onOpen;
-
-  @override
-  State<_Tile> createState() => _TileState();
-}
-
-class _TileState extends State<_Tile> {
-  final _tooltip = GlobalKey<TooltipState>();
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
-    final tile = widget.tile;
     final change = formatSignedPercent(tile.changePercent, decimals: 2);
     final price = formatCurrency(tile.price, currency: tile.currency);
     final message = '${tile.name} (${tile.ticker})\n$price  $change';
@@ -269,7 +250,6 @@ class _TileState extends State<_Tile> {
       context,
     ).textTheme.labelMedium!.copyWith(color: foreground);
     return Tooltip(
-      key: _tooltip,
       message: message,
       excludeFromSemantics: true,
       triggerMode: TooltipTriggerMode.manual,
@@ -341,12 +321,8 @@ class _TileState extends State<_Tile> {
   }
 
   void _activate() {
-    if (widget.onOpen case final open?) {
-      Tooltip.dismissAllToolTips();
-      open();
-    } else {
-      _tooltip.currentState?.ensureTooltipVisible();
-    }
+    Tooltip.dismissAllToolTips();
+    onOpen();
   }
 }
 

@@ -94,6 +94,7 @@ void main() {
     expect(_firstSpanColor(tester, quote), AppTheme.positive);
     expect(find.byKey(const Key('indicator-detail-freshness')), findsNothing);
     expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
+    expect(find.byKey(const Key('asset-chart-average-cost')), findsNothing);
     expect(find.text('High'), findsOneWidget);
     expect(find.text('135.0'), findsOneWidget);
     expect(find.text('Low'), findsOneWidget);

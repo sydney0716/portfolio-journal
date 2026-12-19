@@ -240,7 +240,8 @@ void main() {
     expect(
       tester
           .widget<TransactionsScreen>(find.byType(TransactionsScreen))
-          .initialTicker,
+          .sourceAsset
+          ?.ticker,
       repository.allAssets.first.ticker,
     );
   });

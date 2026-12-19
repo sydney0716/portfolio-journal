@@ -31,6 +31,17 @@ class AssetDetailScreen extends StatefulWidget {
     required this.asset,
   });
 
+  static const routeName = 'asset_detail';
+
+  static MaterialPageRoute<void> route({
+    required InvestmentRepository repository,
+    required Asset asset,
+  }) => MaterialPageRoute<void>(
+    settings: const RouteSettings(name: routeName),
+    builder: (context) =>
+        AssetDetailScreen(repository: repository, asset: asset),
+  );
+
   final InvestmentRepository repository;
   final Asset asset;
 
@@ -331,11 +342,12 @@ class _AssetDetailContentState extends State<_AssetDetailContent> {
     return PriceHistoryPanel(
       ticker: data.asset.ticker,
       session: session,
+      averageCost: data.position?.averagePrice,
       markers: markers,
       onMarkerTap: _showMarkerRows,
       loadHistory: (range) =>
           repository.fetchAssetPriceHistory(data.asset, range: range),
-      builder: (chart, history, range, onRangeChanged) => Scaffold(
+      builder: (buildChart, history, range, onRangeChanged) => Scaffold(
         appBar: ChartDetailAppBar(
           context: context,
           title: _AssetTitle(
@@ -355,65 +367,90 @@ class _AssetDetailContentState extends State<_AssetDetailContent> {
                   icon: const Icon(Icons.settings_outlined, size: 20),
                 ),
         ),
-        body: LayoutBuilder(
-          builder: (context, constraints) {
-            final layout = AdaptiveLayout.of(
-              context,
-              width: constraints.maxWidth,
-            );
-            return SingleChildScrollView(
-              padding: layout.screenPadding.copyWith(top: 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  KeyedSubtree(
-                    key: const Key('asset-detail-top-row'),
-                    child: chart,
-                  ),
-                  SizedBox(height: layout.sectionGap),
-                  SectionPanel(
-                    title: 'Current position',
-                    child: _PositionSummary(data: data),
-                  ),
-                  SizedBox(height: layout.sectionGap),
-                  SectionPanel(
-                    title: 'Journal',
-                    actions: [
-                      TextButton(
-                        key: const Key('asset-view-all-transactions'),
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (context) => Scaffold(
-                              appBar: AppBar(
-                                title: Text(
-                                  '${data.asset.ticker} transactions',
+        body: ValueListenableBuilder(
+          valueListenable: session.expandedAssetChart,
+          builder: (context, expanded, _) => LayoutBuilder(
+            builder: (context, constraints) {
+              final layout = AdaptiveLayout.of(
+                context,
+                width: constraints.maxWidth,
+              );
+              final wide = constraints.maxWidth >= 900;
+              final split = wide && !expanded;
+              const positionWidth = 300.0;
+              final chartWidth =
+                  constraints.maxWidth -
+                  layout.screenPadding.horizontal -
+                  (split ? positionWidth + layout.sectionGap : 0);
+              return SingleChildScrollView(
+                padding: layout.screenPadding.copyWith(top: 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Flex(
+                      direction: split ? Axis.horizontal : Axis.vertical,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: layout.sectionGap,
+                      children: [
+                        SizedBox(
+                          key: const Key('asset-detail-top-row'),
+                          width: chartWidth,
+                          child: buildChart(
+                            pricePaneHeight: wide
+                                ? constraints.maxHeight - 80 - layout.sectionGap
+                                : null,
+                            expanded: wide ? expanded : null,
+                          ),
+                        ),
+                        SizedBox(
+                          width: split ? positionWidth : chartWidth,
+                          child: SectionPanel(
+                            title: 'Current position',
+                            child: _PositionSummary(data: data),
+                          ),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: layout.sectionGap),
+                    SectionPanel(
+                      title: 'Journal',
+                      actions: [
+                        TextButton(
+                          key: const Key('asset-view-all-transactions'),
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (context) => Scaffold(
+                                appBar: AppBar(
+                                  title: Text(
+                                    '${data.asset.ticker} transactions',
+                                  ),
                                 ),
-                              ),
-                              body: TransactionsScreen(
-                                repository: repository,
-                                initialTicker: data.asset.ticker,
+                                body: TransactionsScreen(
+                                  repository: repository,
+                                  sourceAsset: data.asset,
+                                ),
                               ),
                             ),
                           ),
+                          child: const Text('View all transactions'),
                         ),
-                        child: const Text('View all transactions'),
+                      ],
+                      child: _AssetJournalTimeline(
+                        items: data.timeline,
+                        filter: _filter,
+                        onFilterChanged: (filter) =>
+                            setState(() => _filter = filter),
+                        highlighted: _highlighted,
+                        firstHighlighted: firstHighlighted,
+                        markerAnchor: _markerAnchor,
+                        onOpen: _openJournalItem,
                       ),
-                    ],
-                    child: _AssetJournalTimeline(
-                      items: data.timeline,
-                      filter: _filter,
-                      onFilterChanged: (filter) =>
-                          setState(() => _filter = filter),
-                      highlighted: _highlighted,
-                      firstHighlighted: firstHighlighted,
-                      markerAnchor: _markerAnchor,
-                      onOpen: _openJournalItem,
                     ),
-                  ),
-                ],
-              ),
-            );
-          },
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ),
     );
@@ -561,15 +598,15 @@ class _PositionSummary extends StatelessWidget {
         label: 'Unrealized P&L',
         value: holding == null
             ? missing
-            : formatSignedCurrency(holding.gainLoss, currency: currency),
-        valueKey: const Key('asset-position-unrealized-pnl'),
+            : formatSignedPercent(holding.gainLossPercent),
+        valueKey: const Key('asset-position-unrealized-pnl-percent'),
         valueColor: holding == null
             ? null
             : AppTheme.changeColor(holding.gainLoss),
         secondary: holding == null
             ? null
-            : formatSignedPercent(holding.gainLossPercent),
-        secondaryKey: const Key('asset-position-unrealized-pnl-percent'),
+            : formatSignedCurrency(holding.gainLoss, currency: currency),
+        secondaryKey: const Key('asset-position-unrealized-pnl'),
       ),
       _PositionSummaryValue(
         label: 'Realized P&L',

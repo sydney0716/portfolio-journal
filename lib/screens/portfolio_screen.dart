@@ -61,10 +61,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
 
   Future<void> _openAsset(Asset asset) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) =>
-            AssetDetailScreen(repository: widget.repository, asset: asset),
-      ),
+      AssetDetailScreen.route(repository: widget.repository, asset: asset),
     );
     if (mounted) _retry();
   }

@@ -10,6 +10,7 @@ import '../widgets/section_panel.dart';
 import '../widgets/compact_value_field.dart';
 import '../widgets/calendar_date_field.dart';
 import '../widgets/data_state_views.dart';
+import 'asset_detail_screen.dart';
 
 part 'transaction_dialogs/transaction_entry_dialog.dart';
 
@@ -23,7 +24,7 @@ class TransactionsScreen extends StatefulWidget {
   const TransactionsScreen({
     super.key,
     required this.repository,
-    this.initialTicker = '',
+    this.sourceAsset,
     this.dataRevision = 0,
     this.onLedgerChanged,
     this.brokerSyncIssue,
@@ -31,7 +32,7 @@ class TransactionsScreen extends StatefulWidget {
   });
 
   final InvestmentRepository repository;
-  final String initialTicker;
+  final Asset? sourceAsset;
   final int dataRevision;
   final VoidCallback? onLedgerChanged;
   final String? brokerSyncIssue;
@@ -52,9 +53,10 @@ class TransactionsScreenState extends State<TransactionsScreen> {
   @override
   void initState() {
     super.initState();
+    final ticker = widget.sourceAsset?.ticker ?? '';
     _filter = _TransactionFilter(
-      tickerQuery: widget.initialTicker,
-      exactTicker: widget.initialTicker.isNotEmpty,
+      tickerQuery: ticker,
+      exactTicker: ticker.isNotEmpty,
     );
     _future = _loadData();
   }
@@ -223,6 +225,7 @@ class TransactionsScreenState extends State<TransactionsScreen> {
                 )
               : _TransactionsWindow(
                   transactions: filteredTransactions,
+                  buildAssetLabel: _buildAssetLabel,
                   realizedPnLByTransactionId: data.realizedPnLByTransactionId,
                   sortMode: _sortMode,
                   pageIndex: _pageIndex,
@@ -234,6 +237,27 @@ class TransactionsScreenState extends State<TransactionsScreen> {
                 ),
         );
       },
+    );
+  }
+
+  Widget _buildAssetLabel(Asset asset, Text label) {
+    final source = widget.sourceAsset;
+    if (asset.type == AssetType.cash ||
+        (asset.ticker.toUpperCase() == source?.ticker.toUpperCase() &&
+            asset.market.toUpperCase() == source?.market.toUpperCase())) {
+      return label;
+    }
+
+    return Semantics(
+      container: true,
+      button: true,
+      child: InkWell(
+        mouseCursor: SystemMouseCursors.click,
+        onTap: () => Navigator.of(context).push(
+          AssetDetailScreen.route(repository: widget.repository, asset: asset),
+        ),
+        child: label,
+      ),
     );
   }
 
@@ -410,6 +434,7 @@ class _TransactionsWindow extends StatelessWidget {
   const _TransactionsWindow({
     required this.transactions,
     required this.realizedPnLByTransactionId,
+    required this.buildAssetLabel,
     required this.sortMode,
     required this.pageIndex,
     required this.expandedAssetGroups,
@@ -417,6 +442,7 @@ class _TransactionsWindow extends StatelessWidget {
     required this.onPageChanged,
   });
 
+  final Widget Function(Asset, Text) buildAssetLabel;
   final List<TransactionRecord> transactions;
   final Map<String, TransactionPnL> realizedPnLByTransactionId;
   final _TransactionSortMode sortMode;
@@ -455,6 +481,7 @@ class _TransactionsWindow extends StatelessWidget {
         const SizedBox(height: AppTheme.space12),
         if (sortMode == _TransactionSortMode.asset)
           _GroupedTransactionsView(
+            buildAssetLabel: buildAssetLabel,
             transactions: visibleTransactions,
             realizedPnLByTransactionId: realizedPnLByTransactionId,
             expandedAssetGroups: expandedAssetGroups,
@@ -462,6 +489,7 @@ class _TransactionsWindow extends StatelessWidget {
           )
         else
           _TransactionsTable(
+            buildAssetLabel: buildAssetLabel,
             transactions: visibleTransactions,
             realizedPnLByTransactionId: realizedPnLByTransactionId,
           ),
@@ -487,10 +515,12 @@ class _GroupedTransactionsView extends StatelessWidget {
   const _GroupedTransactionsView({
     required this.transactions,
     required this.realizedPnLByTransactionId,
+    required this.buildAssetLabel,
     required this.expandedAssetGroups,
     required this.onToggleAssetGroup,
   });
 
+  final Widget Function(Asset, Text) buildAssetLabel;
   final List<TransactionRecord> transactions;
   final Map<String, TransactionPnL> realizedPnLByTransactionId;
   final Set<String> expandedAssetGroups;
@@ -504,6 +534,7 @@ class _GroupedTransactionsView extends StatelessWidget {
         for (var index = 0; index < groups.length; index++) ...[
           if (index > 0) const Divider(height: 1, color: AppTheme.border),
           _AssetTransactionGroup(
+            buildAssetLabel: buildAssetLabel,
             group: groups[index],
             expanded: expandedAssetGroups.contains(groups[index].ticker),
             realizedPnLByTransactionId: realizedPnLByTransactionId,
@@ -544,9 +575,11 @@ class _AssetTransactionGroup extends StatelessWidget {
     required this.group,
     required this.expanded,
     required this.realizedPnLByTransactionId,
+    required this.buildAssetLabel,
     required this.onToggle,
   });
 
+  final Widget Function(Asset, Text) buildAssetLabel;
   final _AssetTransactionGroupData group;
   final bool expanded;
   final Map<String, TransactionPnL> realizedPnLByTransactionId;
@@ -596,6 +629,7 @@ class _AssetTransactionGroup extends StatelessWidget {
               bottom: AppTheme.space8,
             ),
             child: _TransactionsTable(
+              buildAssetLabel: buildAssetLabel,
               transactions: group.transactions,
               realizedPnLByTransactionId: realizedPnLByTransactionId,
             ),
@@ -655,8 +689,10 @@ class _TransactionsTable extends StatelessWidget {
   const _TransactionsTable({
     required this.transactions,
     required this.realizedPnLByTransactionId,
+    required this.buildAssetLabel,
   });
 
+  final Widget Function(Asset, Text) buildAssetLabel;
   final List<TransactionRecord> transactions;
   final Map<String, TransactionPnL> realizedPnLByTransactionId;
 
@@ -669,6 +705,7 @@ class _TransactionsTable extends StatelessWidget {
         final metrics = layout.tableMetrics;
         if (layout.isCompact) {
           return _CompactTransactionsList(
+            buildAssetLabel: buildAssetLabel,
             transactions: transactions,
             realizedPnLByTransactionId: realizedPnLByTransactionId,
           );
@@ -707,7 +744,12 @@ class _TransactionsTable extends StatelessWidget {
                           ),
                         ),
                       ),
-                      DataCell(Text(_assetLabel(transaction))),
+                      DataCell(
+                        buildAssetLabel(
+                          transaction.asset,
+                          Text(_assetLabel(transaction)),
+                        ),
+                      ),
                       DataCell(Text(formatTransactionQuantity(transaction))),
                       DataCell(Text(formatTransactionPrice(transaction))),
                       DataCell(Text(_formatAmount(transaction))),
@@ -766,8 +808,10 @@ class _CompactTransactionsList extends StatelessWidget {
   const _CompactTransactionsList({
     required this.transactions,
     required this.realizedPnLByTransactionId,
+    required this.buildAssetLabel,
   });
 
+  final Widget Function(Asset, Text) buildAssetLabel;
   final List<TransactionRecord> transactions;
   final Map<String, TransactionPnL> realizedPnLByTransactionId;
 
@@ -778,6 +822,7 @@ class _CompactTransactionsList extends StatelessWidget {
         for (var index = 0; index < transactions.length; index++) ...[
           if (index > 0) const Divider(height: 1, color: AppTheme.border),
           _CompactTransactionRow(
+            buildAssetLabel: buildAssetLabel,
             transaction: transactions[index],
             pnl: realizedPnLByTransactionId[transactions[index].id],
           ),
@@ -788,8 +833,13 @@ class _CompactTransactionsList extends StatelessWidget {
 }
 
 class _CompactTransactionRow extends StatelessWidget {
-  const _CompactTransactionRow({required this.transaction, required this.pnl});
+  const _CompactTransactionRow({
+    required this.transaction,
+    required this.pnl,
+    required this.buildAssetLabel,
+  });
 
+  final Widget Function(Asset, Text) buildAssetLabel;
   final TransactionRecord transaction;
   final TransactionPnL? pnl;
 
@@ -817,11 +867,17 @@ class _CompactTransactionRow extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    assetLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.titleMedium,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: buildAssetLabel(
+                      transaction.asset,
+                      Text(
+                        assetLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.titleMedium,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(width: AppTheme.space12),

@@ -21,16 +21,25 @@ void main() {
       );
       final legacy = await store.load();
       expect(legacy.historyRange, MarketHistoryRange.sixMonths);
+      expect(legacy.expandedAssetChart, isFalse);
       expect(legacy.showStatusChip, isFalse);
       expect(legacy.twoLineCompactHoldings, isFalse);
       await store.save(
         const DisplayPreferences(
+          expandedAssetChart: true,
           historyRange: MarketHistoryRange.fiveYears,
           showStatusChip: false,
           twoLineCompactHoldings: false,
         ),
       );
       final restored = await JsonDisplayPreferencesStore(file).load();
+      expect(restored.expandedAssetChart, isTrue);
+      expect(
+        DisplayPreferences.fromJson({
+          'expandedAssetChart': 'true',
+        }).expandedAssetChart,
+        isFalse,
+      );
       expect(restored.historyRange, MarketHistoryRange.fiveYears);
       for (final removed in ['1M', '3M', 'YTD']) {
         await file.writeAsString('{"historyRange":"$removed"}');

@@ -34,7 +34,6 @@ class _MarketsScreenState extends State<MarketsScreen>
 
   String _market = 'US';
   MarketMap? _map;
-  Map<String, Asset> _heldAssets = const {};
   bool _refreshing = false;
   bool _routeIsCurrent = false;
   bool _appIsResumed = true;
@@ -88,7 +87,6 @@ class _MarketsScreenState extends State<MarketsScreen>
     _requestId++;
     _refreshing = false;
     _map = null;
-    _heldAssets = const {};
     _retries = 0;
     _updateTimer();
   }
@@ -137,36 +135,35 @@ class _MarketsScreenState extends State<MarketsScreen>
     setState(() => _refreshing = true);
     final repository = widget.repository;
     final market = _market;
-    final (map, holdings) = await (
-      repository.fetchMarketMap(market),
-      _loadHoldings(repository, market),
-    ).wait;
+    final map = await repository.fetchMarketMap(market);
     if (!mounted || requestId != _requestId) return;
     setState(() {
       _map = map;
-      _heldAssets = holdings;
       _refreshing = false;
     });
     _updateTimer();
     _scheduleRetry();
   }
 
-  Future<Map<String, Asset>> _loadHoldings(
-    InvestmentRepository repository,
-    String market,
-  ) async {
-    try {
-      final snapshot = await repository.getSnapshot();
-      return {
-        for (final holding in snapshot.holdings)
-          if (holding.quantity > 0 &&
-              holding.asset.market.toUpperCase() == market)
-            _tickerKey(holding.asset.ticker, market): holding.asset,
-      };
-    } catch (_) {
-      // Quotes remain viewable when the portfolio cannot be loaded.
-      return const {};
-    }
+  void _openAsset(MarketMapTile tile, String sector, String market) {
+    final ticker = _tickerKey(tile.ticker, market);
+    final repository = widget.repository;
+    final asset = repository.allAssets.firstWhere(
+      (asset) =>
+          asset.market.toUpperCase() == market &&
+          _tickerKey(asset.ticker, market) == ticker,
+      orElse: () => Asset(
+        ticker: tile.ticker,
+        name: tile.name,
+        type: AssetType.stock,
+        market: market,
+        sector: sector,
+        currency: tile.currency,
+      ),
+    );
+    Navigator.of(
+      context,
+    ).push(AssetDetailScreen.route(repository: repository, asset: asset));
   }
 
   // Listed US share classes use a dot while Yahoo symbols can use a dash.
@@ -239,22 +236,8 @@ class _MarketsScreenState extends State<MarketsScreen>
                     key: ValueKey(map.market),
                     map: map,
                     aspectRatio: layout.isCompact ? 4 / 5 : 16 / 9,
-                    isHeld: (tile) => _heldAssets.containsKey(
-                      _tickerKey(tile.ticker, map.market),
-                    ),
-                    onOpenAsset: (tile) {
-                      final asset =
-                          _heldAssets[_tickerKey(tile.ticker, map.market)];
-                      if (asset == null) return;
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (context) => AssetDetailScreen(
-                            repository: widget.repository,
-                            asset: asset,
-                          ),
-                        ),
-                      );
-                    },
+                    onOpenAsset: (tile, sector) =>
+                        _openAsset(tile, sector, map.market),
                   ),
                 ),
               ] else if (!_refreshing)

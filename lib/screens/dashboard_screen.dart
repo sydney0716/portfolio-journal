@@ -198,11 +198,9 @@ class DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _openAsset(Holding holding) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => AssetDetailScreen(
-          repository: widget.repository,
-          asset: holding.asset,
-        ),
+      AssetDetailScreen.route(
+        repository: widget.repository,
+        asset: holding.asset,
       ),
     );
     if (mounted) _retry(waitForHistory: true);
@@ -210,11 +208,9 @@ class DashboardScreenState extends State<DashboardScreen> {
 
   void _openIndicator(MarketIndicator indicator) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => IndicatorDetailScreen(
-          repository: widget.repository,
-          indicator: indicator,
-        ),
+      IndicatorDetailScreen.route(
+        repository: widget.repository,
+        indicator: indicator,
       ),
     );
   }

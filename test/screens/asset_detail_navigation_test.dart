@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/app/investment_app.dart';
+import 'package:portfolio_journal/models/display_preferences.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/screens/dashboard_screen.dart';
 import 'package:portfolio_journal/services/display_preferences_store.dart';
@@ -57,7 +58,7 @@ void main() {
             .data,
         'AAPL',
       );
-      expect(_selectedDestination(tester, 'dashboard'), isTrue);
+      expect(find.byKey(const Key('nav-dashboard')), findsNothing);
       final appBar = find.byType(AppBar);
       for (final key in [
         'asset-detail-header-name',
@@ -86,7 +87,7 @@ void main() {
       await tester.tap(viewAll);
       await tester.pumpAndSettle();
       expect(find.text('AAPL transactions'), findsOneWidget);
-      expect(_selectedDestination(tester, 'dashboard'), isTrue);
+      expect(find.byKey(const Key('nav-dashboard')), findsNothing);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(viewAll.hitTestable(), findsOneWidget);
@@ -100,16 +101,9 @@ void main() {
       expect(dashboardPosition.pixels, dashboardOffset);
       expect(repository.ledgerWrites, 0);
 
-      await _openApple(tester);
-      await tester.tap(find.byKey(const Key('nav-dashboard')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('asset-detail-top-row')), findsNothing);
       expect(_selectedDestination(tester, 'dashboard'), isTrue);
-
-      await _openApple(tester);
       await tester.tap(find.byKey(const Key('nav-portfolio')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('asset-detail-top-row')), findsNothing);
       expect(_selectedDestination(tester, 'portfolio'), isTrue);
 
       await tester.tap(find.byTooltip('Search assets'));
@@ -119,7 +113,7 @@ void main() {
       await tester.tap(find.widgetWithText(ListTile, 'Apple Inc.'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('asset-detail-top-row')), findsOneWidget);
-      expect(_selectedDestination(tester, 'portfolio'), isTrue);
+      expect(find.byKey(const Key('nav-portfolio')), findsNothing);
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('Search assets'), findsOneWidget);
@@ -133,9 +127,12 @@ void main() {
     ) async {
       await tester.binding.setSurfaceSize(Size(width, 500));
       addTearDown(() => tester.binding.setSurfaceSize(null));
+      final store = MemoryDisplayPreferencesStore()
+        ..preferences = const DisplayPreferences(expandedAssetChart: true);
       await tester.pumpWidget(
         InvestmentApp(
           repository: MockInvestmentRepository.seeded(),
+          displayPreferencesStore: store,
           refreshPreferencesStore: MemoryRefreshPreferencesStore(
             preferences: const MarketRefreshPreferences(
               crypto: MarketRefreshInterval.manual,
@@ -165,6 +162,21 @@ void main() {
       );
       expect(tester.getCenter(indicators).dy, tester.getCenter(ranges).dy);
       expect(indicators.hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Expand chart'), findsNothing);
+      expect(find.byTooltip('Collapse chart'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('Current position')).dy,
+        greaterThan(
+          tester
+              .getBottomLeft(find.byKey(const Key('asset-detail-top-row')))
+              .dy,
+        ),
+      );
+      expect(
+        tester.getSize(find.byKey(const Key('asset-detail-top-row'))).height,
+        290,
+      );
+      expect((await store.load()).expandedAssetChart, isTrue);
       expect(tester.takeException(), isNull);
 
       await tester.binding.handlePopRoute();
@@ -173,7 +185,7 @@ void main() {
     });
   }
 
-  testWidgets('charts share range and indicators after relaunch', (
+  testWidgets('asset layout and chart preferences survive relaunch', (
     tester,
   ) async {
     final store = MemoryDisplayPreferencesStore();
@@ -214,6 +226,9 @@ void main() {
 
     await launch();
     await open('Apple Inc.');
+    await tester.tap(find.byTooltip('Expand chart'));
+    await tester.pumpAndSettle();
+    expect((await store.load()).expandedAssetChart, isTrue);
     await tester.tap(find.text('5Y'));
     await tester.pumpAndSettle();
     expect((await store.load()).historyRange, MarketHistoryRange.fiveYears);
@@ -233,10 +248,16 @@ void main() {
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
 
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    await open('Microsoft Corp.');
+    expect(find.byTooltip('Collapse chart'), findsOneWidget);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     await launch();
     await open('Microsoft Corp.');
+    expect(find.byTooltip('Collapse chart'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byKey(const Key('asset-history-range-selected')),
@@ -257,12 +278,19 @@ void main() {
     await tester.ensureVisible(index);
     await tester.tap(index);
     await tester.pumpAndSettle();
-    expect(_selectedDestination(tester, 'dashboard'), isTrue);
+    expect(find.byKey(const Key('nav-dashboard')), findsNothing);
+    expect(find.byTooltip('Collapse chart'), findsNothing);
+    expect(find.byTooltip('Expand chart'), findsNothing);
     expect(find.byKey(const Key('asset-edit-profile')), findsNothing);
     await tester.tap(find.byKey(const Key('asset-history-indicators')));
     await tester.pumpAndSettle();
     expect(find.text('RSI 14'), findsOneWidget);
     expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(_selectedDestination(tester, 'dashboard'), isTrue);
   });
 }
 

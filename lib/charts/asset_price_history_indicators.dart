@@ -75,20 +75,28 @@ class _LowerIndicatorPane {
   double _y(double value) =>
       plot.bottom - (value - _min) / (_max - _min) * plot.height;
 
-  void paint(Canvas canvas, Paint grid, Paint guide, Offset? pointer) {
-    canvas.drawLine(Offset(0, top), Offset(plot.right + 76, top), grid);
-    canvas.drawLine(plot.topRight, plot.bottomRight, grid);
+  _ChartAxis axis(Offset? pointer) {
     final ticks = _isRsi ? [0.0, 30.0, 70.0, 100.0] : [_min, 0.0, _max];
-    for (final value in ticks) {
-      final y = _y(value);
-      canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), grid);
-      _label(
-        canvas,
-        formatNumber(value, decimals: _isRsi ? 0 : 2),
-        Offset(plot.right + 4, y - 7),
-      );
-    }
+    return _ChartAxis(
+      plot,
+      ticks: [
+        for (final value in ticks)
+          (y: _y(value), label: formatNumber(value, decimals: _isRsi ? 0 : 2)),
+      ],
+      series: _seriesTags(series, _y, formatNumber).toList(),
+      crosshair: pointer != null && plot.contains(pointer)
+          ? (
+              y: pointer.dy,
+              label: formatNumber(
+                _max - (pointer.dy - plot.top) / plot.height * (_max - _min),
+              ),
+            )
+          : null,
+    );
+  }
 
+  void paint(Canvas canvas, Paint grid) {
+    canvas.drawLine(Offset(0, top), Offset(plot.right + 76, top), grid);
     canvas.save();
     canvas.clipRect(plot);
     if (series.histogram case final histogram?) {
@@ -111,29 +119,13 @@ class _LowerIndicatorPane {
     }
     _paintIndicatorLines(canvas, time, series, _y);
     canvas.restore();
-
-    if (pointer != null) {
-      final x = time.x(time.indexAt(pointer.dx));
-      _dash(canvas, Offset(x, plot.top), Offset(x, plot.bottom), guide);
-      if (plot.contains(pointer)) {
-        final value =
-            _max - (pointer.dy - plot.top) / plot.height * (_max - _min);
-        _dash(
-          canvas,
-          Offset(plot.left, pointer.dy),
-          Offset(plot.right, pointer.dy),
-          guide,
-        );
-        _label(
-          canvas,
-          formatNumber(value),
-          Offset(plot.right, pointer.dy - 8),
-          tag: true,
-        );
-      }
-    }
   }
 }
+
+Color _indicatorLineColor(IndicatorSeries series, int lineIndex) =>
+    lineIndex == 1 && series.histogram != null
+    ? Color.lerp(series.color, AppTheme.text, .65)!
+    : series.color;
 
 void _paintIndicatorLines(
   Canvas canvas,
@@ -145,9 +137,7 @@ void _paintIndicatorLines(
     ..style = PaintingStyle.stroke
     ..strokeWidth = 1.2;
   for (final (lineIndex, values) in series.lines.indexed) {
-    paint.color = lineIndex == 1 && series.histogram != null
-        ? Color.lerp(series.color, AppTheme.text, .65)!
-        : series.color;
+    paint.color = _indicatorLineColor(series, lineIndex);
     final path = Path();
     var drawing = false;
     // Include adjacent samples so strokes reach the viewport edges.

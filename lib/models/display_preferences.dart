@@ -6,17 +6,20 @@ class DisplayPreferences {
   const DisplayPreferences({
     this.showStatusChip = true,
     this.twoLineCompactHoldings = true,
+    this.expandedAssetChart = false,
     this.historyRange = MarketHistoryRange.sixMonths,
     this.indicators = ChartIndicator.defaults,
   });
 
   final bool showStatusChip;
   final bool twoLineCompactHoldings;
+  final bool expandedAssetChart;
   final MarketHistoryRange historyRange;
   final List<ChartIndicator> indicators;
 
   factory DisplayPreferences.fromJson(Map<String, dynamic> json) =>
       DisplayPreferences(
+        expandedAssetChart: json['expandedAssetChart'] == true,
         indicators: switch (json['indicators']) {
           final List<Object?> entries => List.unmodifiable(
             entries
@@ -40,6 +43,7 @@ class DisplayPreferences {
 
   Map<String, dynamic> toJson() => {
     'indicators': [for (final indicator in indicators) indicator.toJson()],
+    'expandedAssetChart': expandedAssetChart,
     'historyRange': historyRange.label,
     'showStatusChip': showStatusChip,
     'twoLineCompactHoldings': twoLineCompactHoldings,

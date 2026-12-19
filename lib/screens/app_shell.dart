@@ -18,6 +18,7 @@ import '../widgets/asset_picker.dart';
 import '../widgets/refresh_button.dart';
 import 'asset_detail_screen.dart';
 import 'dashboard_screen.dart';
+import 'indicator_detail_screen.dart';
 import 'journal_screen.dart';
 import 'markets_screen.dart';
 import 'portfolio_screen.dart';
@@ -68,7 +69,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   String? _brokerSyncIssue;
   Future<bool>? _reconnection;
   var _marketDataRevision = 0;
+  static const _sidebarWidth = 200.0;
+  static const _sidebarDividerWidth = 1.0;
   final _contentNavigator = GlobalKey<NavigatorState>();
+  late final _chartRoutes = _ChartRouteObserver(() => setState(() {}));
   final _sectionScaffold = GlobalKey<ScaffoldState>();
   final _dashboardKey = GlobalKey<DashboardScreenState>();
   final _transactionsKey = GlobalKey<TransactionsScreenState>();
@@ -246,6 +250,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _refreshPreferences = widget.initialRefreshPreferences;
     PriceHistorySession.of(widget.repository)
       ..range.value = widget.initialDisplayPreferences.historyRange
+      ..expandedAssetChart.value =
+          widget.initialDisplayPreferences.expandedAssetChart
       ..indicators.value = widget.initialDisplayPreferences.indicators
       ..onPreferencesChanged = _saveDisplayPreferences;
     _showStatusChip = widget.initialDisplayPreferences.showStatusChip;
@@ -289,6 +295,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final shell = LayoutBuilder(
       builder: (context, constraints) {
         final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
+        final showSidebar = !layout.isCompact && !_chartRoutes.hasChartRoute;
+        final sectionWidth =
+            constraints.maxWidth -
+            (layout.isCompact ? 0 : _sidebarWidth + _sidebarDividerWidth);
         final navigation = [
           const _NavigationHeader(),
           for (final (index, destination) in _destinations.indexed)
@@ -341,7 +351,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           onPopWithResult: (_) => _contentNavigator.currentState?.maybePop(),
           child: Navigator(
             key: _contentNavigator,
-            pages: [MaterialPage<void>(child: section)],
+            observers: [_chartRoutes],
+            pages: [
+              MaterialPage<void>(
+                // Keep the covered section at its normal width so its scroll
+                // extent is stable while a detail page uses the full window.
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(width: sectionWidth, child: section),
+                ),
+              ),
+            ],
             onDidRemovePage: (_) {},
           ),
         );
@@ -349,9 +369,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         return Scaffold(
           body: Row(
             children: [
-              if (!layout.isCompact) ...[
+              if (showSidebar) ...[
                 SizedBox(
-                  width: 200,
+                  width: _sidebarWidth,
                   child: ColoredBox(
                     color: AppTheme.background,
                     child: SafeArea(
@@ -376,8 +396,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   ),
                 ),
                 const VerticalDivider(
-                  width: 1,
-                  thickness: 1,
+                  width: _sidebarDividerWidth,
+                  thickness: _sidebarDividerWidth,
                   color: AppTheme.border,
                 ),
               ],
@@ -442,10 +462,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final asset = await AssetPicker.show(context, repository);
     if (!mounted || asset == null) return;
     await _contentNavigator.currentState!.push(
-      MaterialPageRoute<void>(
-        builder: (context) =>
-            AssetDetailScreen(repository: repository, asset: asset),
-      ),
+      AssetDetailScreen.route(repository: repository, asset: asset),
     );
     if (mounted) setState(() => _marketDataRevision += 1);
   }
@@ -599,6 +616,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       store
           .save(
             DisplayPreferences(
+              expandedAssetChart: history.expandedAssetChart.value,
               indicators: history.indicators.value,
               historyRange: history.range.value,
               showStatusChip: _showStatusChip,
@@ -712,6 +730,44 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (mounted) _scheduleNextAutomaticRefresh();
     }
   }
+}
+
+// Track chart routes underneath the top route so their child pages inherit
+// the full-width presentation.
+class _ChartRouteObserver extends NavigatorObserver {
+  _ChartRouteObserver(this.onChanged);
+
+  final VoidCallback onChanged;
+  final _chartRoutes = <Route<dynamic>>{};
+
+  bool get hasChartRoute => _chartRoutes.isNotEmpty;
+
+  void _update({Route<dynamic>? add, Route<dynamic>? remove}) {
+    final wasOpen = hasChartRoute;
+    _chartRoutes.remove(remove);
+    if (add != null &&
+        (add.settings.name == AssetDetailScreen.routeName ||
+            add.settings.name == IndicatorDetailScreen.routeName)) {
+      _chartRoutes.add(add);
+    }
+    if (wasOpen != hasChartRoute) onChanged();
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _update(add: route);
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _update(remove: route);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _update(remove: route);
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) =>
+      _update(add: newRoute, remove: oldRoute);
 }
 
 class _NavigationHeader extends StatelessWidget {

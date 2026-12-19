@@ -118,7 +118,7 @@ void main() {
   });
 
   testWidgets(
-    'compact chart fills its content width and unheld tap shows details',
+    'compact chart fills its content width and unheld tap opens Asset Detail',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 780));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -129,12 +129,11 @@ void main() {
       expect(size.aspectRatio, closeTo(4 / 5, 1e-9));
       await tester.tap(find.text('AVGO\n-1.77%'));
       await tester.pumpAndSettle();
-      expect(find.text('Broadcom (AVGO)\n\$165.25  -1.77%'), findsOneWidget);
-      expect(find.byType(AssetDetailScreen), findsNothing);
-
-      await tester.tap(find.text('AAPL\n+1.20%'));
-      await tester.pumpAndSettle();
-      expect(find.byType(AssetDetailScreen), findsOneWidget);
+      final asset = tester
+          .widget<AssetDetailScreen>(find.byType(AssetDetailScreen))
+          .asset;
+      expect((asset.ticker, asset.name), ('AVGO', 'Broadcom'));
+      expect((asset.market, asset.currency), ('US', 'USD'));
     },
   );
 
@@ -194,7 +193,62 @@ void main() {
     expect(repository.requests, hasLength(3));
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('an untracked company opens without joining the asset list', (
+    tester,
+  ) async {
+    final repository = _MarketsRepository();
+    final before = repository.allAssets;
+    await _pumpScreen(tester, repository);
+
+    await tester.tap(find.text('AVGO\n-1.77%'));
+    await tester.pumpAndSettle();
+    final asset = _openedAsset(tester);
+    expect((asset.type, asset.sector), (AssetType.stock, 'Technology'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(AssetDetailScreen), findsNothing);
+    expect(repository.allAssets, before);
+  });
+
+  testWidgets('a sold share class opens its existing asset', (tester) async {
+    final repository = _SoldShareClassRepository();
+    await _pumpScreen(tester, repository);
+
+    await tester.tap(find.text('BRK.B\n+1.00%'));
+    await tester.pumpAndSettle();
+    expect(_openedAsset(tester), same(_SoldShareClassRepository.sold));
+  });
+
+  testWidgets('going back keeps the market and scroll position', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 420));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = _MarketsRepository()..korean = _map(isOpen: false);
+    await _pumpScreen(tester, repository);
+    await tester.tap(find.text('KR'));
+    await tester.pumpAndSettle();
+    final initialTop = tester.getTopLeft(find.byType(MarketTreemap));
+    await tester.drag(find.byType(MarketTreemap), const Offset(0, -80));
+    await tester.pumpAndSettle();
+    final top = tester.getTopLeft(find.byType(MarketTreemap));
+    expect(top.dy, lessThan(initialTop.dy));
+    final requests = [...repository.requests];
+
+    await tester.tap(find.text('AAPL\n+1.20%'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AssetDetailScreen), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byType(MarketTreemap)), top);
+    expect(repository.requests.toSet(), requests.toSet());
+    expect(repository.requests.last, 'KR');
+  });
 }
+
+Asset _openedAsset(WidgetTester tester) =>
+    tester.widget<AssetDetailScreen>(find.byType(AssetDetailScreen)).asset;
 
 Future<void> _pumpScreen(
   WidgetTester tester,
@@ -263,3 +317,39 @@ MarketMap _map({required bool isOpen}) => MarketMap(
     ),
   ],
 );
+
+class _SoldShareClassRepository extends _MarketsRepository {
+  static const sold = Asset(
+    ticker: 'BRK-B',
+    name: 'Berkshire Hathaway',
+    type: AssetType.stock,
+    market: 'US',
+    sector: 'Financials',
+  );
+
+  @override
+  List<Asset> get allAssets => [...super.allAssets, sold];
+
+  @override
+  Future<MarketMap?> fetchMarketMap(String market) async => MarketMap(
+    market: 'US',
+    asOf: DateTime.utc(2026, 6, 1, 17, 30),
+    isOpen: false,
+    sectors: const [
+      MarketMapSector(
+        name: 'Financials',
+        marketCap: 100,
+        tiles: [
+          MarketMapTile(
+            ticker: 'BRK.B',
+            name: 'Berkshire Hathaway B',
+            marketCap: 100,
+            price: 500,
+            changePercent: 0.01,
+            currency: 'USD',
+          ),
+        ],
+      ),
+    ],
+  );
+}
