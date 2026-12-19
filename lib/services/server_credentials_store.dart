@@ -14,25 +14,18 @@ abstract interface class ServerCredentialsStore {
 }
 
 class MacOSServerCredentialsStore implements ServerCredentialsStore {
-  MacOSServerCredentialsStore({
-    this._applicationSupport,
-    this._keychain = const SecureServerCredentialsStore(),
-    this._beforeReplace,
-  });
+  MacOSServerCredentialsStore({this._applicationSupport, this._beforeReplace});
 
   static const _fileName = 'server_credentials.json';
   static const _ownerReadWrite = 0x180; // 0600
 
   final Directory? _applicationSupport;
-  final ServerCredentialsStore _keychain;
   final Future<void> Function()? _beforeReplace;
   final _operations = SerialOperationQueue();
-  bool _migrationAttempted = false;
 
   late final Directory _directory =
       _applicationSupport ?? _defaultApplicationSupport();
   late final File _file = File('${_directory.path}/$_fileName');
-  late final File _migrationMarker = File('${_file.path}.keychain-checked');
 
   static Directory _defaultApplicationSupport() {
     final home = Platform.environment['HOME']?.trim();
@@ -49,7 +42,7 @@ class MacOSServerCredentialsStore implements ServerCredentialsStore {
     try {
       switch (await FileSystemEntity.type(_file.path, followLinks: false)) {
         case FileSystemEntityType.notFound:
-          return await _migrate();
+          return null;
         case FileSystemEntityType.file:
           final stat = await _file.stat();
           if ((stat.mode & 0xFFF & ~_ownerReadWrite) != 0) {
@@ -74,32 +67,6 @@ class MacOSServerCredentialsStore implements ServerCredentialsStore {
       return null;
     }
   });
-
-  Future<ServerCredentials?> _migrate() async {
-    if (_migrationAttempted || await _migrationMarker.exists()) return null;
-    _migrationAttempted = true;
-    ServerCredentials? credentials;
-    try {
-      credentials = await _keychain.read();
-    } catch (_) {
-      // Keychain access can be refused after the app is rebuilt.
-    }
-    if (credentials == null ||
-        credentials.url.trim().isEmpty ||
-        credentials.token.trim().isEmpty) {
-      await _markMigrationChecked();
-      return null;
-    }
-
-    await _write(credentials);
-    try {
-      await _markMigrationChecked();
-      await _keychain.clear();
-    } catch (_) {
-      // The file is committed. A cleanup failure must not block startup.
-    }
-    return credentials;
-  }
 
   @override
   Future<void> save(ServerCredentials credentials) =>
@@ -133,15 +100,8 @@ class MacOSServerCredentialsStore implements ServerCredentialsStore {
     }
   }
 
-  Future<void> _markMigrationChecked() async {
-    await _directory.create(recursive: true);
-    await _migrationMarker.create();
-  }
-
   @override
   Future<void> clear() => _operations.run(() async {
-    // Keep a later launch from restoring credentials that were cleared.
-    await _markMigrationChecked();
     if (await _file.exists()) await _file.delete();
   });
 }

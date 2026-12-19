@@ -76,20 +76,17 @@ void main() {
   group('macOS file store', () {
     late Directory directory;
     late File file;
-    late _FakeKeychain keychain;
 
     MacOSServerCredentialsStore open({
       Future<void> Function()? beforeReplace,
     }) => MacOSServerCredentialsStore(
       applicationSupport: directory,
-      keychain: keychain,
       beforeReplace: beforeReplace,
     );
 
     setUp(() async {
       directory = await Directory.systemTemp.createTemp('credentials_test_');
       file = File('${directory.path}/server_credentials.json');
-      keychain = _FakeKeychain();
       addTearDown(() => directory.delete(recursive: true));
     });
 
@@ -107,12 +104,11 @@ void main() {
       await open().clear();
       expect(await file.exists(), isFalse);
       expect(await open().read(), isNull);
-      expect(keychain.reads, 0);
+      expect(await directory.list().isEmpty, isTrue);
     });
 
-    test('missing, invalid, and unreadable credentials return null', () async {
+    test('invalid and unreadable credentials return null', () async {
       final store = open();
-      expect(await store.read(), isNull);
       for (final contents in ['', '{', '[]', '{"url":42,"token":null}']) {
         await file.writeAsString(contents);
         expect(await open().read(), isNull);
@@ -125,7 +121,6 @@ void main() {
         0,
       );
       expect(await open().read(), isNull);
-      expect(keychain.reads, 1);
     });
 
     test('a failed replacement keeps the old pair after reopening', () async {
@@ -146,71 +141,29 @@ void main() {
       expect(await directory.list().length, 1);
     });
 
-    test('commits the migrated pair before clearing Keychain once', () async {
-      keychain.credentials = old;
-      keychain.onClear = () async {
-        expect(await open().read() == old, isTrue);
-        expect((await file.stat()).mode & 0xFFF, 0x180);
-      };
-      expect(await open().read() == old, isTrue);
-      expect(await open().read() == old, isTrue);
-      expect(keychain.reads, 1);
-      expect(keychain.clears, 1);
+    test('missing credentials leave storage untouched across opens', () async {
+      final secureStorageCalls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        secureStorageCalls.add(call.method);
+        return null;
+      });
+      final absentDirectory = Directory(
+        '${directory.path}/Application Support',
+      );
+      final store = MacOSServerCredentialsStore(
+        applicationSupport: absentDirectory,
+      );
 
-      await open().clear();
-      expect(await open().read(), isNull);
-      expect(keychain.reads, 1);
+      expect(await store.read(), isNull);
+      await store.clear();
+      expect(
+        await MacOSServerCredentialsStore(
+          applicationSupport: absentDirectory,
+        ).read(),
+        isNull,
+      );
+      expect(await absentDirectory.exists(), isFalse);
+      expect(secureStorageCalls, isEmpty);
     });
-
-    test('a refused Keychain read returns null and is not repeated', () async {
-      keychain.refuse = true;
-      expect(await open().read(), isNull);
-      expect(await open().read(), isNull);
-      expect(keychain.reads, 1);
-      expect(keychain.clears, 0);
-      expect(await file.exists(), isFalse);
-    });
-
-    test(
-      'a failed migration write leaves Keychain available for retry',
-      () async {
-        keychain.credentials = old;
-        final interrupted = open(
-          beforeReplace: () async =>
-              throw const FileSystemException('Interrupted.'),
-        );
-        expect(await interrupted.read(), isNull);
-        expect(keychain.clears, 0);
-        expect(await file.exists(), isFalse);
-        expect(await open().read() == old, isTrue);
-        expect(keychain.clears, 1);
-      },
-    );
   });
-}
-
-class _FakeKeychain implements ServerCredentialsStore {
-  ServerCredentials? credentials;
-  Future<void> Function()? onClear;
-  bool refuse = false;
-  int reads = 0;
-  int clears = 0;
-
-  @override
-  Future<ServerCredentials?> read() async {
-    reads++;
-    if (refuse) throw PlatformException(code: 'access-denied');
-    return credentials;
-  }
-
-  @override
-  Future<void> clear() async {
-    await onClear?.call();
-    clears++;
-    credentials = null;
-  }
-
-  @override
-  Future<void> save(ServerCredentials credentials) async =>
-      this.credentials = credentials;
 }
