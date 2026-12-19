@@ -532,7 +532,7 @@ void main() {
       tester
           .widget<Text>(find.byKey(const Key('asset-detail-header-name')))
           .data,
-      'Acme Corp',
+      'ACME',
     );
     expect(find.byKey(const Key('asset-transaction-acme-buy')), findsOneWidget);
   });

@@ -95,10 +95,10 @@ void main() {
 
     await launch();
     await open('Apple Inc.');
-    await tester.tap(find.text('YTD'));
+    await tester.tap(find.text('5Y'));
     await tester.pumpAndSettle();
-    expect((await store.load()).historyRange, MarketHistoryRange.ytd);
-    await tester.tap(find.text('Indicators'));
+    expect((await store.load()).historyRange, MarketHistoryRange.fiveYears);
+    await tester.tap(find.byKey(const Key('asset-history-indicators')));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(Switch).first);
     await tester.pumpAndSettle();
@@ -119,12 +119,13 @@ void main() {
     await launch();
     await open('Microsoft Corp.');
     expect(
-      tester
-          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'YTD'))
-          .selected,
-      isTrue,
+      find.descendant(
+        of: find.byKey(const Key('asset-history-range-selected')),
+        matching: find.text('5Y'),
+      ),
+      findsOneWidget,
     );
-    await tester.tap(find.text('Indicators'));
+    await tester.tap(find.byKey(const Key('asset-history-indicators')));
     await tester.pumpAndSettle();
     expect(find.text('RSI 14'), findsOneWidget);
     expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
@@ -137,7 +138,7 @@ void main() {
     await tester.ensureVisible(index);
     await tester.tap(index);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Indicators'));
+    await tester.tap(find.byKey(const Key('asset-history-indicators')));
     await tester.pumpAndSettle();
     expect(find.text('RSI 14'), findsOneWidget);
     expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);

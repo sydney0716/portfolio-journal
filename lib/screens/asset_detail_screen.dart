@@ -362,23 +362,17 @@ class _AssetDetailContentState extends State<_AssetDetailContent> {
                       data.asset,
                       range: range,
                     ),
-                    buildHeader: (history) => Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _AssetHeader(
-                          asset: data.asset,
-                          name: _catalogName(data.asset),
-                          holding: data.position,
-                          candles: history?.candles ?? const [],
-                          onOpenSettings: widget.onOpenSettings,
-                        ),
-                        SizedBox(height: layout.sectionGap),
-                        Text(
-                          'Price history',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: AppTheme.space12),
-                      ],
+                    buildTitle: (history) => _AssetTitle(
+                      asset: data.asset,
+                      name: _catalogName(data.asset),
+                      holding: data.position,
+                      candles: history?.candles ?? const [],
+                    ),
+                    trailing: IconButton(
+                      key: const Key('asset-edit-profile'),
+                      tooltip: 'Asset settings',
+                      onPressed: widget.onOpenSettings,
+                      icon: const Icon(Icons.settings_outlined, size: 20),
                     ),
                   ),
                   SizedBox(height: layout.sectionGap),
@@ -428,20 +422,20 @@ class _AssetDetailContentState extends State<_AssetDetailContent> {
   }
 }
 
-class _AssetHeader extends StatelessWidget {
-  const _AssetHeader({
+/// The toolbar's name, price and day change: the ticker for US assets and
+/// the name for Korean ones, with the other on hover.
+class _AssetTitle extends StatelessWidget {
+  const _AssetTitle({
     required this.asset,
     required this.name,
     required this.holding,
     required this.candles,
-    required this.onOpenSettings,
   });
 
   final Asset asset;
   final String name;
   final Holding? holding;
   final List<AssetPriceCandle> candles;
-  final VoidCallback onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -460,74 +454,59 @@ class _AssetHeader extends StatelessWidget {
         : holding == null
         ? price - previous!
         : price - price / (1 + percent);
-    final titleBlock = Semantics(
+    final korean = asset.market.toUpperCase() == 'KR';
+    final color = change == null ? null : AppTheme.changeColor(change);
+    return Semantics(
       header: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
         children: [
-          Text(
-            name,
-            key: const Key('asset-detail-header-name'),
-            style: textTheme.headlineMedium,
-          ),
-          const SizedBox(height: AppTheme.space4),
-          Text(
-            asset.ticker,
-            style: textTheme.bodyLarge?.copyWith(color: AppTheme.textMuted),
+          Flexible(
+            child: Tooltip(
+              message: korean ? asset.ticker : name,
+              child: Text(
+                korean ? name : asset.ticker,
+                key: const Key('asset-detail-header-name'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
           ),
           if (price != null) ...[
-            const SizedBox(height: AppTheme.space8),
-            Wrap(
-              spacing: AppTheme.space12,
-              runSpacing: AppTheme.space4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  formatCurrency(price, currency: asset.currency),
-                  key: const Key('asset-latest-price'),
-                  style: textTheme.titleLarge,
-                ),
-                if (change != null)
-                  Text(
-                    '${formatSignedCurrency(change, currency: asset.currency)} (${formatSignedPercent(percent!)})',
-                    key: const Key('asset-day-change'),
-                    style: textTheme.bodyMedium?.copyWith(
-                      color: AppTheme.changeColor(change),
-                    ),
+            const SizedBox(width: AppTheme.space12),
+            Flexible(
+              child: Tooltip(
+                message: change == null
+                    ? ''
+                    : formatSignedCurrency(change, currency: asset.currency),
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: formatCurrency(price, currency: asset.currency),
+                        style: textTheme.titleMedium?.copyWith(color: color),
+                      ),
+                      if (change != null)
+                        TextSpan(
+                          text: '  ${formatSignedPercent(percent!)}',
+                          style: textTheme.bodyMedium?.copyWith(color: color),
+                        ),
+                    ],
                   ),
-              ],
+                  key: const Key('asset-latest-price'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ),
           ],
         ],
       ),
-    );
-    final settingsButton = OutlinedButton(
-      key: const Key('asset-edit-profile'),
-      onPressed: onOpenSettings,
-      child: const Text('Asset settings'),
-    );
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth < 560) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              titleBlock,
-              const SizedBox(height: AppTheme.space16),
-              settingsButton,
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: titleBlock),
-            const SizedBox(width: AppTheme.space16),
-            settingsButton,
-          ],
-        );
-      },
     );
   }
 }

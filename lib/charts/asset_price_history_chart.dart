@@ -476,13 +476,15 @@ int _presetStart(List<AssetPriceCandle> candles, MarketHistoryRange range) {
     MarketHistoryRange.oneYear => 12,
     MarketHistoryRange.threeYears => 36,
     MarketHistoryRange.fiveYears => 60,
-    MarketHistoryRange.ytd || MarketHistoryRange.all => 0,
+    MarketHistoryRange.all => 0,
   };
   final month = DateTime.utc(last.year, last.month - months);
   final lastDay = DateTime.utc(month.year, month.month + 1, 0).day;
-  final cutoff = range == MarketHistoryRange.ytd
-      ? DateTime.utc(last.year)
-      : DateTime.utc(month.year, month.month, math.min(last.day, lastDay));
+  final cutoff = DateTime.utc(
+    month.year,
+    month.month,
+    math.min(last.day, lastDay),
+  );
   return _lowerBound(candles, cutoff);
 }
 

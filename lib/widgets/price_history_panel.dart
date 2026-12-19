@@ -14,7 +14,8 @@ class PriceHistoryPanel extends StatefulWidget {
     required this.ticker,
     required this.loadHistory,
     this.buildSummary,
-    this.buildHeader,
+    this.buildTitle,
+    this.trailing,
     this.markers = const [],
     this.onMarkerTap,
     this.session,
@@ -26,7 +27,12 @@ class PriceHistoryPanel extends StatefulWidget {
   final String ticker;
   final Future<AssetPriceHistory> Function(MarketHistoryRange) loadHistory;
   final Widget Function(List<AssetPriceCandle>)? buildSummary;
-  final Widget Function(AssetPriceHistory?)? buildHeader;
+
+  /// Name, price and change at the start of the toolbar.
+  final Widget Function(AssetPriceHistory?)? buildTitle;
+
+  /// Shown at the end of the toolbar, such as a settings button.
+  final Widget? trailing;
   final List<PriceHistoryMarker> markers;
   final ValueChanged<List<PriceHistoryMarker>>? onMarkerTap;
   final PriceHistorySession? session;
@@ -184,13 +190,7 @@ class _PriceHistoryPanelState extends State<PriceHistoryPanel> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      if (widget.buildHeader case final header?) header(_history),
-      _buildHistory(),
-    ],
-  );
+  Widget build(BuildContext context) => _buildHistory();
 
   Widget _buildHistory() {
     return LayoutBuilder(
@@ -199,15 +199,17 @@ class _PriceHistoryPanelState extends State<PriceHistoryPanel> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _HistoryRangeSelector(
+            _ChartToolbar(
+              title: widget.buildTitle?.call(_history),
               range: _range,
               onSelectionChanged: _selectRange,
               onIndicators: () => showDialog<void>(
                 context: context,
                 builder: (_) => ChartIndicatorsDialog(session: _session),
               ),
+              trailing: widget.trailing,
             ),
-            const SizedBox(height: AppTheme.space12),
+            const SizedBox(height: AppTheme.space8),
             Builder(
               builder: (context) {
                 if (_error != null) {
@@ -310,37 +312,123 @@ class _PriceHistoryPanelState extends State<PriceHistoryPanel> {
   }
 }
 
-class _HistoryRangeSelector extends StatelessWidget {
-  const _HistoryRangeSelector({
+/// TradingView-style strip: name, price and change, range presets, then
+/// Indicators. It splits into two lines when one does not fit.
+class _ChartToolbar extends StatelessWidget {
+  const _ChartToolbar({
+    required this.title,
     required this.range,
     required this.onSelectionChanged,
     required this.onIndicators,
+    required this.trailing,
   });
 
+  final Widget? title;
   final MarketHistoryRange range;
   final ValueChanged<MarketHistoryRange> onSelectionChanged;
   final VoidCallback onIndicators;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
-    Text labelFor(MarketHistoryRange value) =>
-        Text(value.buttonLabel, key: Key('asset-history-range-${value.label}'));
-    return Wrap(
-      key: const Key('asset-history-range-selector'),
-      spacing: AppTheme.space8,
-      children: [
-        for (final value in MarketHistoryRange.values)
-          ChoiceChip(
-            label: labelFor(value),
-            selected: value == range,
-            showCheckmark: false,
-            onSelected: (_) => onSelectionChanged(value),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth < 900;
+        final textTheme = Theme.of(context).textTheme;
+        final buttonStyle = TextButton.styleFrom(
+          minimumSize: const Size(36, 32),
+          padding: const EdgeInsets.symmetric(horizontal: AppTheme.space8),
+          foregroundColor: AppTheme.textMuted,
+          textStyle: textTheme.labelLarge,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
           ),
-        OutlinedButton(
-          onPressed: onIndicators,
-          child: const Text('Indicators'),
-        ),
-      ],
+        );
+        final ranges = Row(
+          key: const Key('asset-history-range-selector'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final value in MarketHistoryRange.chartPresets)
+              TextButton(
+                key: value == range
+                    ? const Key('asset-history-range-selected')
+                    : null,
+                onPressed: () => onSelectionChanged(value),
+                style: value == range
+                    ? buttonStyle.copyWith(
+                        foregroundColor: const WidgetStatePropertyAll(
+                          AppTheme.text,
+                        ),
+                        backgroundColor: const WidgetStatePropertyAll(
+                          AppTheme.surfaceHover,
+                        ),
+                      )
+                    : buttonStyle,
+                child: Text(
+                  value.buttonLabel,
+                  key: Key('asset-history-range-${value.label}'),
+                ),
+              ),
+          ],
+        );
+        final indicators = Tooltip(
+          message: narrow ? 'Indicators' : '',
+          child: TextButton(
+            key: const Key('asset-history-indicators'),
+            onPressed: onIndicators,
+            style: buttonStyle,
+            child: Text(narrow ? 'ƒx' : 'ƒx  Indicators'),
+          ),
+        );
+        final divider = Container(
+          width: 1,
+          height: 20,
+          margin: const EdgeInsets.symmetric(horizontal: AppTheme.space8),
+          color: AppTheme.border,
+        );
+        final controls = [
+          ranges,
+          divider,
+          indicators,
+          const Spacer(),
+          ?trailing,
+        ];
+        if (title case final title? when !narrow) {
+          // The name gives way first; the controls keep their size.
+          return Row(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(child: title),
+                    const SizedBox(width: AppTheme.space16),
+                    ranges,
+                    divider,
+                    indicators,
+                  ],
+                ),
+              ),
+              ?trailing,
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (title case final title?) ...[
+              title,
+              const SizedBox(height: AppTheme.space4),
+            ],
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                child: IntrinsicWidth(child: Row(children: controls)),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

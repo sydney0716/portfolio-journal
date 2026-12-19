@@ -224,6 +224,50 @@ void main() {
     },
   );
 
+  testWidgets('the toolbar names Korean assets and shows tickers for others', (
+    tester,
+  ) async {
+    const kodex = Asset(
+      ticker: '069500',
+      name: 'KODEX 200',
+      type: AssetType.etf,
+      market: 'KR',
+      sector: 'ETF',
+      currency: 'KRW',
+    );
+    final repository = _HistoryAssetDetailRepository(
+      holdings: const [
+        Holding(
+          asset: kodex,
+          quantity: 1,
+          averagePrice: 36000,
+          latestPrice: 38450,
+          dayChangePercent: -.0042,
+        ),
+      ],
+      transactions: const [],
+    );
+    await _pumpAssetDetail(tester, repository, asset: kodex);
+    final name = find.byKey(const Key('asset-detail-header-name'));
+    expect(tester.widget<Text>(name).data, 'KODEX 200');
+    expect(
+      find.ancestor(of: name, matching: find.byType(Tooltip)),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<Tooltip>(
+            find.ancestor(of: name, matching: find.byType(Tooltip)),
+          )
+          .message,
+      '069500',
+    );
+    expect(find.text('₩38,450  -0.4%', findRichText: true), findsOneWidget);
+    for (final removed in ['1M', '3M', 'YTD']) {
+      expect(find.text(removed), findsNothing);
+    }
+  });
+
   testWidgets(
     'position weight includes cash in both currencies and ranks holdings',
     (tester) async {
@@ -250,7 +294,7 @@ void main() {
       expect(find.text('20.0%'), findsOneWidget);
       expect(find.text('#2 of 2'), findsOneWidget);
       expect(find.text('₩280,000'), findsOneWidget);
-      expect(find.text(r'+$20.00 (+25.0%)'), findsOneWidget);
+      expect(find.text('+25.0%'), findsOneWidget);
     },
   );
 
@@ -287,7 +331,7 @@ void main() {
       tester
           .widget<Text>(find.byKey(const Key('asset-detail-header-name')))
           .data,
-      'Apple Inc.',
+      'AAPL',
     );
     expect(find.text('No current position'), findsOneWidget);
     expect(
@@ -636,7 +680,7 @@ void main() {
     expect(find.byKey(const Key('asset-history-source')), findsNothing);
     expect(find.byKey(const Key('asset-history-freshness')), findsNothing);
 
-    await tester.tap(find.text('1M'));
+    await tester.tap(find.text('1Y'));
     await tester.pumpAndSettle();
 
     expect(repository.historyRanges, [
@@ -652,7 +696,7 @@ void main() {
       tester
           .widget<Text>(find.byKey(const Key('asset-detail-header-name')))
           .data,
-      'Apple Inc.',
+      'AAPL',
     );
   });
 
@@ -919,12 +963,18 @@ void main() {
     );
     await _pumpAssetDetail(tester, repository);
 
-    for (final key in const [
-      Key('asset-detail-appbar-name'),
-      Key('asset-detail-header-name'),
-    ]) {
-      expect(tester.widget<Text>(find.byKey(key)).data, 'Apple Inc.');
-    }
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('asset-detail-appbar-name')))
+          .data,
+      'Apple Inc.',
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('asset-detail-header-name')))
+          .data,
+      'AAPL',
+    );
 
     final settings = find.byKey(const Key('asset-edit-profile'));
     await tester.ensureVisible(settings);

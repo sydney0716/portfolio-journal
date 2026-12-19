@@ -508,9 +508,6 @@ class ServerMarketDataService extends MarketDataService {
     required MarketHistoryRange range,
     required MarketHistoryInterval interval,
   }) async {
-    if (range == MarketHistoryRange.ytd) {
-      throw ArgumentError.value(range, 'range', 'YTD is a chart zoom preset.');
-    }
     final PortfolioServerMarketHistory response;
     try {
       response = await _api.fetchMarketHistory(

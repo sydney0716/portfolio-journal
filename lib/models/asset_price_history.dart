@@ -5,7 +5,6 @@ enum MarketHistoryRange {
   oneMonth('1M'),
   threeMonths('3M'),
   sixMonths('6M'),
-  ytd('YTD'),
   oneYear('1Y'),
   threeYears('3Y'),
   fiveYears('5Y'),
@@ -16,6 +15,9 @@ enum MarketHistoryRange {
   final String label;
 
   String get buttonLabel => this == all ? 'All' : label;
+
+  /// The zoom presets offered on price charts.
+  static const chartPresets = [sixMonths, oneYear, threeYears, fiveYears, all];
 
   static MarketHistoryRange fromLabel(String label) {
     final normalized = label.toUpperCase();

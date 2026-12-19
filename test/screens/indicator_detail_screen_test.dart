@@ -48,11 +48,9 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('USD/KRW'), findsNWidgets(2));
-      expect(find.text('₩1,388.50'), findsOneWidget);
-      expect(
-        tester.widget<Text>(find.text('-0.23%')).style?.color,
-        AppTheme.negative,
-      );
+      final quote = find.text('₩1,388.50  -0.23%', findRichText: true);
+      expect(quote, findsOneWidget);
+      expect(_firstSpanColor(tester, quote), AppTheme.negative);
       expect(
         find.byKey(const Key('indicator-detail-freshness')),
         findsOneWidget,
@@ -83,11 +81,9 @@ void main() {
     );
 
     expect(repository.ranges, [MarketHistoryRange.oneYear]);
-    expect(find.text('5,500.0'), findsOneWidget);
-    expect(
-      tester.widget<Text>(find.text('+1.9%')).style?.color,
-      AppTheme.positive,
-    );
+    final quote = find.text('5,500.0  +1.9%', findRichText: true);
+    expect(quote, findsOneWidget);
+    expect(_firstSpanColor(tester, quote), AppTheme.positive);
     expect(find.byKey(const Key('indicator-detail-freshness')), findsNothing);
     expect(find.text('Loading price history'), findsOneWidget);
 
@@ -106,7 +102,7 @@ void main() {
       AppTheme.positive,
     );
 
-    await tester.tap(find.text('1M'));
+    await tester.tap(find.text('1Y'));
     await tester.pumpAndSettle();
     expect(repository.ranges, [
       MarketHistoryRange.oneYear,
@@ -203,3 +199,15 @@ AssetPriceHistory _history(
       ),
   ],
 );
+
+Color? _firstSpanColor(WidgetTester tester, Finder finder) {
+  Color? color;
+  tester.widget<RichText>(finder).text.visitChildren((span) {
+    if (span is TextSpan && span.text != null) {
+      color = span.style?.color;
+      return false;
+    }
+    return true;
+  });
+  return color;
+}

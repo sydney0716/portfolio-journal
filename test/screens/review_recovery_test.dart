@@ -207,7 +207,7 @@ void main() {
         ),
       );
       expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
-      await tester.tap(find.text('1M'));
+      await tester.tap(find.text('1Y'));
       await tester.pump();
       expect(
         find.byKey(const Key('asset-price-history-loading')),

@@ -26,7 +26,7 @@ class DisplayPreferences {
           ),
           _ => ChartIndicator.defaults,
         },
-        historyRange: MarketHistoryRange.values.firstWhere(
+        historyRange: MarketHistoryRange.chartPresets.firstWhere(
           (range) => range.label == json['historyRange'],
           orElse: () => MarketHistoryRange.sixMonths,
         ),

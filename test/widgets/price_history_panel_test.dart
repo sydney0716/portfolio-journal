@@ -46,9 +46,9 @@ void main() {
                     currency: 'USD',
                     freshness: const DataFreshness(),
                     candles: [
-                      for (var i = 0; i < 90; i++)
+                      for (var i = 0; i < 400; i++)
                         AssetPriceCandle(
-                          time: DateTime.utc(2025, 11, i + 1),
+                          time: DateTime.utc(2025, 1, i + 1),
                           open: 100,
                           high: 105,
                           low: 95,
@@ -66,31 +66,31 @@ void main() {
 
       await open('AAA');
       expect(
-        _chartLabel('AAA daily candle chart, 90 candles.'),
+        _chartLabel('AAA daily candle chart, 185 candles.'),
         findsOneWidget,
       );
-      await tester.tap(find.text('YTD'));
+      await tester.tap(find.text('1Y'));
       await tester.pumpAndSettle();
       expect(
-        _chartLabel('AAA daily candle chart, 29 candles.'),
+        _chartLabel('AAA daily candle chart, 366 candles.'),
         findsOneWidget,
       );
 
       await open('BBB');
       expect(
-        _chartLabel('BBB daily candle chart, 29 candles.'),
+        _chartLabel('BBB daily candle chart, 366 candles.'),
         findsOneWidget,
       );
       await open('AAA');
       expect(
-        _chartLabel('AAA daily candle chart, 29 candles.'),
+        _chartLabel('AAA daily candle chart, 366 candles.'),
         findsOneWidget,
       );
       await tester.tap(find.text('5Y'));
       await tester.pumpAndSettle();
       await open('BBB');
       expect(
-        _chartLabel('BBB daily candle chart, 90 candles.'),
+        _chartLabel('BBB daily candle chart, 400 candles.'),
         findsOneWidget,
       );
       expect(requests, [
@@ -120,7 +120,7 @@ void main() {
       expect(chart, findsOneWidget);
       expect(calls, [MarketHistoryRange.oneYear, MarketHistoryRange.all]);
       expect(find.text('MA 60  –'), findsOneWidget);
-      await tester.tap(find.text('1M'));
+      await tester.tap(find.text('6M'));
       await tester.pumpAndSettle();
       final before = tester
           .widget<Text>(find.byKey(const Key('viewport-dates')))
@@ -207,7 +207,7 @@ void main() {
       }
 
       await completeLoad(0);
-      await tester.tap(find.text('1M'));
+      await tester.tap(find.text('1Y'));
       await tester.pumpAndSettle();
       session.marketDataRefreshed(
         PortfolioSnapshot(
@@ -238,10 +238,11 @@ void main() {
         ],
       ]);
       expect(
-        tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '1M'))
-            .selected,
-        isTrue,
+        find.descendant(
+          of: find.byKey(const Key('asset-history-range-selected')),
+          matching: find.text('1Y'),
+        ),
+        findsOneWidget,
       );
     },
   );
@@ -282,7 +283,7 @@ void main() {
       final session = PriceHistorySession();
       await _mount(tester, session, (range) async => _history(range));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Indicators'));
+      await tester.tap(find.byKey(const Key('asset-history-indicators')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Settings').first);
       await tester.pumpAndSettle();
@@ -347,7 +348,7 @@ void main() {
       );
     await _mount(tester, session, (range) async => _history(range));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Indicators'));
+    await tester.tap(find.byKey(const Key('asset-history-indicators')));
     await tester.pumpAndSettle();
     final menu = find.byType(PopupMenuButton<ChartIndicatorKind>);
     expect(
@@ -393,8 +394,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(requested, [MarketHistoryRange.oneYear]);
-      for (final label in ['1M', '3M', '6M', 'YTD', '1Y', '3Y', '5Y', 'All']) {
+      for (final label in ['6M', '1Y', '3Y', '5Y', 'All']) {
         expect(find.text(label), findsOneWidget);
+      }
+      for (final label in ['1M', '3M', 'YTD']) {
+        expect(find.text(label), findsNothing);
       }
       for (final label in ['3Y', '5Y', 'All']) {
         await tester.tap(find.text(label));
@@ -402,10 +406,11 @@ void main() {
       }
       expect(requested, [MarketHistoryRange.oneYear]);
       expect(
-        tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All'))
-            .selected,
-        isTrue,
+        find.descendant(
+          of: find.byKey(const Key('asset-history-range-selected')),
+          matching: find.text('All'),
+        ),
+        findsOneWidget,
       );
       expect(tester.takeException(), isNull);
     });

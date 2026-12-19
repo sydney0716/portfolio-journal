@@ -25,13 +25,17 @@ void main() {
       expect(legacy.twoLineCompactHoldings, isFalse);
       await store.save(
         const DisplayPreferences(
-          historyRange: MarketHistoryRange.ytd,
+          historyRange: MarketHistoryRange.fiveYears,
           showStatusChip: false,
           twoLineCompactHoldings: false,
         ),
       );
       final restored = await JsonDisplayPreferencesStore(file).load();
-      expect(restored.historyRange, MarketHistoryRange.ytd);
+      expect(restored.historyRange, MarketHistoryRange.fiveYears);
+      for (final removed in ['1M', '3M', 'YTD']) {
+        await file.writeAsString('{"historyRange":"$removed"}');
+        expect((await store.load()).historyRange, MarketHistoryRange.sixMonths);
+      }
       expect(restored.showStatusChip, isFalse);
       expect(restored.twoLineCompactHoldings, isFalse);
       expect(await file.readAsString(), isNot(contains('"navigationMode"')));
