@@ -18,7 +18,7 @@ Future<bool?> showNoteEditor(
   Note? note,
 }) {
   if (AdaptiveLayout.of(context).isCompact) {
-    return Navigator.of(context).push<bool>(
+    return Navigator.of(context, rootNavigator: true).push<bool>(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (context) =>

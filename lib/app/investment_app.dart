@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/display_preferences.dart';
@@ -30,7 +31,7 @@ class InvestmentApp extends StatefulWidget {
     this.configuration,
     this.repositoryLoader,
     this.environment,
-    this.credentialsStore = const SecureServerCredentialsStore(),
+    this.credentialsStore,
     this.serverRepositoryLoader = InvestmentRepositoryFactory.open,
     this.refreshPreferencesStore,
     this.displayPreferencesStore,
@@ -40,7 +41,7 @@ class InvestmentApp extends StatefulWidget {
   final AppConfiguration? configuration;
   final InvestmentRepositoryLoader? repositoryLoader;
   final Map<String, String>? environment;
-  final ServerCredentialsStore credentialsStore;
+  final ServerCredentialsStore? credentialsStore;
   final ServerRepositoryLoader serverRepositoryLoader;
   final MarketRefreshPreferencesStore? refreshPreferencesStore;
   final DisplayPreferencesStore? displayPreferencesStore;
@@ -53,6 +54,11 @@ class _InvestmentAppState extends State<InvestmentApp> {
   Future<_AppDependencies?>? _dependenciesFuture;
   AppConfiguration? _serverConfiguration;
   String _initialUrl = '';
+  late final ServerCredentialsStore _credentialsStore =
+      widget.credentialsStore ??
+      (defaultTargetPlatform == TargetPlatform.macOS
+          ? MacOSServerCredentialsStore()
+          : const SecureServerCredentialsStore());
 
   bool get _usesInjectedRepository =>
       widget.repository != null || widget.repositoryLoader != null;
@@ -76,7 +82,7 @@ class _InvestmentAppState extends State<InvestmentApp> {
         widget.configuration ??
         AppConfiguration.fromEnvironment(environment: widget.environment);
     if (configuration == null) {
-      final credentials = await widget.credentialsStore.read();
+      final credentials = await _credentialsStore.read();
       if (credentials == null) return null;
       _initialUrl = credentials.url;
       configuration = AppConfiguration.fromValues(
@@ -144,7 +150,7 @@ class _InvestmentAppState extends State<InvestmentApp> {
         await widget.serverRepositoryLoader(configuration, allowOffline: false),
       );
       if (mounted) {
-        await widget.credentialsStore.save((
+        await _credentialsStore.save((
           url: configuration.serverUrl.toString(),
           token: configuration.serverToken,
         ));

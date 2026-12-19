@@ -47,7 +47,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('USD/KRW'), findsNWidgets(2));
+      expect(find.text('USD/KRW'), findsOneWidget);
       final quote = find.text('₩1,388.50  -0.23%', findRichText: true);
       expect(quote, findsOneWidget);
       expect(_firstSpanColor(tester, quote), AppTheme.negative);
@@ -82,15 +82,17 @@ void main() {
 
     expect(repository.ranges, [MarketHistoryRange.oneYear]);
     final quote = find.text('5,500.0  +1.9%', findRichText: true);
-    expect(quote, findsOneWidget);
-    expect(_firstSpanColor(tester, quote), AppTheme.positive);
-    expect(find.byKey(const Key('indicator-detail-freshness')), findsNothing);
+    expect(quote, findsNothing);
+    expect(find.byKey(const Key('asset-history-indicators')), findsNothing);
     expect(find.text('Loading price history'), findsOneWidget);
 
     repository.pending.single.complete(
       _history(indicator, MarketHistoryRange.oneYear, first: 100, last: 125),
     );
     await tester.pumpAndSettle();
+    expect(quote, findsOneWidget);
+    expect(_firstSpanColor(tester, quote), AppTheme.positive);
+    expect(find.byKey(const Key('indicator-detail-freshness')), findsNothing);
     expect(find.byKey(const Key('asset-candle-chart')), findsOneWidget);
     expect(find.text('High'), findsOneWidget);
     expect(find.text('135.0'), findsOneWidget);

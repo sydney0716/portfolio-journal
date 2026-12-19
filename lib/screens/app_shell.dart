@@ -68,6 +68,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   String? _brokerSyncIssue;
   Future<bool>? _reconnection;
   var _marketDataRevision = 0;
+  final _contentNavigator = GlobalKey<NavigatorState>();
+  final _sectionScaffold = GlobalKey<ScaffoldState>();
   final _dashboardKey = GlobalKey<DashboardScreenState>();
   final _transactionsKey = GlobalKey<TransactionsScreenState>();
   final _settingsKey = GlobalKey<SettingsScreenState>();
@@ -295,12 +297,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               label: destination.label,
               selected: index == _selectedIndex,
               onPressed: () {
-                if (layout.isCompact) Navigator.of(context).maybePop();
+                if (layout.isCompact) {
+                  _sectionScaffold.currentState?.closeDrawer();
+                }
                 _selectDestination(index);
               },
             ),
         ];
-        final content = Scaffold(
+        final section = Scaffold(
+          key: _sectionScaffold,
           appBar: AppBar(
             toolbarHeight: layout.appBarHeight,
             titleSpacing: layout.isCompact ? null : layout.screenPadding.left,
@@ -332,44 +337,51 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ),
         );
 
-        if (layout.isCompact) {
-          return content;
-        }
+        final content = NavigatorPopHandler<void>(
+          onPopWithResult: (_) => _contentNavigator.currentState?.maybePop(),
+          child: Navigator(
+            key: _contentNavigator,
+            pages: [MaterialPage<void>(child: section)],
+            onDidRemovePage: (_) {},
+          ),
+        );
 
         return Scaffold(
           body: Row(
             children: [
-              SizedBox(
-                width: 200,
-                child: ColoredBox(
-                  color: AppTheme.background,
-                  child: SafeArea(
-                    right: false,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: ListView(
-                            padding: const EdgeInsets.all(AppTheme.space8),
-                            children: navigation,
+              if (!layout.isCompact) ...[
+                SizedBox(
+                  width: 200,
+                  child: ColoredBox(
+                    color: AppTheme.background,
+                    child: SafeArea(
+                      right: false,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: ListView(
+                              padding: const EdgeInsets.all(AppTheme.space8),
+                              children: navigation,
+                            ),
                           ),
-                        ),
-                        if (_showStatusChip && _isOffline)
-                          Padding(
-                            padding: const EdgeInsets.all(AppTheme.space8),
-                            child: _ModeChip(onPressed: _retryConnection),
-                          ),
-                      ],
+                          if (_showStatusChip && _isOffline)
+                            Padding(
+                              padding: const EdgeInsets.all(AppTheme.space8),
+                              child: _ModeChip(onPressed: _retryConnection),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const VerticalDivider(
-                width: 1,
-                thickness: 1,
-                color: AppTheme.border,
-              ),
-              Expanded(child: content),
+                const VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  color: AppTheme.border,
+                ),
+              ],
+              Expanded(key: const ValueKey('shell-content'), child: content),
             ],
           ),
         );
@@ -380,6 +392,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _selectDestination(int index) {
+    _contentNavigator.currentState?.popUntil((route) => route.isFirst);
     setState(() => _selectedIndex = index);
   }
 
@@ -428,7 +441,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final repository = widget.repository;
     final asset = await AssetPicker.show(context, repository);
     if (!mounted || asset == null) return;
-    await Navigator.of(context).push(
+    await _contentNavigator.currentState!.push(
       MaterialPageRoute<void>(
         builder: (context) =>
             AssetDetailScreen(repository: repository, asset: asset),

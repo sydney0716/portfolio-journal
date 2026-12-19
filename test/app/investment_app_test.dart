@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/app/app_configuration.dart';
 import 'package:portfolio_journal/app/investment_app.dart';
@@ -48,6 +49,29 @@ void main() {
     expect(tester.widget<TextField>(_token).obscureText, isTrue);
     expect(client.fetches, 0);
   });
+
+  testWidgets(
+    'Android defaults to secure storage',
+    (tester) async {
+      const channel = MethodChannel(
+        'plugins.it_nomads.com/flutter_secure_storage',
+      );
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final keys = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'read');
+        keys.add(call.arguments['key'] as String);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      await tester.pumpWidget(const InvestmentApp(environment: {}));
+      await tester.pumpAndSettle();
+      expect(keys, ['server_url', 'server_token']);
+      expect(find.byType(ConnectScreen), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
 
   testWidgets('validates the URL before contacting the server', (tester) async {
     final harness = _Harness(tester, directory, client);

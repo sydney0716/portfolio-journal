@@ -11,6 +11,7 @@ import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
 import '../utils/transaction_pnl.dart';
+import '../widgets/chart_detail_app_bar.dart';
 import '../widgets/data_state_views.dart';
 import '../widgets/freshness_status.dart';
 import '../widgets/price_history_panel.dart';
@@ -39,12 +40,10 @@ class AssetDetailScreen extends StatefulWidget {
 
 class _AssetDetailScreenState extends State<AssetDetailScreen> {
   late Future<_AssetDetailData> _future;
-  late String _assetName;
 
   @override
   void initState() {
     super.initState();
-    _assetName = _catalogName(widget.asset);
     _future = _load();
   }
 
@@ -53,7 +52,6 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.repository != widget.repository ||
         oldWidget.asset.ticker != widget.asset.ticker) {
-      _assetName = _catalogName(widget.asset);
       _future = _load();
     }
   }
@@ -129,7 +127,7 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
         .where((event) => event.asset.ticker.toUpperCase() == ticker)
         .fold<double>(0, (sum, event) => sum + event.amount);
 
-    final data = _AssetDetailData(
+    return _AssetDetailData(
       asset: asset,
       snapshot: snapshot,
       position: position,
@@ -137,14 +135,6 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
       profile: profile,
       realized: realized,
     );
-    final name = _catalogName(asset);
-    if (mounted &&
-        repository == widget.repository &&
-        requestedAsset.ticker == widget.asset.ticker &&
-        _assetName != name) {
-      setState(() => _assetName = name);
-    }
-    return data;
   }
 
   void _retry() {
@@ -194,41 +184,38 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          _assetName,
-          key: const Key('asset-detail-appbar-name'),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-      body: FutureBuilder<_AssetDetailData>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.hasError && !snapshot.hasData) {
-            return DataLoadErrorView(
-              title: 'Asset details could not be loaded',
-              error: snapshot.error,
-              onRetry: _retry,
-            );
-          }
-          if (!snapshot.hasData) {
-            return const Center(
-              child: CircularProgressIndicator(
-                key: Key('asset-detail-loading'),
-              ),
-            );
-          }
+    return FutureBuilder<_AssetDetailData>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.data case final data?) {
           return _AssetDetailContent(
-            key: ValueKey((widget.repository, snapshot.data!.asset.ticker)),
+            key: ValueKey((widget.repository, data.asset.ticker)),
             repository: widget.repository,
-            data: snapshot.data!,
-            onOpenSettings: () => _openAssetSettings(snapshot.data!),
+            data: data,
+            onOpenSettings: () => _openAssetSettings(data),
             onJournalSaved: _retry,
           );
-        },
-      ),
+        }
+
+        return Scaffold(
+          appBar: ChartDetailAppBar(
+            context: context,
+            title: _AssetTitle(asset: widget.asset),
+            session: PriceHistorySession.of(widget.repository),
+          ),
+          body: snapshot.hasError
+              ? DataLoadErrorView(
+                  title: 'Asset details could not be loaded',
+                  error: snapshot.error,
+                  onRetry: _retry,
+                )
+              : const Center(
+                  child: CircularProgressIndicator(
+                    key: Key('asset-detail-loading'),
+                  ),
+                ),
+        );
+      },
     );
   }
 }
@@ -340,84 +327,95 @@ class _AssetDetailContentState extends State<_AssetDetailContent> {
     final firstHighlighted = data.timeline
         .where((item) => _highlighted.contains(item.marker))
         .firstOrNull;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final layout = AdaptiveLayout.of(context, width: constraints.maxWidth);
-        return SingleChildScrollView(
-          padding: layout.screenPadding,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Column(
-                key: const Key('asset-detail-top-row'),
+    final session = PriceHistorySession.of(repository);
+    return PriceHistoryPanel(
+      ticker: data.asset.ticker,
+      session: session,
+      markers: markers,
+      onMarkerTap: _showMarkerRows,
+      loadHistory: (range) =>
+          repository.fetchAssetPriceHistory(data.asset, range: range),
+      builder: (chart, history, range, onRangeChanged) => Scaffold(
+        appBar: ChartDetailAppBar(
+          context: context,
+          title: _AssetTitle(
+            asset: data.asset,
+            holding: onRangeChanged == null ? null : data.position,
+            candles: onRangeChanged == null ? const [] : history!.candles,
+          ),
+          session: session,
+          range: range,
+          onRangeChanged: onRangeChanged,
+          trailing: onRangeChanged == null
+              ? null
+              : IconButton(
+                  key: const Key('asset-edit-profile'),
+                  tooltip: 'Asset settings',
+                  onPressed: widget.onOpenSettings,
+                  icon: const Icon(Icons.settings_outlined, size: 20),
+                ),
+        ),
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final layout = AdaptiveLayout.of(
+              context,
+              width: constraints.maxWidth,
+            );
+            return SingleChildScrollView(
+              padding: layout.screenPadding.copyWith(top: 0),
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  PriceHistoryPanel(
-                    key: ValueKey((repository, data.asset.ticker)),
-                    ticker: data.asset.ticker,
-                    session: PriceHistorySession.of(repository),
-                    markers: markers,
-                    onMarkerTap: _showMarkerRows,
-                    loadHistory: (range) => repository.fetchAssetPriceHistory(
-                      data.asset,
-                      range: range,
-                    ),
-                    buildTitle: (history) => _AssetTitle(
-                      asset: data.asset,
-                      name: _catalogName(data.asset),
-                      holding: data.position,
-                      candles: history?.candles ?? const [],
-                    ),
-                    trailing: IconButton(
-                      key: const Key('asset-edit-profile'),
-                      tooltip: 'Asset settings',
-                      onPressed: widget.onOpenSettings,
-                      icon: const Icon(Icons.settings_outlined, size: 20),
-                    ),
+                  KeyedSubtree(
+                    key: const Key('asset-detail-top-row'),
+                    child: chart,
                   ),
                   SizedBox(height: layout.sectionGap),
                   SectionPanel(
                     title: 'Current position',
                     child: _PositionSummary(data: data),
                   ),
-                ],
-              ),
-              SizedBox(height: layout.sectionGap),
-              SectionPanel(
-                title: 'Journal',
-                actions: [
-                  TextButton(
-                    key: const Key('asset-view-all-transactions'),
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (context) => Scaffold(
-                          appBar: AppBar(
-                            title: Text('${data.asset.ticker} transactions'),
-                          ),
-                          body: TransactionsScreen(
-                            repository: repository,
-                            initialTicker: data.asset.ticker,
+                  SizedBox(height: layout.sectionGap),
+                  SectionPanel(
+                    title: 'Journal',
+                    actions: [
+                      TextButton(
+                        key: const Key('asset-view-all-transactions'),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (context) => Scaffold(
+                              appBar: AppBar(
+                                title: Text(
+                                  '${data.asset.ticker} transactions',
+                                ),
+                              ),
+                              body: TransactionsScreen(
+                                repository: repository,
+                                initialTicker: data.asset.ticker,
+                              ),
+                            ),
                           ),
                         ),
+                        child: const Text('View all transactions'),
                       ),
+                    ],
+                    child: _AssetJournalTimeline(
+                      items: data.timeline,
+                      filter: _filter,
+                      onFilterChanged: (filter) =>
+                          setState(() => _filter = filter),
+                      highlighted: _highlighted,
+                      firstHighlighted: firstHighlighted,
+                      markerAnchor: _markerAnchor,
+                      onOpen: _openJournalItem,
                     ),
-                    child: const Text('View all transactions'),
                   ),
                 ],
-                child: _AssetJournalTimeline(
-                  items: data.timeline,
-                  filter: _filter,
-                  onFilterChanged: (filter) => setState(() => _filter = filter),
-                  highlighted: _highlighted,
-                  firstHighlighted: firstHighlighted,
-                  markerAnchor: _markerAnchor,
-                  onOpen: _openJournalItem,
-                ),
               ),
-            ],
-          ),
-        );
-      },
+            );
+          },
+        ),
+      ),
     );
   }
 }
@@ -427,13 +425,11 @@ class _AssetDetailContentState extends State<_AssetDetailContent> {
 class _AssetTitle extends StatelessWidget {
   const _AssetTitle({
     required this.asset,
-    required this.name,
-    required this.holding,
-    required this.candles,
+    this.holding,
+    this.candles = const [],
   });
 
   final Asset asset;
-  final String name;
   final Holding? holding;
   final List<AssetPriceCandle> candles;
 
@@ -454,6 +450,7 @@ class _AssetTitle extends StatelessWidget {
         : holding == null
         ? price - previous!
         : price - price / (1 + percent);
+    final name = _catalogName(asset);
     final korean = asset.market.toUpperCase() == 'KR';
     final color = change == null ? null : AppTheme.changeColor(change);
     return Semantics(
@@ -471,15 +468,14 @@ class _AssetTitle extends StatelessWidget {
                 key: const Key('asset-detail-header-name'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+                style: textTheme.titleMedium,
               ),
             ),
           ),
           if (price != null) ...[
             const SizedBox(width: AppTheme.space12),
             Flexible(
+              flex: 2,
               child: Tooltip(
                 message: change == null
                     ? ''

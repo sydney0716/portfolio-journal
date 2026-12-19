@@ -8,6 +8,7 @@ import '../services/price_history_session.dart';
 import '../theme/app_theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/formatters.dart';
+import '../widgets/chart_detail_app_bar.dart';
 import '../widgets/freshness_status.dart';
 import '../widgets/price_history_panel.dart';
 
@@ -23,50 +24,49 @@ class IndicatorDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          indicator.label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+    final session = PriceHistorySession.of(repository);
+    return PriceHistoryPanel(
+      key: ValueKey((repository, indicator.id)),
+      ticker: indicator.id,
+      session: session,
+      isIndicator: true,
+      formatPrice: (value) => formatMarketIndicatorValue(indicator, value),
+      loadHistory: (range) =>
+          repository.fetchIndicatorHistory(indicator, range: range),
+      buildSummary: (candles) =>
+          _RangeSummary(indicator: indicator, candles: candles),
+      showStatusDetails: false,
+      builder: (chart, _, range, onRangeChanged) => Scaffold(
+        appBar: ChartDetailAppBar(
+          context: context,
+          title: onRangeChanged == null
+              ? Text(
+                  indicator.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                )
+              : _IndicatorTitle(indicator: indicator),
+          session: session,
+          range: range,
+          onRangeChanged: onRangeChanged,
         ),
-      ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final layout = AdaptiveLayout.of(
-            context,
-            width: constraints.maxWidth,
-          );
-          return SingleChildScrollView(
-            padding: layout.screenPadding,
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1120),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    PriceHistoryPanel(
-                      key: ValueKey((repository, indicator.id)),
-                      ticker: indicator.id,
-                      session: PriceHistorySession.of(repository),
-                      isIndicator: true,
-                      formatPrice: (value) =>
-                          formatMarketIndicatorValue(indicator, value),
-                      loadHistory: (range) => repository.fetchIndicatorHistory(
-                        indicator,
-                        range: range,
-                      ),
-                      buildTitle: (_) => _IndicatorTitle(indicator: indicator),
-                      buildSummary: (candles) =>
-                          _RangeSummary(indicator: indicator, candles: candles),
-                      showStatusDetails: false,
-                    ),
-                  ],
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final layout = AdaptiveLayout.of(
+              context,
+              width: constraints.maxWidth,
+            );
+            return SingleChildScrollView(
+              padding: layout.screenPadding.copyWith(top: 0),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1120),
+                  child: chart,
                 ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -81,7 +81,11 @@ class _IndicatorTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final color = AppTheme.changeColor(indicator.dayChangePercent);
+    final percent = indicator.dayChangePercent;
+    final color = AppTheme.changeColor(percent);
+    final change = percent <= -1
+        ? null
+        : indicator.value - indicator.value / (1 + percent);
     return Semantics(
       header: true,
       child: Row(
@@ -94,31 +98,36 @@ class _IndicatorTitle extends StatelessWidget {
               indicator.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+              style: textTheme.titleMedium,
             ),
           ),
           const SizedBox(width: AppTheme.space12),
           Flexible(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: formatMarketIndicatorValue(
-                      indicator,
-                      indicator.value,
+            flex: 2,
+            child: Tooltip(
+              message: change == null
+                  ? ''
+                  : '${change > 0 ? '+' : ''}${formatMarketIndicatorValue(indicator, change)}',
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: formatMarketIndicatorValue(
+                        indicator,
+                        indicator.value,
+                      ),
+                      style: textTheme.titleMedium?.copyWith(color: color),
                     ),
-                    style: textTheme.titleMedium?.copyWith(color: color),
-                  ),
-                  TextSpan(
-                    text: '  ${formatMarketIndicatorPercentChange(indicator)}',
-                    style: textTheme.bodyMedium?.copyWith(color: color),
-                  ),
-                ],
+                    TextSpan(
+                      text:
+                          '  ${formatMarketIndicatorPercentChange(indicator)}',
+                      style: textTheme.bodyMedium?.copyWith(color: color),
+                    ),
+                  ],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
             ),
           ),
           if (!indicator.isFreshAt(DateTime.now())) ...[

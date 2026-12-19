@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,4 +72,145 @@ void main() {
     );
     expect(await store.read(), old);
   });
+
+  group('macOS file store', () {
+    late Directory directory;
+    late File file;
+    late _FakeKeychain keychain;
+
+    MacOSServerCredentialsStore open({
+      Future<void> Function()? beforeReplace,
+    }) => MacOSServerCredentialsStore(
+      applicationSupport: directory,
+      keychain: keychain,
+      beforeReplace: beforeReplace,
+    );
+
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('credentials_test_');
+      file = File('${directory.path}/server_credentials.json');
+      keychain = _FakeKeychain();
+      addTearDown(() => directory.delete(recursive: true));
+    });
+
+    test('saves an owner-only pair, fixes widened mode, and clears', () async {
+      await open().save(old);
+      expect((await file.stat()).mode & 0xFFF, 0x180);
+      expect(await open().read() == old, isTrue);
+      expect(
+        (await Process.run('/bin/chmod', ['0644', file.path])).exitCode,
+        0,
+      );
+      expect(await open().read() == old, isTrue);
+      expect((await file.stat()).mode & 0xFFF, 0x180);
+
+      await open().clear();
+      expect(await file.exists(), isFalse);
+      expect(await open().read(), isNull);
+      expect(keychain.reads, 0);
+    });
+
+    test('missing, invalid, and unreadable credentials return null', () async {
+      final store = open();
+      expect(await store.read(), isNull);
+      for (final contents in ['', '{', '[]', '{"url":42,"token":null}']) {
+        await file.writeAsString(contents);
+        expect(await open().read(), isNull);
+      }
+      await file.writeAsBytes([0xFF]);
+      expect(await open().read(), isNull);
+      await store.save(old);
+      expect(
+        (await Process.run('/bin/chmod', ['0000', file.path])).exitCode,
+        0,
+      );
+      expect(await open().read(), isNull);
+      expect(keychain.reads, 1);
+    });
+
+    test('a failed replacement keeps the old pair after reopening', () async {
+      await open().save(old);
+      final interrupted = open(
+        beforeReplace: () async {
+          final staging = await directory
+              .list()
+              .where((entry) => entry is Directory)
+              .single;
+          final staged = File('${staging.path}/server_credentials.json');
+          expect((await staged.stat()).mode & 0xFFF, 0x180);
+          throw StateError('Interrupted before rename.');
+        },
+      );
+      await expectLater(interrupted.save(replacement), throwsStateError);
+      expect(await open().read() == old, isTrue);
+      expect(await directory.list().length, 1);
+    });
+
+    test('commits the migrated pair before clearing Keychain once', () async {
+      keychain.credentials = old;
+      keychain.onClear = () async {
+        expect(await open().read() == old, isTrue);
+        expect((await file.stat()).mode & 0xFFF, 0x180);
+      };
+      expect(await open().read() == old, isTrue);
+      expect(await open().read() == old, isTrue);
+      expect(keychain.reads, 1);
+      expect(keychain.clears, 1);
+
+      await open().clear();
+      expect(await open().read(), isNull);
+      expect(keychain.reads, 1);
+    });
+
+    test('a refused Keychain read returns null and is not repeated', () async {
+      keychain.refuse = true;
+      expect(await open().read(), isNull);
+      expect(await open().read(), isNull);
+      expect(keychain.reads, 1);
+      expect(keychain.clears, 0);
+      expect(await file.exists(), isFalse);
+    });
+
+    test(
+      'a failed migration write leaves Keychain available for retry',
+      () async {
+        keychain.credentials = old;
+        final interrupted = open(
+          beforeReplace: () async =>
+              throw const FileSystemException('Interrupted.'),
+        );
+        expect(await interrupted.read(), isNull);
+        expect(keychain.clears, 0);
+        expect(await file.exists(), isFalse);
+        expect(await open().read() == old, isTrue);
+        expect(keychain.clears, 1);
+      },
+    );
+  });
+}
+
+class _FakeKeychain implements ServerCredentialsStore {
+  ServerCredentials? credentials;
+  Future<void> Function()? onClear;
+  bool refuse = false;
+  int reads = 0;
+  int clears = 0;
+
+  @override
+  Future<ServerCredentials?> read() async {
+    reads++;
+    if (refuse) throw PlatformException(code: 'access-denied');
+    return credentials;
+  }
+
+  @override
+  Future<void> clear() async {
+    await onClear?.call();
+    clears++;
+    credentials = null;
+  }
+
+  @override
+  Future<void> save(ServerCredentials credentials) async =>
+      this.credentials = credentials;
 }

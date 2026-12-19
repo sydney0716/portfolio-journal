@@ -114,7 +114,7 @@ void main() {
       tester
           .widget<Text>(find.byKey(const Key('asset-detail-header-name')))
           .data,
-      'Apple Inc.',
+      'AAPL',
     );
     expect(find.text('Current position'), findsOneWidget);
 
@@ -200,9 +200,9 @@ void main() {
       tester
           .widget<Text>(find.byKey(const Key('asset-detail-header-name')))
           .data,
-      'Apple Inc.',
+      'AAPL',
     );
-    expect(find.text('Recent transactions'), findsOneWidget);
+    expect(find.text('View all transactions'), findsOneWidget);
   });
 
   testWidgets(

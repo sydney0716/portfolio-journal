@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/models/chart_indicator.dart';
 import 'package:portfolio_journal/services/price_history_session.dart';
+import 'package:portfolio_journal/widgets/chart_detail_app_bar.dart';
 import 'package:portfolio_journal/widgets/price_history_panel.dart';
 
 void main() {
@@ -32,32 +33,31 @@ void main() {
         );
         await tester.pumpWidget(
           MaterialApp(
-            home: Scaffold(
-              body: PriceHistoryPanel(
-                key: ValueKey(ticker),
-                ticker: ticker,
-                session: session,
-                loadHistory: (range) async {
-                  requests.add((ticker, range));
-                  return AssetPriceHistory(
-                    asset: asset,
-                    range: range,
-                    interval: MarketHistoryInterval.oneDay,
-                    currency: 'USD',
-                    freshness: const DataFreshness(),
-                    candles: [
-                      for (var i = 0; i < 400; i++)
-                        AssetPriceCandle(
-                          time: DateTime.utc(2025, 1, i + 1),
-                          open: 100,
-                          high: 105,
-                          low: 95,
-                          close: 100,
-                        ),
-                    ],
-                  );
-                },
-              ),
+            home: PriceHistoryPanel(
+              builder: _historyPage(session),
+              key: ValueKey(ticker),
+              ticker: ticker,
+              session: session,
+              loadHistory: (range) async {
+                requests.add((ticker, range));
+                return AssetPriceHistory(
+                  asset: asset,
+                  range: range,
+                  interval: MarketHistoryInterval.oneDay,
+                  currency: 'USD',
+                  freshness: const DataFreshness(),
+                  candles: [
+                    for (var i = 0; i < 400; i++)
+                      AssetPriceCandle(
+                        time: DateTime.utc(2025, 1, i + 1),
+                        open: 100,
+                        high: 105,
+                        low: 95,
+                        close: 100,
+                      ),
+                  ],
+                );
+              },
             ),
           ),
         );
@@ -375,19 +375,17 @@ void main() {
         currency: 'USD',
       );
       final requested = <MarketHistoryRange>[];
+      final session = PriceHistorySession();
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(
-            body: PriceHistoryPanel(
-              ticker: asset.ticker,
-              loadHistory: (range) async {
-                requested.add(range);
-                return AssetPriceHistory.unavailable(
-                  asset: asset,
-                  range: range,
-                );
-              },
-            ),
+          home: PriceHistoryPanel(
+            builder: _historyPage(session),
+            ticker: asset.ticker,
+            session: session,
+            loadHistory: (range) async {
+              requested.add(range);
+              return AssetPriceHistory.unavailable(asset: asset, range: range);
+            },
           ),
         ),
       );
@@ -416,6 +414,26 @@ void main() {
     });
   }
 }
+
+Widget Function(
+  Widget,
+  AssetPriceHistory?,
+  MarketHistoryRange,
+  ValueChanged<MarketHistoryRange>?,
+)
+_historyPage(PriceHistorySession session) =>
+    (chart, _, range, select) => Builder(
+      builder: (context) => Scaffold(
+        appBar: ChartDetailAppBar(
+          context: context,
+          title: const Text('History'),
+          session: session,
+          range: range,
+          onRangeChanged: select,
+        ),
+        body: SingleChildScrollView(child: chart),
+      ),
+    );
 
 Finder _chartLabel(String label) => find.byWidgetPredicate(
   (widget) => widget is Semantics && widget.properties.label == label,
@@ -455,15 +473,14 @@ Future<void> _mount(
   Future<AssetPriceHistory> Function(MarketHistoryRange) load,
 ) => tester.pumpWidget(
   MaterialApp(
-    home: Scaffold(
-      body: PriceHistoryPanel(
-        ticker: _asset.ticker,
-        session: session,
-        loadHistory: load,
-        buildSummary: (candles) => Text(
-          '${candles.first.time} – ${candles.last.time}',
-          key: const Key('viewport-dates'),
-        ),
+    home: PriceHistoryPanel(
+      builder: _historyPage(session),
+      ticker: _asset.ticker,
+      session: session,
+      loadHistory: load,
+      buildSummary: (candles) => Text(
+        '${candles.first.time} – ${candles.last.time}',
+        key: const Key('viewport-dates'),
       ),
     ),
   ),

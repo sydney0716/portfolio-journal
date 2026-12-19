@@ -159,9 +159,9 @@ void main() {
       expect(find.text('Asset details'), findsNothing);
       expect(
         tester
-            .widget<Text>(find.byKey(const Key('asset-detail-appbar-name')))
+            .widget<Text>(find.byKey(const Key('asset-detail-header-name')))
             .data,
-        'Apple Inc.',
+        'AAPL',
       );
       expect(find.byKey(const Key('asset-detail-top-row')), findsOneWidget);
       expect(
@@ -963,12 +963,6 @@ void main() {
     );
     await _pumpAssetDetail(tester, repository);
 
-    expect(
-      tester
-          .widget<Text>(find.byKey(const Key('asset-detail-appbar-name')))
-          .data,
-      'Apple Inc.',
-    );
     expect(
       tester
           .widget<Text>(find.byKey(const Key('asset-detail-header-name')))

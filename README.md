@@ -69,10 +69,12 @@ flutter run -d <device-id>
 ## Connect the app
 
 Portfolio Journal always uses a personal server. On first launch, enter its
-URL and API token on the Connect screen. The app stores them in the platform's
-secure storage after connecting. Transactions, journal entries, asset
-information, and opening cash balances are saved in the server's PostgreSQL
-database. If the server is unavailable, an existing cache opens read-only.
+URL and API token on the Connect screen. After connecting, macOS saves them
+in `~/Library/Application Support/com.portfoliojournal.app/server_credentials.json`,
+a plain JSON file with owner-only permissions (0600). Android uses secure
+storage. Transactions, journal entries, asset information, and opening cash
+balances are saved in the server's PostgreSQL database. If the server is
+unavailable, an existing cache opens read-only.
 
 Set both `PORTFOLIO_JOURNAL_SERVER_URL` and `PORTFOLIO_JOURNAL_SERVER_TOKEN`
 in the runtime environment to override the connection for development.
@@ -226,9 +228,12 @@ flutter run -d <device-id>
 ## 개인 서버 연결
 
 Portfolio Journal은 항상 개인 서버에 연결합니다. 처음 실행하면 Connect 화면에
-서버 URL과 API 토큰을 입력합니다. 연결에 성공하면 플랫폼의 보안 저장소에 두 값을
-저장합니다. 거래 내역, 투자 일지, 자산 정보, 초기 현금 잔액은 서버의 PostgreSQL에
-저장됩니다. 서버에 접속할 수 없으면 기존 캐시를 읽기 전용으로 엽니다.
+서버 URL과 API 토큰을 입력합니다. 연결에 성공하면 macOS는 두 값을
+`~/Library/Application Support/com.portfoliojournal.app/server_credentials.json`에
+소유자만 읽고 쓸 수 있는 일반 JSON 파일(0600)로 저장합니다. Android는 보안
+저장소를 사용합니다. 거래 내역, 투자 일지, 자산 정보, 초기 현금 잔액은 서버의
+PostgreSQL에 저장됩니다. 서버에 접속할 수 없으면 기존 캐시를 읽기 전용으로
+엽니다.
 
 개발 중에는 실행 환경에 `PORTFOLIO_JOURNAL_SERVER_URL`과
 `PORTFOLIO_JOURNAL_SERVER_TOKEN`을 모두 설정해 연결 정보를 덮어쓸 수 있습니다.

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../accounting/performance_history.dart';
@@ -70,13 +71,20 @@ class DashboardScreenState extends State<DashboardScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.dataRevision != widget.dataRevision ||
         oldWidget.repository != widget.repository) {
-      _future = _load();
+      _future = _load(waitForHistory: true);
     }
   }
 
-  Future<_DashboardData> _load() async {
+  Future<_DashboardData> _load({bool waitForHistory = false}) async {
     final repository = widget.repository;
-    return _withHistory(repository, await repository.getSnapshot());
+    final data = await _withHistory(repository, await repository.getSnapshot());
+    // Keep the displayed history section in place when reloading a mounted
+    // dashboard. A temporary loading row can clamp its scroll position.
+    if (waitForHistory) {
+      final history = await data.history.onError((_, _) => null);
+      data.history = SynchronousFuture(history);
+    }
+    return data;
   }
 
   Future<_DashboardData> _withHistory(
@@ -182,9 +190,9 @@ class DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  void _retry() {
+  void _retry({bool waitForHistory = false}) {
     setState(() {
-      _future = _load();
+      _future = _load(waitForHistory: waitForHistory);
     });
   }
 
@@ -197,7 +205,7 @@ class DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
     );
-    if (mounted) _retry();
+    if (mounted) _retry(waitForHistory: true);
   }
 
   void _openIndicator(MarketIndicator indicator) {

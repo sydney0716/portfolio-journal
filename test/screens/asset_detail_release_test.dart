@@ -68,9 +68,9 @@ void main() {
 
         expect(
           tester
-              .widget<Text>(find.byKey(const Key('asset-detail-appbar-name')))
+              .widget<Text>(find.byKey(const Key('asset-detail-header-name')))
               .data,
-          repository.asset.name,
+          repository.asset.ticker,
         );
         expect(find.text('Asset details'), findsNothing);
         expect(find.byKey(const Key('asset-detail-top-row')), findsOneWidget);

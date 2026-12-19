@@ -211,7 +211,12 @@ void main() {
     expect(body, findsNothing);
     await tester.tapOnText(find.textRange.ofSubstring(_researchFund.name).last);
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(AppBar, _researchFund.name), findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('asset-detail-header-name')))
+          .data,
+      _researchFund.ticker,
+    );
   });
 
   testWidgets('filters slash commands and saves a frozen command asset', (
