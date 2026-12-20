@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/models/chart_indicator.dart';
@@ -371,10 +372,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(session.indicators.value.first.integer('period'), 10);
 
-      await tester.tap(find.text('Add'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('MACD'));
-      await tester.pumpAndSettle();
+      await _addFromSearch(tester, 'macd');
       await tester.tap(find.text('Settings').last);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).first, '30');
@@ -390,17 +388,14 @@ void main() {
       await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
       expect(session.indicators.value.first.enabled, isFalse);
-      await tester.tap(find.text('Remove').first);
+      await tester.tap(find.byTooltip('Remove MA 10'));
       await tester.pumpAndSettle();
       expect(session.indicators.value.map((item) => item.kind), [
         ChartIndicatorKind.movingAverage,
         ChartIndicatorKind.macd,
       ]);
 
-      await tester.tap(find.text('Add'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Bollinger Bands'));
-      await tester.pumpAndSettle();
+      await _addFromSearch(tester, 'boll');
       await tester.tap(find.text('Settings').last);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).last, '1.25');
@@ -409,49 +404,150 @@ void main() {
       expect(find.text('0.1–5, up to one decimal'), findsOneWidget);
       expect(session.indicators.value.last['width'], 2);
       await tester.enterText(find.byType(TextFormField).last, '1.5');
-      await tester.tap(find.text('Save'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(session.indicators.value.last['width'], 1.5);
+
+      await tester.tap(find.text('Settings').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reset'));
+      expect(
+        tester
+            .widget<TextFormField>(find.byType(TextFormField).last)
+            .controller!
+            .text,
+        '2.0',
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(session.indicators.value.last['width'], 1.5);
+
+      await tester.tap(find.text('Settings').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).last, 'bad');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reset'));
+      await tester.pumpAndSettle();
+      expect(find.text('0.1–5, up to one decimal'), findsNothing);
+      expect(session.indicators.value.last['width'], 1.5);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(session.indicators.value.last['width'], 2);
     },
   );
 
-  testWidgets('Add groups overlays and panes and OBV has no settings', (
-    tester,
-  ) async {
-    final session = PriceHistorySession();
-    await _mount(tester, session, (range) async => _history(range));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('asset-history-indicators')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Add'));
-    await tester.pumpAndSettle();
+  testWidgets('catalogue stays open and counts duplicates', (tester) async {
+    final session = PriceHistorySession()..setIndicators([]);
+    await _openIndicatorCatalogue(tester, session);
+    expect(find.text('On chart'), findsNothing);
+    expect(find.text('Done'), findsNothing);
 
-    final divider = tester.getCenter(find.byType(PopupMenuDivider)).dy;
-    expect(tester.getCenter(find.text('SuperTrend')).dy, lessThan(divider));
-    expect(tester.getCenter(find.text('RSI')).dy, greaterThan(divider));
-    await tester.ensureVisible(find.text('OBV'));
-    await tester.tap(find.text('OBV'));
+    final movingAverage = find.text('Moving Average');
+    await tester.tap(movingAverage);
     await tester.pumpAndSettle();
+    await tester.tap(movingAverage);
+    await tester.pumpAndSettle();
+    expect(find.text('On chart'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.ancestor(of: movingAverage, matching: find.byType(InkWell)),
+        matching: find.text('2'),
+      ),
+      findsOneWidget,
+    );
 
+    await _addFromSearch(tester, 'obv');
     expect(session.indicators.value.last.kind, ChartIndicatorKind.obv);
     expect(find.text('Settings'), findsNWidgets(2));
-    expect(find.text('Remove'), findsNWidgets(3));
+    expect(find.byTooltip('Remove OBV'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'unknown');
+    await tester.pumpAndSettle();
+    expect(find.text('On chart'), findsNothing);
+    expect(find.text('No matches'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(session.indicators.value, hasLength(3));
+
+    await tester.enterText(find.byType(TextField), 'ema');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(session.indicators.value.last.kind, ChartIndicatorKind.ema);
   });
 
-  testWidgets('the Add menu is disabled at ten indicators', (tester) async {
+  testWidgets('catalogue disables click and Enter at ten indicators', (
+    tester,
+  ) async {
     final session = PriceHistorySession()
       ..setIndicators(
-        List.filled(ChartIndicator.maxCount, ChartIndicator.defaults.first),
+        List.filled(ChartIndicator.maxCount - 1, ChartIndicator.defaults.first),
       );
-    await _mount(tester, session, (range) async => _history(range));
+    await _openIndicatorCatalogue(tester, session);
+    await tester.enterText(find.byType(TextField), ' BoLL ');
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('asset-history-indicators')));
+    expect(find.text('On chart'), findsNothing);
+    final bollinger = find.text('Bollinger Bands');
+    expect(bollinger, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    final menu = find.byType(PopupMenuButton<ChartIndicatorKind>);
+    expect(session.indicators.value.last.label, 'BB 20 2');
+
+    final row = find.ancestor(of: bollinger, matching: find.byType(InkWell));
+    expect(tester.widget<InkWell>(row).onTap, isNull);
+    await tester.tap(bollinger);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(session.indicators.value, hasLength(10));
+  });
+
+  testWidgets('indicator dialogs fit at 390 px and keep search fixed', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 700);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final session = PriceHistorySession();
+    await _openIndicatorCatalogue(tester, session);
+    for (final label in [
+      'Moving averages',
+      'Channels',
+      'Trend',
+      'Oscillators',
+      'Volatility',
+      'Volume',
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
+    final search = find.byType(TextField);
+    final searchPosition = tester.getTopLeft(search);
+    final closePosition = tester.getTopLeft(find.byTooltip('Close'));
+    await tester.drag(find.text('Channels'), const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(search), searchPosition);
+    expect(tester.getTopLeft(find.byTooltip('Close')), closePosition);
+    expect(tester.takeException(), isNull);
+
+    await _addFromSearch(tester, 'boll');
+    await tester.tap(find.text('Settings').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Bollinger Bands').hitTestable(), findsOneWidget);
+    final period = find.byType(TextFormField).first;
+    final width = find.byType(TextFormField).last;
+    expect(tester.getTopLeft(period).dx, tester.getTopLeft(width).dx);
+    expect(tester.getSize(period).width, tester.getSize(width).width);
+    await tester.enterText(width, 'bad');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    final error = find.text('0.1–5, up to one decimal');
+    expect(error, findsOneWidget);
     expect(
-      tester.widget<PopupMenuButton<ChartIndicatorKind>>(menu).enabled,
-      isFalse,
+      tester.getTopLeft(error).dy,
+      greaterThan(tester.getTopLeft(width).dy),
     );
+    expect(tester.takeException(), isNull);
   });
 
   for (final width in [320.0, 800.0]) {
@@ -582,3 +678,24 @@ Future<void> _mount(
     ),
   ),
 );
+
+Future<void> _openIndicatorCatalogue(
+  WidgetTester tester,
+  PriceHistorySession session,
+) async {
+  await _mount(tester, session, (range) async => _history(range));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('asset-history-indicators')));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _addFromSearch(WidgetTester tester, String query) async {
+  final search = find.byType(TextField);
+  await tester.enterText(search, query);
+  await tester.pumpAndSettle();
+  await tester.testTextInput.receiveAction(TextInputAction.search);
+  await tester.pumpAndSettle();
+  await tester.enterText(search, '');
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pumpAndSettle();
+}

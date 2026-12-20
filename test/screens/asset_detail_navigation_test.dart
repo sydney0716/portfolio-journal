@@ -236,7 +236,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byType(Switch).first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add'));
+    await tester.enterText(find.byType(TextField), 'rsi');
     await tester.pumpAndSettle();
     await tester.tap(find.text('RSI'));
     await tester.pumpAndSettle();
@@ -245,7 +245,7 @@ void main() {
       'MA 60',
       'RSI 14',
     ]);
-    await tester.tap(find.text('Done'));
+    await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('Back'));
@@ -270,7 +270,7 @@ void main() {
     expect(find.text('RSI 14'), findsOneWidget);
     expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
 
-    await tester.tap(find.text('Done'));
+    await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
@@ -286,7 +286,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('RSI 14'), findsOneWidget);
     expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
-    await tester.tap(find.text('Done'));
+    await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();

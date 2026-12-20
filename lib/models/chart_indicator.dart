@@ -1,12 +1,39 @@
+enum ChartIndicatorGroup {
+  movingAverages('Moving averages', [
+    ChartIndicatorKind.movingAverage,
+    ChartIndicatorKind.ema,
+  ]),
+  channels('Channels', [
+    ChartIndicatorKind.bollingerBands,
+    ChartIndicatorKind.keltnerChannels,
+    ChartIndicatorKind.donchianChannels,
+  ]),
+  trend('Trend', [ChartIndicatorKind.superTrend, ChartIndicatorKind.dmi]),
+  oscillators('Oscillators', [
+    ChartIndicatorKind.rsi,
+    ChartIndicatorKind.macd,
+    ChartIndicatorKind.kdj,
+  ]),
+  volatility('Volatility', [ChartIndicatorKind.atr]),
+  volume('Volume', [ChartIndicatorKind.mfi, ChartIndicatorKind.obv]);
+
+  const ChartIndicatorGroup(this.label, this.kinds);
+
+  final String label;
+  final List<ChartIndicatorKind> kinds;
+}
+
 enum ChartIndicatorKind {
-  movingAverage('Moving average', 'MA', [
+  movingAverage('Moving Average', 'MA', [
     IndicatorParameter('period', 'Period', 1, 500, 20),
   ]),
   bollingerBands('Bollinger Bands', 'BB', [
     IndicatorParameter('period', 'Period', 2, 500, 20),
     IndicatorParameter('width', 'Width', .1, 5, 2.0, decimals: 1),
   ]),
-  ema('EMA', 'EMA', [IndicatorParameter('period', 'Period', 1, 500, 20)]),
+  ema('Exponential Moving Average', 'EMA', [
+    IndicatorParameter('period', 'Period', 1, 500, 20),
+  ]),
   keltnerChannels('Keltner Channels', 'KC', [
     IndicatorParameter('period', 'Period', 1, 500, 20),
     IndicatorParameter('width', 'Width', .1, 10, 2.0, decimals: 1),
@@ -19,24 +46,30 @@ enum ChartIndicatorKind {
     IndicatorParameter('atrPeriod', 'ATR period', 1, 100, 10),
     IndicatorParameter('multiplier', 'Multiplier', .1, 10, 3.0, decimals: 1),
   ]),
-  rsi('RSI', 'RSI', [IndicatorParameter('period', 'Period', 2, 100, 14)]),
-  macd('MACD', 'MACD', [
+  rsi('Relative Strength Index', 'RSI', [
+    IndicatorParameter('period', 'Period', 2, 100, 14),
+  ]),
+  macd('Moving Average Convergence Divergence', 'MACD', [
     IndicatorParameter('fast', 'Fast', 1, 200, 12),
     IndicatorParameter('slow', 'Slow', 1, 200, 26),
     IndicatorParameter('signal', 'Signal', 1, 200, 9),
   ]),
-  kdj('KDJ', 'KDJ', [
+  kdj('Stochastic Oscillator', 'KDJ', [
     IndicatorParameter('period', 'Period', 1, 100, 9),
     IndicatorParameter('k', 'K', 1, 100, 3),
     IndicatorParameter('d', 'D', 1, 100, 3),
   ]),
-  dmi('DMI', 'DMI', [
+  dmi('Directional Movement Index', 'DMI', [
     IndicatorParameter('period', 'Period', 1, 100, 14),
     IndicatorParameter('adxSmoothing', 'ADX smoothing', 1, 50, 14),
   ]),
-  atr('ATR', 'ATR', [IndicatorParameter('period', 'Period', 1, 100, 14)]),
-  mfi('MFI', 'MFI', [IndicatorParameter('period', 'Period', 1, 100, 14)]),
-  obv('OBV', 'OBV', []);
+  atr('Average True Range', 'ATR', [
+    IndicatorParameter('period', 'Period', 1, 100, 14),
+  ]),
+  mfi('Money Flow Index', 'MFI', [
+    IndicatorParameter('period', 'Period', 1, 100, 14),
+  ]),
+  obv('On-Balance Volume', 'OBV', []);
 
   const ChartIndicatorKind(this.label, this.abbreviation, this.parameters);
   final String label;
