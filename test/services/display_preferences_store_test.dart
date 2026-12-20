@@ -102,4 +102,39 @@ void main() {
       );
     },
   );
+
+  test('reopening preferences restores all nine new indicator kinds', () async {
+    final directory = await Directory.systemTemp.createTemp('new-indicators-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/display.json');
+    final indicators = [
+      ChartIndicator.defaults.first,
+      for (final kind in [
+        ChartIndicatorKind.ema,
+        ChartIndicatorKind.donchianChannels,
+        ChartIndicatorKind.superTrend,
+        ChartIndicatorKind.kdj,
+        ChartIndicatorKind.dmi,
+        ChartIndicatorKind.atr,
+        ChartIndicatorKind.mfi,
+        ChartIndicatorKind.obv,
+      ])
+        ChartIndicator.initial(kind),
+      ChartIndicator.tryCreate(ChartIndicatorKind.keltnerChannels, {
+        'period': 33,
+        'atrPeriod': 7,
+        'width': 4.5,
+      }, enabled: false)!,
+    ];
+    await JsonDisplayPreferencesStore(
+      file,
+    ).save(DisplayPreferences(indicators: indicators));
+    final restored = await JsonDisplayPreferencesStore(file).load();
+    expect(
+      restored.indicators.map((item) => item.toJson()),
+      indicators.map((item) => item.toJson()),
+    );
+    expect(restored.indicators[8].label, 'OBV');
+    expect(restored.indicators.last.label, 'KC 33 4.5 7');
+  });
 }

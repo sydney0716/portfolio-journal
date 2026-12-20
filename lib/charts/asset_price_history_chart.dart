@@ -95,9 +95,7 @@ class _AssetPriceHistoryChartState extends State<AssetPriceHistoryChart> {
   late List<IndicatorSeries> _lowerSeries;
 
   void _calculateIndicators() {
-    final series = IndicatorSeries.calculate(widget.indicators, [
-      for (final candle in _candles) candle.close,
-    ]);
+    final series = IndicatorSeries.calculate(widget.indicators, _candles);
     _overlays = series.where((item) => item.indicator.kind.isOverlay).toList();
     _lowerSeries = series
         .where((item) => !item.indicator.kind.isOverlay)
@@ -1086,7 +1084,7 @@ class _CandlePainter extends CustomPainter {
       );
     }
     for (final overlay in pane.overlays) {
-      if (overlay.indicator.kind == ChartIndicatorKind.bollingerBands) {
+      if (overlay.indicator.kind.isBand) {
         _paintBand(canvas, pane, overlay);
       }
       _paintIndicatorLines(canvas, pane, overlay, pane.y);

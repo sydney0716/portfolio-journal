@@ -6,19 +6,54 @@ enum ChartIndicatorKind {
     IndicatorParameter('period', 'Period', 2, 500, 20),
     IndicatorParameter('width', 'Width', .1, 5, 2.0, decimals: 1),
   ]),
+  ema('EMA', 'EMA', [IndicatorParameter('period', 'Period', 1, 500, 20)]),
+  keltnerChannels('Keltner Channels', 'KC', [
+    IndicatorParameter('period', 'Period', 1, 500, 20),
+    IndicatorParameter('width', 'Width', .1, 10, 2.0, decimals: 1),
+    IndicatorParameter('atrPeriod', 'ATR period', 1, 100, 10),
+  ]),
+  donchianChannels('Donchian Channels', 'DC', [
+    IndicatorParameter('period', 'Period', 1, 500, 20),
+  ]),
+  superTrend('SuperTrend', 'ST', [
+    IndicatorParameter('atrPeriod', 'ATR period', 1, 100, 10),
+    IndicatorParameter('multiplier', 'Multiplier', .1, 10, 3.0, decimals: 1),
+  ]),
   rsi('RSI', 'RSI', [IndicatorParameter('period', 'Period', 2, 100, 14)]),
   macd('MACD', 'MACD', [
     IndicatorParameter('fast', 'Fast', 1, 200, 12),
     IndicatorParameter('slow', 'Slow', 1, 200, 26),
     IndicatorParameter('signal', 'Signal', 1, 200, 9),
-  ]);
+  ]),
+  kdj('KDJ', 'KDJ', [
+    IndicatorParameter('period', 'Period', 1, 100, 9),
+    IndicatorParameter('k', 'K', 1, 100, 3),
+    IndicatorParameter('d', 'D', 1, 100, 3),
+  ]),
+  dmi('DMI', 'DMI', [
+    IndicatorParameter('period', 'Period', 1, 100, 14),
+    IndicatorParameter('adxSmoothing', 'ADX smoothing', 1, 50, 14),
+  ]),
+  atr('ATR', 'ATR', [IndicatorParameter('period', 'Period', 1, 100, 14)]),
+  mfi('MFI', 'MFI', [IndicatorParameter('period', 'Period', 1, 100, 14)]),
+  obv('OBV', 'OBV', []);
 
   const ChartIndicatorKind(this.label, this.abbreviation, this.parameters);
   final String label;
   final String abbreviation;
   final List<IndicatorParameter> parameters;
 
-  bool get isOverlay => this == movingAverage || this == bollingerBands;
+  bool get isBand => switch (this) {
+    bollingerBands || keltnerChannels || donchianChannels => true,
+    _ => false,
+  };
+
+  bool get isOverlay =>
+      isBand ||
+      switch (this) {
+        movingAverage || ema || superTrend => true,
+        _ => false,
+      };
 }
 
 class IndicatorParameter {

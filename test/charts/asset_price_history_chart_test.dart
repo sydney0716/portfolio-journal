@@ -10,6 +10,67 @@ import 'package:portfolio_journal/charts/asset_trend_chart.dart'
 import 'package:portfolio_journal/theme/app_theme.dart';
 
 void main() {
+  testWidgets('SuperTrend legend and tag use the active trend color', (
+    tester,
+  ) async {
+    final indicator = ChartIndicator.tryCreate(ChartIndicatorKind.superTrend, {
+      'atrPeriod': 2,
+      'multiplier': 1,
+    }, enabled: true)!;
+    for (final (lastClose, trend, level) in [
+      (110.0, AppTheme.positive, '104.50'),
+      (102.0, AppTheme.negative, '104.00'),
+    ]) {
+      await _showChart(
+        tester,
+        _testHistory(close: (i) => i == 59 ? lastClose : 102),
+        indicators: [indicator],
+      );
+      final legend = tester.widget<Text>(find.text('ST 2 1  $level'));
+      expect(legend.style!.color, trend);
+      final tag = find.ancestor(
+        of: find.text('\$$level'),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is ColoredBox && widget.color == trend,
+        ),
+      );
+      expect(tag, findsOneWidget);
+    }
+  });
+
+  testWidgets('volume panes show gaps and compact OBV legend and axis', (
+    tester,
+  ) async {
+    final indicators = [
+      ChartIndicator.initial(ChartIndicatorKind.mfi),
+      ChartIndicator.initial(ChartIndicatorKind.obv),
+    ];
+    await _showChart(
+      tester,
+      _testHistory(close: (i) => 80 + i.toDouble()),
+      indicators: indicators,
+    );
+    expect(find.text('MFI 14  –'), findsOneWidget);
+    expect(find.text('OBV  –'), findsOneWidget);
+    expect(find.text('20'), findsOneWidget);
+    expect(find.text('80'), findsOneWidget);
+
+    await _showChart(
+      tester,
+      _testHistory(close: (i) => 80 + i.toDouble(), volume: 208474.6),
+      indicators: indicators,
+    );
+    expect(find.text('OBV  12.3M'), findsOneWidget);
+    final axisValue = find.ancestor(
+      of: find.text('12.3M'),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is ColoredBox && widget.color == AppTheme.chartPalette[1],
+      ),
+    );
+    expect(axisValue, findsOneWidget);
+  });
+
   test('calendar labels cover one-month and five-year trading windows', () {
     final short = [
       for (var i = 1; i <= 31; i++)
@@ -550,6 +611,7 @@ AssetPriceHistory _testHistory({
   required double Function(int) close,
   String currency = 'USD',
   double spread = 1,
+  double? volume,
 }) {
   final asset = Asset(
     ticker: 'XYZ',
@@ -573,6 +635,7 @@ AssetPriceHistory _testHistory({
           high: close(i) + spread,
           low: close(i) - spread,
           close: close(i),
+          volume: volume,
         ),
     ],
   );

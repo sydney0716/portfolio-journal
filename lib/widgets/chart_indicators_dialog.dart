@@ -35,19 +35,20 @@ class ChartIndicatorsDialog extends StatelessWidget {
                         indicator.withEnabled(enabled),
                       ),
                     ),
-                    TextButton(
-                      onPressed: () async {
-                        final updated = await showDialog<ChartIndicator>(
-                          context: context,
-                          builder: (_) =>
-                              _IndicatorSettings(indicator: indicator),
-                        );
-                        if (updated != null && context.mounted) {
-                          _replace(session.indicators.value, index, updated);
-                        }
-                      },
-                      child: const Text('Settings'),
-                    ),
+                    if (indicator.kind.parameters.isNotEmpty)
+                      TextButton(
+                        onPressed: () async {
+                          final updated = await showDialog<ChartIndicator>(
+                            context: context,
+                            builder: (_) =>
+                                _IndicatorSettings(indicator: indicator),
+                          );
+                          if (updated != null && context.mounted) {
+                            _replace(session.indicators.value, index, updated);
+                          }
+                        },
+                        child: const Text('Settings'),
+                      ),
                     TextButton(
                       onPressed: () => session.setIndicators(
                         [...indicators]..removeAt(index),
@@ -63,7 +64,14 @@ class ChartIndicatorsDialog extends StatelessWidget {
                   ChartIndicator.initial(kind),
                 ]),
                 itemBuilder: (_) => [
-                  for (final kind in ChartIndicatorKind.values)
+                  for (final kind in ChartIndicatorKind.values.where(
+                    (kind) => kind.isOverlay,
+                  ))
+                    PopupMenuItem(value: kind, child: Text(kind.label)),
+                  const PopupMenuDivider(),
+                  for (final kind in ChartIndicatorKind.values.where(
+                    (kind) => !kind.isOverlay,
+                  ))
                     PopupMenuItem(value: kind, child: Text(kind.label)),
                 ],
                 child: Padding(

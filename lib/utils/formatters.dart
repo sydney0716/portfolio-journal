@@ -34,6 +34,20 @@ String formatSignedCurrency(double value, {String currency = 'KRW'}) {
   return value > 0 ? '+$amount' : amount;
 }
 
+String formatCompactNumber(double value) {
+  for (final (size, suffix) in const [
+    (1e12, 'T'),
+    (1e9, 'B'),
+    (1e6, 'M'),
+    (1e3, 'K'),
+  ]) {
+    if (value.abs() >= size) {
+      return '${formatNumber(value / size, decimals: 1)}$suffix';
+    }
+  }
+  return formatNumber(value);
+}
+
 String formatNumber(double value, {int decimals = 2}) {
   if (!value.isFinite) return '—';
   final sign = value < 0 ? '-' : '';

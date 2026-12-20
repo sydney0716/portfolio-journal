@@ -8,26 +8,58 @@ class _IndicatorLegend extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final overlay = series.indicator.kind.isOverlay;
-    final values = [
-      for (final value in series.valuesAt(index))
-        value == null
-            ? '–'
-            : formatNumber(
-                value,
-                decimals: overlay && value.abs() >= 1000 ? 0 : 2,
+    final kind = series.indicator.kind;
+    final style = Theme.of(context).textTheme.labelSmall;
+    final label = series.indicator.label;
+    String format(double? value) => value == null
+        ? '–'
+        : kind == ChartIndicatorKind.obv
+        ? formatCompactNumber(value)
+        : formatNumber(
+            value,
+            decimals: kind.isOverlay && value.abs() >= 1000 ? 0 : 2,
+          );
+
+    if (kind == ChartIndicatorKind.superTrend) {
+      final active = series.lines.indexWhere((line) => line[index] != null);
+      return Text(
+        '$label  ${active < 0 ? '–' : format(series.lines[active][index])}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style?.copyWith(
+          color: active < 0
+              ? series.color
+              : _indicatorLineColor(series, active),
+        ),
+      );
+    }
+
+    final lineLabels = _indicatorLineLabels(kind);
+    if (lineLabels.isNotEmpty) {
+      return Text.rich(
+        TextSpan(
+          text: label,
+          children: [
+            for (final (i, name) in lineLabels.indexed)
+              TextSpan(
+                text: '  $name ${format(series.lines[i][index])}',
+                style: TextStyle(color: _indicatorLineColor(series, i)),
               ),
-    ];
-    final separator = series.indicator.kind == ChartIndicatorKind.bollingerBands
-        ? ' / '
-        : '  ';
+          ],
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style?.copyWith(color: AppTheme.textMuted),
+      );
+    }
+
+    final values = series.valuesAt(index).map(format);
+    final separator = kind.isBand ? ' / ' : '  ';
     return Text(
-      '${series.indicator.label}  ${values.join(separator)}',
+      '$label  ${values.join(separator)}',
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: Theme.of(
-        context,
-      ).textTheme.labelSmall?.copyWith(color: series.color),
+      style: style?.copyWith(color: series.color),
     );
   }
 }
@@ -44,13 +76,17 @@ class _LowerIndicatorPane {
          time.plot.right,
          top + height - (isLast ? 28 : 10),
        ) {
-    if (_isRsi) {
+    if (_kind == ChartIndicatorKind.rsi || _kind == ChartIndicatorKind.mfi) {
       _min = 0;
       _max = 100;
       return;
     }
-    var min = 0.0;
-    var max = 0.0;
+    var min = _fitsValues ? double.infinity : 0.0;
+    var max = _fitsValues
+        ? double.negativeInfinity
+        : _kind == ChartIndicatorKind.kdj
+        ? 100.0
+        : 0.0;
     for (var i = time.first; i < time.first + time.visible.length; i++) {
       for (final value in series.valuesAt(i)) {
         if (value == null) continue;
@@ -58,9 +94,25 @@ class _LowerIndicatorPane {
         max = math.max(max, value);
       }
     }
-    final padding = min == max ? 1.0 : (max - min) * .1;
-    _min = min - padding;
-    _max = max + padding;
+    if (!min.isFinite) {
+      _min = 0;
+      _max = 1;
+      return;
+    }
+    final padding = min == max
+        ? (min == 0 ? 1.0 : min.abs() * .1)
+        : (max - min) * .1;
+    switch (_kind) {
+      case ChartIndicatorKind.kdj:
+        _min = min < 0 ? min - padding : 0;
+        _max = max > 100 ? max + padding : 100;
+      case ChartIndicatorKind.dmi:
+        _min = 0;
+        _max = max + padding;
+      default:
+        _min = min - padding;
+        _max = max + padding;
+    }
   }
 
   static const height = 120.0;
@@ -71,23 +123,43 @@ class _LowerIndicatorPane {
   late final double _min;
   late final double _max;
 
-  bool get _isRsi => series.indicator.kind == ChartIndicatorKind.rsi;
+  ChartIndicatorKind get _kind => series.indicator.kind;
+  bool get _fitsValues =>
+      _kind == ChartIndicatorKind.atr || _kind == ChartIndicatorKind.obv;
   double _y(double value) =>
       plot.bottom - (value - _min) / (_max - _min) * plot.height;
 
+  String _format(double value) => _kind == ChartIndicatorKind.obv
+      ? formatCompactNumber(value)
+      : formatNumber(value);
+
   _ChartAxis axis(Offset? pointer) {
-    final ticks = _isRsi ? [0.0, 30.0, 70.0, 100.0] : [_min, 0.0, _max];
+    final ticks = switch (_kind) {
+      ChartIndicatorKind.rsi => [0.0, 30.0, 70.0, 100.0],
+      ChartIndicatorKind.mfi ||
+      ChartIndicatorKind.kdj => [_min, 20.0, 80.0, _max],
+      ChartIndicatorKind.macd => [_min, 0.0, _max],
+      _ => [_min, (_min + _max) / 2, _max],
+    };
     return _ChartAxis(
       plot,
       ticks: [
         for (final value in ticks)
-          (y: _y(value), label: formatNumber(value, decimals: _isRsi ? 0 : 2)),
+          (
+            y: _y(value),
+            label: switch (_kind) {
+              ChartIndicatorKind.rsi ||
+              ChartIndicatorKind.mfi ||
+              ChartIndicatorKind.kdj => formatNumber(value, decimals: 0),
+              _ => _format(value),
+            },
+          ),
       ],
-      series: _seriesTags(series, _y, formatNumber).toList(),
+      series: _seriesTags(series, _y, _format).toList(),
       crosshair: pointer != null && plot.contains(pointer)
           ? (
               y: pointer.dy,
-              label: formatNumber(
+              label: _format(
                 _max - (pointer.dy - plot.top) / plot.height * (_max - _min),
               ),
             )
@@ -122,10 +194,25 @@ class _LowerIndicatorPane {
   }
 }
 
+List<String> _indicatorLineLabels(ChartIndicatorKind kind) => switch (kind) {
+  ChartIndicatorKind.kdj => const ['K', 'D', 'J'],
+  ChartIndicatorKind.dmi => const ['ADX', '+DI', '−DI'],
+  _ => const [],
+};
+
 Color _indicatorLineColor(IndicatorSeries series, int lineIndex) =>
-    lineIndex == 1 && series.histogram != null
-    ? Color.lerp(series.color, AppTheme.text, .65)!
-    : series.color;
+    switch (series.indicator.kind) {
+      ChartIndicatorKind.superTrend =>
+        lineIndex == 0 ? AppTheme.positive : AppTheme.negative,
+      ChartIndicatorKind.kdj || ChartIndicatorKind.dmi =>
+        AppTheme.chartPalette[(lineIndex * 2) % AppTheme.chartPalette.length],
+      ChartIndicatorKind.macd when lineIndex == 1 => Color.lerp(
+        series.color,
+        AppTheme.text,
+        .65,
+      )!,
+      _ => series.color,
+    };
 
 void _paintIndicatorLines(
   Canvas canvas,

@@ -415,6 +415,29 @@ void main() {
     },
   );
 
+  testWidgets('Add groups overlays and panes and OBV has no settings', (
+    tester,
+  ) async {
+    final session = PriceHistorySession();
+    await _mount(tester, session, (range) async => _history(range));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('asset-history-indicators')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+
+    final divider = tester.getCenter(find.byType(PopupMenuDivider)).dy;
+    expect(tester.getCenter(find.text('SuperTrend')).dy, lessThan(divider));
+    expect(tester.getCenter(find.text('RSI')).dy, greaterThan(divider));
+    await tester.ensureVisible(find.text('OBV'));
+    await tester.tap(find.text('OBV'));
+    await tester.pumpAndSettle();
+
+    expect(session.indicators.value.last.kind, ChartIndicatorKind.obv);
+    expect(find.text('Settings'), findsNWidgets(2));
+    expect(find.text('Remove'), findsNWidgets(3));
+  });
+
   testWidgets('the Add menu is disabled at ten indicators', (tester) async {
     final session = PriceHistorySession()
       ..setIndicators(
