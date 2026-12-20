@@ -109,6 +109,11 @@ def create_app(
         enabled=resolved_settings.market_data_provider != "disabled",
         korean_symbols=korean_symbols,
         now=market_history_now,
+        max_workers=(
+            resolved_store._pool.max_size
+            if isinstance(resolved_store, PostgresPortfolioStore)
+            else 8
+        ),
     )
     market_map_service = MarketMapService(
         resolved_store,

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
+from functools import partial
+from threading import BoundedSemaphore, Lock
 from typing import Any
 from urllib.parse import quote
+from weakref import WeakValueDictionary
 
 from yfinance.data import YfData
 
@@ -25,6 +29,7 @@ from .store import MarketCloseStore
 from .symbols import KoreanYahooSymbols, korean_listing_code, provider_symbols_for
 
 _DAY = timedelta(days=1)
+_MISSING_TAIL_TTL = timedelta(hours=1)
 
 
 class MarketClosesService:
@@ -35,23 +40,36 @@ class MarketClosesService:
         enabled: bool = True,
         korean_symbols: KoreanYahooSymbols | None = None,
         now: Callable[[], datetime] | None = None,
+        max_workers: int = 8,
     ) -> None:
         self._store = store
         self._enabled = enabled
         self._korean_symbols = korean_symbols
         self._now = now or (lambda: datetime.now(UTC))
+        self._max_workers = min(8, max_workers)
+        self._asset_slots = BoundedSemaphore(self._max_workers)
+        self._lock = Lock()
+        self._listing_locks: WeakValueDictionary[tuple[str, str], Lock] = (
+            WeakValueDictionary()
+        )
+        self._missing_tails: dict[tuple[str, str, date, date], datetime] = {}
 
     def fetch(self, request: MarketDataClosesRequest) -> MarketDataClosesResponse:
         now = _ensure_utc(self._now())
+        with self._lock:
+            self._missing_tails = {
+                gap: expires
+                for gap, expires in self._missing_tails.items()
+                if expires > now
+            }
+        load = partial(self._load_asset, start=request.start, now=now)
+        with ThreadPoolExecutor(
+            max_workers=min(self._max_workers, len(request.assets) or 1)
+        ) as executor:
+            results = list(executor.map(load, request.assets))
         series = []
         failed = {}
-        for asset in request.assets:
-            end = last_history_session(asset.market, now) + _DAY
-            closes, complete = (
-                self._fetch_asset(asset, request.start, end, now)
-                if request.start < end
-                else ([], True)
-            )
+        for asset, (closes, complete) in zip(request.assets, results, strict=True):
             series.append(
                 MarketCloseSeriesResponse(
                     **asset.model_dump(),
@@ -65,6 +83,15 @@ class MarketClosesService:
                 failed[asset.ticker] = None
         return MarketDataClosesResponse(series=series, failed_symbols=list(failed))
 
+    def _load_asset(
+        self, asset: MarketCloseAssetRequest, *, start: date, now: datetime
+    ) -> tuple[list[tuple[date, float]], bool]:
+        end = last_history_session(asset.market, now) + _DAY
+        if start >= end:
+            return [], True
+        with self._asset_slots:
+            return self._fetch_asset(asset, start, end, now)
+
     def _fetch_asset(
         self, asset: MarketCloseAssetRequest, start: date, end: date, now: datetime
     ) -> tuple[list[tuple[date, float]], bool]:
@@ -74,10 +101,9 @@ class MarketClosesService:
         )
         symbols = provider_symbols_for(ticker, asset.market)
         for symbol in symbols:
-            coverage = self._store.market_close_coverage(symbol, currency)
-            if coverage:
+            if self._store.market_close_coverage(symbol, currency):
                 return self._fetch_symbol(
-                    asset.market, symbol, currency, start, end, now, coverage
+                    asset.market, symbol, currency, start, end, now
                 )
 
         if not self._enabled:
@@ -89,13 +115,32 @@ class MarketClosesService:
                 symbols = (preferred,)
         for symbol in symbols:
             closes, complete = self._fetch_symbol(
-                asset.market, symbol, currency, start, end, now, []
+                asset.market, symbol, currency, start, end, now
             )
             if closes or complete:
                 return closes, complete
         return [], False
 
     def _fetch_symbol(
+        self,
+        market: str,
+        symbol: str,
+        currency: str,
+        start: date,
+        end: date,
+        now: datetime,
+    ) -> tuple[list[tuple[date, float]], bool]:
+        with self._lock:
+            key = (symbol, currency)
+            lock = self._listing_locks.get(key)
+            if lock is None:
+                self._listing_locks[key] = lock = Lock()
+        # Aliases can share storage. Read coverage after any in-flight write.
+        with lock:
+            coverage = self._store.market_close_coverage(symbol, currency)
+            return self._fill_gaps(market, symbol, currency, start, end, now, coverage)
+
+    def _fill_gaps(
         self,
         market: str,
         symbol: str,
@@ -111,6 +156,11 @@ class MarketClosesService:
             if not self._enabled:
                 complete = False
                 break
+            with self._lock:
+                expires = self._missing_tails.get((symbol, currency, first, stop))
+            if expires is not None and expires > _ensure_utc(self._now()):
+                complete = False
+                continue
             try:
                 closes = _download_closes(symbol, currency, market, first, stop, now)
             except (
@@ -122,8 +172,8 @@ class MarketClosesService:
                 complete = False
                 continue
 
-            # A later observation bounds historical gaps. Leave missing tail dates
-            # eligible for retries, since the provider might still publish them.
+            # A later observation bounds historical gaps. A missing tail stays
+            # outside stored coverage so it can be retried after the cooldown.
             covered_end = (
                 stop
                 if stop <= latest_covered_end
@@ -135,6 +185,11 @@ class MarketClosesService:
                 )
             if covered_end < stop:
                 complete = False
+                with self._lock:
+                    for tail_start, tail_stop in _missing_ranges(covered_end, stop, []):
+                        self._missing_tails[
+                            (symbol, currency, tail_start, tail_stop)
+                        ] = _ensure_utc(self._now()) + _MISSING_TAIL_TTL
 
         return self._store.get_market_closes(symbol, currency, start, end), complete
 

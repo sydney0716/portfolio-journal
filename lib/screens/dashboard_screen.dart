@@ -69,8 +69,9 @@ class DashboardScreenState extends State<DashboardScreen> {
   @override
   void didUpdateWidget(DashboardScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.dataRevision != widget.dataRevision ||
-        oldWidget.repository != widget.repository) {
+    if (!identical(oldWidget.repository, widget.repository)) {
+      _future = _load();
+    } else if (oldWidget.dataRevision != widget.dataRevision) {
       _future = _load(waitForHistory: true);
     }
   }
@@ -78,8 +79,7 @@ class DashboardScreenState extends State<DashboardScreen> {
   Future<_DashboardData> _load({bool waitForHistory = false}) async {
     final repository = widget.repository;
     final data = await _withHistory(repository, await repository.getSnapshot());
-    // Keep the displayed history section in place when reloading a mounted
-    // dashboard. A temporary loading row can clamp its scroll position.
+    // Keep the section height while restoring an existing scroll position.
     if (waitForHistory) {
       final history = await data.history.onError((_, _) => null);
       data.history = SynchronousFuture(history);
@@ -197,13 +197,13 @@ class DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _openAsset(Holding holding) async {
+    final repository = widget.repository;
     await Navigator.of(context).push(
-      AssetDetailScreen.route(
-        repository: widget.repository,
-        asset: holding.asset,
-      ),
+      AssetDetailScreen.route(repository: repository, asset: holding.asset),
     );
-    if (mounted) _retry(waitForHistory: true);
+    if (mounted && identical(repository, widget.repository)) {
+      _retry(waitForHistory: true);
+    }
   }
 
   void _openIndicator(MarketIndicator indicator) {
@@ -218,6 +218,7 @@ class DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<_DashboardData>(
+      key: ObjectKey(widget.repository),
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.hasError && !snapshot.hasData) {
@@ -235,8 +236,8 @@ class DashboardScreenState extends State<DashboardScreen> {
           builder: (context, historyState) {
             final loading =
                 historyState.connectionState != ConnectionState.done;
-            final history =
-                loading || widget.repository.storageStatus.isReadOnlyCache
+            // FutureBuilder keeps the previous result while a new future runs.
+            final history = widget.repository.storageStatus.isReadOnlyCache
                 ? null
                 : historyState.data;
             return LayoutBuilder(

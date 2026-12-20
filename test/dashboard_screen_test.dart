@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portfolio_journal/accounting/performance_history.dart';
 import 'package:portfolio_journal/charts/allocation_pie.dart';
+import 'package:portfolio_journal/charts/asset_trend_chart.dart';
 import 'package:portfolio_journal/models/models.dart';
 import 'package:portfolio_journal/models/performance_market_history.dart';
 import 'package:portfolio_journal/screens/dashboard_screen.dart';
@@ -33,55 +34,14 @@ void main() {
         () async => _snapshot(cash: 120),
         historyLoader: (live, retry) {
           if (!retry) return pending.future;
-          final today = DateTime.utc(2026, 7, 1);
-          final start = DateTime.utc(2026, 1, 1);
-          return Future.value(
-            PerformanceHistory.calculate(
-              transactions: [
-                TransactionRecord(
-                  id: 'deposit',
-                  asset: const Asset(
-                    ticker: 'KRW',
-                    name: 'KRW',
-                    type: AssetType.cash,
-                    market: 'CASH',
-                    sector: '',
-                    currency: 'KRW',
-                  ),
-                  type: TransactionType.deposit,
-                  date: start,
-                  quantity: 1,
-                  price: 100,
-                  fees: 0,
-                  tax: 0,
-                  memo: '',
-                ),
-              ],
-              openingCash: const {},
-              live: live,
-              market: PerformanceMarketHistory(
-                closes: const {},
-                usdKrw: [(date: start, close: 1000)],
-                benchmarks: {
-                  for (final benchmark in PerformanceBenchmark.values)
-                    benchmark: [
-                      (
-                        date: start.subtract(const Duration(days: 1)),
-                        close: 100,
-                      ),
-                      (date: DateTime.utc(2026, 2, 1), close: 120),
-                    ],
-                },
-              ),
-              today: today,
-            ),
-          );
+          return Future.value(_history(live));
         },
       );
       await _pumpDashboard(tester, repository);
       await tester.pump();
       expect(find.text('₩120'), findsWidgets);
       expect(find.text('Asset trend'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expect(
         find.textContaining('This month', findRichText: true),
         findsNothing,
@@ -119,6 +79,93 @@ void main() {
       expect(find.text('NASDAQ  +20.0%'), findsOneWidget); // Legend only.
     },
   );
+
+  for (final succeeds in [true, false]) {
+    testWidgets(
+      'trend refresh keeps history until it ${succeeds ? 'updates' : 'fails'}',
+      (tester) async {
+        final original = _snapshot(cash: 120);
+        final refreshed = _snapshot(cash: 150);
+        final pending = Completer<PerformanceHistory?>();
+        final oldHistory = _history(original);
+        final newHistory = _history(refreshed);
+        final repository = _DashboardRepository(
+          () async => original,
+          refreshLoader: () async => refreshed,
+          historyLoader: (live, retry) => identical(live, original)
+              ? Future.value(oldHistory)
+              : pending.future,
+        );
+        final dashboard = await _pumpDashboard(tester, repository);
+        await tester.pumpAndSettle();
+        final chart = find.byType(AssetTrendChart);
+        Finder summary(String label) => find.text(label, findRichText: true);
+
+        await dashboard.refreshPrices();
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('₩150'), findsWidgets);
+        expect(tester.widget<AssetTrendChart>(chart).history, same(oldHistory));
+        expect(summary('This month  +₩20 (+20.0%)'), findsOneWidget);
+        expect(summary('Total return  ₩0 (+20.0%)'), findsOneWidget);
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+
+        if (succeeds) {
+          pending.complete(newHistory);
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<AssetTrendChart>(chart).history,
+            same(newHistory),
+          );
+          expect(summary('This month  +₩50 (+50.0%)'), findsOneWidget);
+          expect(summary('Total return  ₩0 (+50.0%)'), findsOneWidget);
+        } else {
+          pending.completeError(const PortfolioServerException('Unavailable'));
+          await tester.pumpAndSettle();
+          expect(chart, findsNothing);
+          expect(find.text('History unavailable'), findsOneWidget);
+          expect(find.text('Retry'), findsOneWidget);
+          expect(
+            find.textContaining('This month', findRichText: true),
+            findsNothing,
+          );
+          expect(summary('Total return  ₩0'), findsOneWidget);
+        }
+      },
+    );
+  }
+
+  testWidgets('switching repositories clears trend history immediately', (
+    tester,
+  ) async {
+    final original = _snapshot(cash: 120);
+    final pending = Completer<PerformanceHistory?>();
+    final first = _DashboardRepository(
+      () async => original,
+      historyLoader: (live, _) async => _history(live),
+    );
+    final second = _DashboardRepository(
+      () async => _snapshot(cash: 150),
+      historyLoader: (_, _) => pending.future,
+    );
+    final dashboard = await _pumpDashboard(tester, first);
+    await tester.pumpAndSettle();
+    expect(find.byType(AssetTrendChart), findsOneWidget);
+
+    expect(await _pumpDashboard(tester, second), same(dashboard));
+    expect(find.byType(AssetTrendChart), findsNothing);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(AssetTrendChart), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    pending.complete(_history(_snapshot(cash: 150)));
+    await tester.pumpAndSettle();
+    expect(find.byType(AssetTrendChart), findsOneWidget);
+    expect(
+      find.text('Total return  ₩0 (+50.0%)', findRichText: true),
+      findsOneWidget,
+    );
+  });
 
   for (final status in [DataFreshnessStatus.stale, DataFreshnessStatus.fresh]) {
     testWidgets('dashboard total marker with ${status.label} prices', (
@@ -845,6 +892,47 @@ PortfolioSnapshot _snapshot({
     priceFreshness: priceFreshness,
     fxFreshness: fxFreshness,
     refreshOutcome: refreshOutcome,
+  );
+}
+
+PerformanceHistory _history(PortfolioSnapshot live) {
+  final today = DateTime.utc(2026, 7, 1);
+  final start = DateTime.utc(2026, 1, 1);
+  return PerformanceHistory.calculate(
+    transactions: [
+      TransactionRecord(
+        id: 'deposit',
+        asset: const Asset(
+          ticker: 'KRW',
+          name: 'KRW',
+          type: AssetType.cash,
+          market: 'CASH',
+          sector: '',
+          currency: 'KRW',
+        ),
+        type: TransactionType.deposit,
+        date: start,
+        quantity: 1,
+        price: 100,
+        fees: 0,
+        tax: 0,
+        memo: '',
+      ),
+    ],
+    openingCash: const {},
+    live: live,
+    market: PerformanceMarketHistory(
+      closes: const {},
+      usdKrw: [(date: start, close: 1000)],
+      benchmarks: {
+        for (final benchmark in PerformanceBenchmark.values)
+          benchmark: [
+            (date: start.subtract(const Duration(days: 1)), close: 100),
+            (date: DateTime.utc(2026, 2, 1), close: 120),
+          ],
+      },
+    ),
+    today: today,
   );
 }
 

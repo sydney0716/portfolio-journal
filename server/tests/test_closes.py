@@ -1,6 +1,8 @@
 from datetime import UTC, date, datetime, time, timedelta
+from threading import Barrier, Lock
 from zoneinfo import ZoneInfo
 
+import pytest
 from support import InMemoryPortfolioStore
 
 from app import closes
@@ -127,9 +129,8 @@ def test_top_up_preserves_pre_split_prices_and_fetches_only_new_daily_bars(monke
 def test_one_failure_and_missing_recent_prices_preserve_other_series(monkeypatch):
     bars = {"TEST": {8: 100}, "OTHER": {8: 92, 9: 93, 10: 94}}
     calls = install_chart(monkeypatch, bars=bars, unavailable={"BAD"})
-    service = MarketClosesService(
-        InMemoryPortfolioStore(), now=lambda: datetime(2026, 7, 10, 21, tzinfo=UTC)
-    )
+    now = datetime(2026, 7, 10, 21, tzinfo=UTC)
+    service = MarketClosesService(InMemoryPortfolioStore(), now=lambda: now)
     result = service.fetch(request(8, "BAD", "TEST", "OTHER"))
     assert result.failed_symbols == ["BAD", "TEST"]
     assert prices(result, 0) == []
@@ -138,6 +139,7 @@ def test_one_failure_and_missing_recent_prices_preserve_other_series(monkeypatch
 
     calls.clear()
     bars["TEST"].update({9: 101, 10: 102})
+    now += timedelta(hours=1)
     retry = service.fetch(request(8, "TEST", "OTHER"))
     assert retry.failed_symbols == []
     assert prices(retry) == [(day(8), 100), (day(9), 101), (day(10), 102)]
@@ -163,3 +165,97 @@ def test_provider_outage_and_disabled_provider_return_cached_prices(monkeypatch)
     disabled = MarketClosesService(store, enabled=False, now=lambda: now)
     assert disabled.fetch(request(9, "TEST")) == result
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize(("pool_size", "expected"), [(2, 2), (12, 8)])
+def test_assets_overlap_within_limit_and_keep_request_order(
+    monkeypatch, pool_size, expected
+):
+    ready = Barrier(expected, timeout=5)
+    lock = Lock()
+    active = peak = 0
+
+    def download(symbol, currency, market, start, end, now):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        try:
+            ready.wait()
+            return {start: int(symbol[1:])}
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(closes, "_download_closes", download)
+    service = MarketClosesService(
+        InMemoryPortfolioStore(),
+        now=lambda: datetime(2026, 7, 10, 21, tzinfo=UTC),
+        max_workers=pool_size,
+    )
+    tickers = [f"T{i}" for i in range(2 * expected, 0, -1)]
+    result = service.fetch(request(10, *tickers))
+    assert peak == expected
+    assert result.failed_symbols == []
+    assert [series.ticker for series in result.series] == tickers
+    assert [prices(result, i) for i in range(len(tickers))] == [
+        [(day(10), int(ticker[1:]))] for ticker in tickers
+    ]
+
+
+def test_aliases_share_provider_coverage(monkeypatch):
+    calls = install_chart(monkeypatch, bars={"BRK-B": {10: 100}})
+    service = MarketClosesService(
+        InMemoryPortfolioStore(), now=lambda: datetime(2026, 7, 10, 21, tzinfo=UTC)
+    )
+    result = service.fetch(request(10, "BRK.B", "BRK-B"))
+    assert [series.ticker for series in result.series] == ["BRK.B", "BRK-B"]
+    assert prices(result, 0) == prices(result, 1) == [(day(10), 100)]
+    assert result.failed_symbols == []
+    assert calls == [("BRK-B", day(10), "1d")]
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_missing_tail_cooldown_expires_without_recording_coverage(monkeypatch, partial):
+    bars = {"TEST": {9: 100} if partial else {}}
+    calls = install_chart(monkeypatch, bars=bars)
+    now = datetime(2026, 7, 10, 21, tzinfo=UTC)
+    store = InMemoryPortfolioStore()
+    service = MarketClosesService(store, now=lambda: now)
+    query = request(9, "TEST")
+
+    initial = service.fetch(query)
+    assert initial.failed_symbols == ["TEST"]
+    assert prices(initial) == ([(day(9), 100)] if partial else [])
+    assert store.market_close_coverage("TEST", "USD") == (
+        [(day(9), day(10))] if partial else []
+    )
+    bars["TEST"].update({9: 100, 10: 101})
+    calls.clear()
+    now += timedelta(minutes=59, seconds=59)
+    assert service.fetch(query) == initial
+    assert calls == []
+
+    now += timedelta(seconds=1)
+    result = service.fetch(query)
+    assert result.failed_symbols == []
+    assert prices(result) == [(day(9), 100), (day(10), 101)]
+    assert calls == [("TEST", day(10 if partial else 9), "1d")]
+
+
+@pytest.mark.parametrize("error", [OSError, TimeoutError])
+def test_provider_error_can_retry_immediately(monkeypatch, error):
+    def fail(*args):
+        raise error("temporary")
+
+    service = MarketClosesService(
+        InMemoryPortfolioStore(), now=lambda: datetime(2026, 7, 10, 21, tzinfo=UTC)
+    )
+    query = request(10, "TEST")
+    with monkeypatch.context() as patch:
+        patch.setattr(closes, "_download_closes", fail)
+        assert service.fetch(query).failed_symbols == ["TEST"]
+    install_chart(monkeypatch, bars={"TEST": {10: 100}})
+    result = service.fetch(query)
+    assert result.failed_symbols == []
+    assert prices(result) == [(day(10), 100)]
